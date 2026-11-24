@@ -94,9 +94,13 @@ target_compile_definitions(vui PRIVATE ${VUI_DEFINITIONS})
 # The declarative toolkit, on top of the window layer and kept out of it (PLAN.md, "UI toolkit").
 if(EMSCRIPTEN)
     add_library(vui_ui STATIC src/ui.cpp src/ui_text.cpp src/ui_webgpu.cpp src/ui_widgets.cpp)
-    # webgpu.h over navigator.gpu, at compile and link time alike.
-    target_compile_options(vui_ui PUBLIC --use-port=emdawnwebgpu)
-    target_link_options(vui_ui PUBLIC --use-port=emdawnwebgpu)
+    # webgpu.h over navigator.gpu, at compile and link time alike, from the pinned Dawn package
+    # rather than whatever emdawnwebgpu the installed emsdk would download.
+    find_file(VUI_EMDAWNWEBGPU_PORT emdawnwebgpu.port.py
+        PATHS "${emdawnwebgpu_SOURCE_DIR}" "${emdawnwebgpu_SOURCE_DIR}/emdawnwebgpu_pkg"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    target_compile_options(vui_ui PUBLIC "--use-port=${VUI_EMDAWNWEBGPU_PORT}")
+    target_link_options(vui_ui PUBLIC "--use-port=${VUI_EMDAWNWEBGPU_PORT}")
 else()
     add_library(vui_ui STATIC src/ui.cpp src/ui_text.cpp src/ui_vulkan.cpp src/ui_webgpu.cpp src/ui_widgets.cpp)
 endif()

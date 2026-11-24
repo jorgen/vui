@@ -3,12 +3,26 @@
 
 CmDepLockFormat(1)
 
+CmDepLocked(dejavu_fonts
+    VERSION [==[2.37]==]
+    URL [==[https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2]==]
+    HASH SHA256=fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7
+    DECLARED_BY .
+    REQUESTED_BY [==[.=2.37]==])
+
 CmDepLocked(doctest
     VERSION [==[v2.4.11]==]
     URL [==[https://github.com/doctest/doctest/archive/refs/tags/v2.4.12.tar.gz]==]
     HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
     DECLARED_BY .
     REQUESTED_BY [==[.=v2.4.11]==])
+
+CmDepLocked(emdawnwebgpu
+    VERSION [==[v20261105.214757]==]
+    URL [==[https://github.com/google/dawn/releases/download/v20261105.214757/emdawnwebgpu_pkg-v20261105.214757.zip]==]
+    HASH SHA256=a6295de2d97473924952f8d09888c08165d753d2ec118622c5303e4fc6d7de7b
+    DECLARED_BY .
+    REQUESTED_BY [==[.=v20261105.214757]==])
 
 CmDepLocked(freetype
     VERSION [==[2.15.0]==]

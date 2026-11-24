@@ -36,6 +36,11 @@ endif()
 # A page has no system fonts: the web build embeds DejaVu where font_t::system_default() and
 # system_monospace() look for it on Linux (WEB_PLAN.md, G87).
 if(EMSCRIPTEN)
+    # webgpu.h in the browser: Dawn's emdawnwebgpu package from one nightly, used as a local port
+    # (WEB_PLAN.md, part 3). The same release emsdk 7.0.1 ships, checked against its SHA512 too.
+    CmDepFetchPackage(emdawnwebgpu v20261105.214757
+        https://github.com/google/dawn/releases/download/v20261105.214757/emdawnwebgpu_pkg-v20261105.214757.zip
+        SHA256=a6295de2d97473924952f8d09888c08165d753d2ec118622c5303e4fc6d7de7b)
     CmDepFetchPackage(dejavu_fonts 2.37
         https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2
         SHA256=fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7)
