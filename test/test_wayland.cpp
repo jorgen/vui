@@ -233,7 +233,7 @@ TEST_CASE("wayland: the primary selection is there where the compositor offers i
       CHECK_FALSE(got.has_value());
     loop.stop();
   }(loop, text, supported));
-  MESSAGE(std::string("primary selection ") + (supported ? "offered" : "not offered") + " by the compositor");
+  MESSAGE((std::string("primary selection ") + (supported ? "offered" : "not offered") + " by the compositor"));
   CHECK(text.empty());
 }
 
