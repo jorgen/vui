@@ -37,6 +37,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/operation/fd_watch.h>
 
+#include "portal_linux.h"
 #include "vui/backends.h"
 #include "vui/vui.h"
 
@@ -230,6 +231,7 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   void frame_delivered() override;
+  void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
   [[nodiscard]] native_window_t native() const override;
 
   void output_scale_changed();
@@ -527,12 +529,21 @@ public:
 
   void close() noexcept override
   {
+    _portal.reset();
     for (auto &read : reads)
     {
       read->done = true;
       read->watch.reset();
     }
     _watch.reset();
+  }
+
+  // The desktop portal, reached the first time a file dialog is asked for (G81).
+  portal_t &portal()
+  {
+    if (!_portal)
+      _portal = std::make_unique<portal_t>(*impl.loop);
+    return *_portal;
   }
 
   void remove(wayland_window_t *window)
@@ -1062,6 +1073,7 @@ private:
   static constexpr zwp_primary_selection_source_v1_listener primary_source_listener{&on_primary_send, &on_primary_cancelled};
 
   std::optional<vio::fd_watch_t> _watch;
+  std::unique_ptr<portal_t> _portal;
   wl_registry *_registry = nullptr;
   wl_shm *_shm = nullptr;
   wl_seat *_seat = nullptr;
@@ -1370,6 +1382,13 @@ void wayland_window_t::frame_delivered()
     return;
   _frame_callback = wl_surface_frame(surface);
   wl_callback_add_listener(_frame_callback, &frame_listener, this);
+}
+
+// Without xdg-foreign the portal cannot be told which window the dialog is for, so it is not
+// modal to it.
+void wayland_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
+{
+  _display.portal().open_file_dialog(std::move(request), {});
 }
 
 void wayland_window_t::set_title(std::string_view title)

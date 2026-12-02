@@ -1335,3 +1335,56 @@ built here without PNG, so CBDT (Noto Color Emoji) and sbix (Apple Color Emoji) 
 practice colour emoji are Windows' Segoe UI Emoji for now; on Linux and macOS an emoji falls back to
 a monochrome glyph where some font has one. Reading PNG strikes would need FreeType's PNG support,
 libpng and zlib, and scaling the fixed-size bitmaps; recorded, not done.
+
+## G81. File dialogs: awaited, the system's own, and one the toolkit draws
+
+`co_await window.file_dialog({.mode = ..., .folder = ..., .name = ..., .filters = ...})` shows the
+window system's file dialog for that window and yields the chosen paths, UTF-8, none when the user
+cancelled. A dialog is something the program waits for and then carries on from, as a clipboard read
+is, so it is an awaitable and not a callback or a blocking call; a blocking call would also stop the
+loop that keeps the program's windows drawing behind the dialog. Four modes cover what programs ask:
+one file, several, a name to save under, a folder. A filter is a name and globs, which every system
+takes in some form.
+
+The window layer asks the window system and does nothing else. errc::not_supported says there is no
+dialog to ask for; errc::canceled, that the window closed first. A request is a window attachment
+shared by the awaitable and the backend, since the backend can still be showing the dialog after the
+coroutine that awaited it is gone. The first answer wins, and closing the window is an answer that
+also takes the dialog down where the backend can.
+
+- **Windows**: the common item dialog (IFileOpenDialog, IFileSaveDialog), shown from a posted message
+  so its modal loop runs from the message pump as a drag's does (G70); the loop turns inside it on
+  the modal timer, so windows keep drawing and timers keep firing. One dialog at a time per thread; a
+  second waits for the first. A save takes the first filter's extension as its default.
+- **macOS**: an NSOpenPanel or NSSavePanel as a sheet on the window, or on its own while the window
+  is hidden. A panel has no list of filters to choose from, so every filter's extensions are allowed
+  at once, and one pattern that is not `*.ext` allows everything.
+- **X11 and Wayland**: org.freedesktop.portal.FileChooser on the session bus, which GNOME, KDE and
+  the wlroots desktops each answer with their own dialog, and which is also how a sandboxed program
+  must ask. It is reached through a D-Bus client of vui's own (`src/dbus_linux.cpp`): the wire
+  format, EXTERNAL authentication and a connection on a vio `fd_watch`. libdbus would be one more
+  library to find at build time, or to load at run time, for five calls; sd-bus is systemd's. On X11
+  the portal is told the window (`x11:<id>`), so the dialog is modal to it; on Wayland that needs
+  xdg-foreign, which is not done, so the dialog is not attached there. No session bus, or no portal
+  on it, is errc::not_supported.
+- **The browser and the null backend**: not_supported.
+
+`ui::file_dialog(window, options)` in the toolkit tries the window system and, on not_supported,
+shows `ui::file_picker_t` in a window of its own over the middle of the parent, which closes with the
+parent; `native = false` goes straight to it. The picker is an ordinary component, so a program can
+also put one in its own window. It lists a folder with std::filesystem, folders first, by name
+without case, without dot files and, on Windows, hidden and system files; it has a path field, Up,
+the filters, a name field, and selection by click, Ctrl and Shift, and the keyboard. A save that
+would replace a file asks to be pressed again. It is not modal: the parent still takes input while
+it is open. A folder is listed on the loop thread, as one call; a very large folder on a slow disk
+stalls the dialog while it is read, which a picker of last resort can live with.
+
+The Windows test drives the real dialog: it finds the dialog the window owns and presses OK or
+Cancel on it, which also shows the loop turning inside its modal loop. The portal test runs a
+dbus-daemon of its own and a fake portal built from the same connection class, and checks what is
+asked and what comes back, through a portal object and through an X11 window. The macOS test ends
+the sheet if one appears and otherwise closes the window. The picker is tested on the null backend.
+
+Not done: the parent named on Wayland (xdg-foreign); a dialog cancelled from code other than by
+closing its window; choices (the portal's extra checkboxes and combo boxes); the browser's file
+input, which yields file contents rather than paths.

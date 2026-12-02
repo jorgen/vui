@@ -76,6 +76,63 @@ private:
   detail::selection_t _which;
 };
 
+// A file dialog, awaited: `co_await window.file_dialog({.mode = vui::file_dialog_mode_t::save})`
+// (G81). The window system's own dialog, for the window it belongs to; it yields the chosen paths,
+// UTF-8, none when the user cancelled. errc::not_supported means this window system has none, which
+// is what ui::file_dialog falls back from; errc::canceled, that the window closed first. The dialog
+// is shown when the awaitable is first awaited, not when it is made.
+class file_dialog_awaitable_t : detail::waiter_t
+{
+public:
+  file_dialog_awaitable_t(detail::window_impl_t *window, file_dialog_t options) noexcept
+    : _window(window)
+    , _options(std::move(options))
+  {
+  }
+  file_dialog_awaitable_t(const file_dialog_awaitable_t &) = delete;
+  file_dialog_awaitable_t &operator=(const file_dialog_awaitable_t &) = delete;
+  ~file_dialog_awaitable_t()
+  {
+    if (list)
+      list->remove(*this);
+    if (_request && _request->waiter == this)
+      _request->waiter = nullptr;
+  }
+
+  [[nodiscard]] bool await_ready()
+  {
+    if (!_request)
+    {
+      if (!_window || !_window->open())
+        return true;
+      _request = std::make_shared<detail::file_dialog_request_t>(std::move(_options));
+      _request->display = &_window->display;
+      _window->attach(*_request);
+      _window->backend->open_file_dialog(_request);
+    }
+    return _request->result.has_value();
+  }
+  void await_suspend(std::coroutine_handle<> continuation) noexcept
+  {
+    handle = continuation;
+    _request->waiter = this;
+  }
+  std::expected<std::vector<std::string>, vio::error_t> await_resume()
+  {
+    if (!_request || !_request->result)
+      return std::unexpected(vio::make_error(vio::errc::canceled));
+    auto &result = *_request->result;
+    if (!result)
+      return std::unexpected(vio::make_error(result.error()));
+    return std::move(*result);
+  }
+
+private:
+  detail::window_impl_t *_window;
+  file_dialog_t _options;
+  std::shared_ptr<detail::file_dialog_request_t> _request;
+};
+
 class display_t
 {
 public:
@@ -213,6 +270,8 @@ public:
   ~window_t() = default;
 
   static std::expected<window_t, vio::error_t> create(display_t &display, const window_config_t &config = {});
+  // On the display behind another window: what a toolkit opens beside the window it was handed.
+  static std::expected<window_t, vio::error_t> create(detail::display_impl_t &display, const window_config_t &config = {});
 
   [[nodiscard]] explicit operator bool() const noexcept
   {
@@ -306,6 +365,14 @@ public:
   [[nodiscard]] clipboard_awaitable_t primary_text() noexcept
   {
     return clipboard_awaitable_t(_impl ? &_impl->display : nullptr, detail::selection_t::primary);
+  }
+
+  // The window system's file dialog over this window (G81): Windows' common item dialog, an
+  // NSOpenPanel or NSSavePanel sheet on macOS, the desktop portal's FileChooser on X11 and Wayland.
+  // errc::not_supported where there is none; ui::file_dialog then draws its own.
+  [[nodiscard]] file_dialog_awaitable_t file_dialog(file_dialog_t options) noexcept
+  {
+    return file_dialog_awaitable_t(_impl.get(), std::move(options));
   }
 
   [[nodiscard]] detail::window_impl_t *impl() const noexcept

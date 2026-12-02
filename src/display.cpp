@@ -90,6 +90,26 @@ window_attachment_t::~window_attachment_t()
     window->detach(*this);
 }
 
+void file_dialog_request_t::finish(file_dialog_result_t answer) noexcept
+{
+  if (result)
+    return;
+  result = std::move(answer);
+  abandon = nullptr;
+  if (window)
+    window->detach(*this);
+  if (auto *waiter_ = std::exchange(waiter, nullptr))
+    display->ready(*waiter_);
+}
+
+void file_dialog_request_t::window_closing() noexcept
+{
+  auto take_down = std::move(abandon);
+  finish(std::unexpected(vio::errc::canceled));
+  if (take_down)
+    take_down();
+}
+
 void window_impl_t::attach(window_attachment_t &attachment)
 {
   attachment.window = this;
@@ -619,9 +639,14 @@ std::expected<window_t, vio::error_t> window_t::create(display_t &display, const
 {
   if (!display)
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
+  return create(*display.impl(), config);
+}
+
+std::expected<window_t, vio::error_t> window_t::create(detail::display_impl_t &display, const window_config_t &config)
+{
   window_t window;
-  window._impl = std::make_unique<detail::window_impl_t>(*display.impl());
-  auto backend = display.impl()->backend->create_window(*window._impl, config);
+  window._impl = std::make_unique<detail::window_impl_t>(display);
+  auto backend = display.backend->create_window(*window._impl, config);
   if (!backend)
     return std::unexpected(vio::make_error(backend.error()));
   window._impl->backend = std::move(*backend);

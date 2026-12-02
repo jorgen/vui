@@ -41,6 +41,7 @@ Copyright (c) 2026 Jørgen Lind
 #import <Cocoa/Cocoa.h>
 #import <OpenGL/OpenGL.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 namespace vui::detail
 {
@@ -487,6 +488,7 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
+  void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
 
   void report_size();
   void update_visibility();
@@ -823,6 +825,91 @@ void cocoa_window_t::tick(void *context)
 native_window_t cocoa_window_t::native() const
 {
   return {platform_t::cocoa, nullptr, (__bridge void *)ns_window, 0, (__bridge void *)view, 0};
+}
+
+// An NSOpenPanel or NSSavePanel as a sheet on the window (G81), or on its own while the window is
+// hidden. A panel has no list of filters to choose between, so every filter's extensions are allowed
+// at once, and a filter with a pattern that is not "*.ext" allows everything.
+void cocoa_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
+{
+  const auto &options = request->options;
+  const bool save = options.mode == file_dialog_mode_t::save;
+  const bool folder = options.mode == file_dialog_mode_t::folder;
+  NSSavePanel *panel = nil;
+  if (save)
+    panel = [NSSavePanel savePanel];
+  else
+  {
+    NSOpenPanel *open = [NSOpenPanel openPanel];
+    open.canChooseFiles = !folder;
+    open.canChooseDirectories = folder;
+    open.allowsMultipleSelection = options.mode == file_dialog_mode_t::open_multiple;
+    open.resolvesAliases = YES;
+    panel = open;
+  }
+  panel.canCreateDirectories = YES;
+  if (!options.title.empty())
+  {
+    panel.title = [NSString stringWithUTF8String:options.title.c_str()];
+    panel.message = panel.title;
+  }
+  if (!options.folder.empty())
+    panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:options.folder.c_str()] isDirectory:YES];
+  if (save && !options.name.empty())
+    panel.nameFieldStringValue = [NSString stringWithUTF8String:options.name.c_str()];
+  if (!folder && !options.filters.empty())
+  {
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    bool everything = false;
+    for (const auto &filter : options.filters)
+    {
+      for (const auto &pattern : filter.patterns)
+      {
+        UTType *type = nil;
+        if (pattern.size() > 2 && pattern.starts_with("*.") && pattern.find_first_of("*?", 2) == std::string::npos)
+          type = [UTType typeWithFilenameExtension:[NSString stringWithUTF8String:pattern.c_str() + 2]];
+        if (type)
+          [types addObject:type];
+        else
+          everything = true;
+      }
+    }
+    if (!everything && types.count > 0)
+      panel.allowedContentTypes = types;
+  }
+
+  std::shared_ptr<file_dialog_request_t> held = request;
+  void (^answered)(NSModalResponse) = ^(NSModalResponse response) {
+    std::vector<std::string> paths;
+    if (response == NSModalResponseOK)
+    {
+      if (save)
+      {
+        if (panel.URL.path)
+          paths.push_back(panel.URL.path.UTF8String);
+      }
+      else
+      {
+        for (NSURL *url in ((NSOpenPanel *)panel).URLs)
+        {
+          if (url.path)
+            paths.push_back(url.path.UTF8String);
+        }
+      }
+    }
+    held->finish(std::move(paths));
+  };
+  NSWindow *parent = ns_window;
+  if (parent && [parent isVisible])
+  {
+    request->abandon = [panel, parent] { [parent endSheet:panel returnCode:NSModalResponseCancel]; };
+    [panel beginSheetModalForWindow:parent completionHandler:answered];
+  }
+  else
+  {
+    request->abandon = [panel] { [panel cancel:nil]; };
+    [panel beginWithCompletionHandler:answered];
+  }
 }
 
 void *cocoa_metal_layer(window_impl_t &window)

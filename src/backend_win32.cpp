@@ -32,6 +32,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 
 namespace vui::detail
 {
@@ -59,6 +61,9 @@ constexpr UINT wake_message = WM_APP + 1;
 // Posted by start_drag, so the drag's modal loop runs from the message pump, as a size loop does,
 // and never inside a behaviour (G70).
 constexpr UINT drag_message = WM_APP + 2;
+// Posted to the helper by open_file_dialog, so a file dialog's modal loop also runs from the pump
+// (G81).
+constexpr UINT dialog_message = WM_APP + 3;
 constexpr UINT_PTR modal_timer = 1;
 constexpr ULONG_PTR forwarder_exit_key = 0x7669'6f65'7869'74ull;
 constexpr wchar_t window_class[] = L"vio_window";
@@ -281,11 +286,23 @@ public:
       arm_modal_timer();
   }
 
+  // Show the file dialogs asked for, one at a time: one asked for while another is up waits for
+  // it to close.
+  void run_dialogs();
+
+  struct pending_dialog_t
+  {
+    std::shared_ptr<file_dialog_request_t> request;
+    HWND owner = nullptr;
+  };
+
   vio::event_loop_t &loop;
   HWND helper = nullptr;
   bool ole = false;
   int modal = 0;
   std::size_t displays = 0;
+  std::deque<pending_dialog_t> dialogs;
+  bool showing_dialog = false;
 
 private:
   void arm_modal_timer()
@@ -349,6 +366,156 @@ private:
 
 thread_local std::weak_ptr<win32_thread_t> current_thread;
 
+std::wstring default_extension(const file_dialog_t &options)
+{
+  for (const auto &filter : options.filters)
+  {
+    for (const auto &pattern : filter.patterns)
+    {
+      if (pattern.size() > 2 && pattern.starts_with("*.") && pattern.find_first_of("*?", 2) == std::string::npos)
+        return widen(std::string_view(pattern).substr(2));
+    }
+    break;
+  }
+  return {};
+}
+
+std::expected<std::string, int> item_path(IShellItem *item)
+{
+  wchar_t *wide = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &wide)))
+    return std::unexpected(vio::errc::io_error);
+  std::string path = narrow(wide, static_cast<int>(wcslen(wide)));
+  CoTaskMemFree(wide);
+  return path;
+}
+
+// The common item dialog (G81). Show runs a modal loop, inside which the event loop turns on the
+// modal timer, as it does in a drag.
+file_dialog_result_t show_file_dialog(win32_thread_t &thread, HWND owner, file_dialog_request_t &request)
+{
+  const auto &options = request.options;
+  const bool save = options.mode == file_dialog_mode_t::save;
+  IFileDialog *dialog = nullptr;
+  HRESULT made = save ? CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(reinterpret_cast<IFileSaveDialog **>(&dialog)))
+                      : CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(reinterpret_cast<IFileOpenDialog **>(&dialog)));
+  if (FAILED(made) || !dialog)
+    return std::unexpected(vio::errc::not_supported);
+
+  FILEOPENDIALOGOPTIONS flags = 0;
+  dialog->GetOptions(&flags);
+  flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+  if (options.mode == file_dialog_mode_t::folder)
+    flags |= FOS_PICKFOLDERS;
+  if (options.mode == file_dialog_mode_t::open_multiple)
+    flags |= FOS_ALLOWMULTISELECT;
+  dialog->SetOptions(flags);
+  if (!options.title.empty())
+    dialog->SetTitle(widen(options.title).c_str());
+  if (!options.folder.empty())
+  {
+    IShellItem *folder = nullptr;
+    if (SUCCEEDED(SHCreateItemFromParsingName(widen(options.folder).c_str(), nullptr, IID_PPV_ARGS(&folder))))
+    {
+      dialog->SetFolder(folder);
+      folder->Release();
+    }
+  }
+  if (!options.name.empty())
+    dialog->SetFileName(widen(options.name).c_str());
+
+  std::vector<std::wstring> names;
+  std::vector<std::wstring> specs;
+  if (options.mode != file_dialog_mode_t::folder && !options.filters.empty())
+  {
+    for (const auto &filter : options.filters)
+    {
+      std::string joined;
+      for (const auto &pattern : filter.patterns)
+        joined += (joined.empty() ? "" : ";") + pattern;
+      names.push_back(widen(filter.name));
+      specs.push_back(widen(joined.empty() ? std::string("*") : joined));
+    }
+    std::vector<COMDLG_FILTERSPEC> types;
+    for (std::size_t i = 0; i < names.size(); ++i)
+      types.push_back({names[i].c_str(), specs[i].c_str()});
+    dialog->SetFileTypes(UINT(types.size()), types.data());
+    dialog->SetFileTypeIndex(1);
+    if (save)
+    {
+      if (auto extension = default_extension(options); !extension.empty())
+        dialog->SetDefaultExtension(extension.c_str());
+    }
+  }
+
+  request.abandon = [dialog] { dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED)); };
+  thread.enter_modal();
+  const HRESULT shown = dialog->Show(owner);
+  thread.leave_modal();
+  request.abandon = nullptr;
+
+  file_dialog_result_t result = std::vector<std::string>{};
+  if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+  {
+  }
+  else if (FAILED(shown))
+  {
+    result = std::unexpected(vio::errc::io_error);
+  }
+  else if (options.mode == file_dialog_mode_t::open_multiple)
+  {
+    IShellItemArray *items = nullptr;
+    if (SUCCEEDED(static_cast<IFileOpenDialog *>(dialog)->GetResults(&items)))
+    {
+      DWORD count = 0;
+      items->GetCount(&count);
+      for (DWORD i = 0; i < count; ++i)
+      {
+        IShellItem *item = nullptr;
+        if (SUCCEEDED(items->GetItemAt(i, &item)))
+        {
+          if (auto path = item_path(item))
+            result->push_back(std::move(*path));
+          item->Release();
+        }
+      }
+      items->Release();
+    }
+  }
+  else
+  {
+    IShellItem *item = nullptr;
+    if (SUCCEEDED(dialog->GetResult(&item)))
+    {
+      auto path = item_path(item);
+      item->Release();
+      if (path)
+        result->push_back(std::move(*path));
+      else
+        result = std::unexpected(path.error());
+    }
+  }
+  dialog->Release();
+  return result;
+}
+
+void win32_thread_t::run_dialogs()
+{
+  if (showing_dialog)
+    return;
+  showing_dialog = true;
+  while (!dialogs.empty())
+  {
+    auto pending = std::move(dialogs.front());
+    dialogs.pop_front();
+    // A window that closed while its dialog waited has had its answer.
+    if (pending.request->result || !IsWindow(pending.owner))
+      continue;
+    pending.request->finish(show_file_dialog(*this, pending.owner, *pending.request));
+  }
+  showing_dialog = false;
+}
+
 LRESULT CALLBACK helper_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
   if (message == WM_NCCREATE)
@@ -361,6 +528,11 @@ LRESULT CALLBACK helper_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
   {
     if (thread->modal > 0)
       thread->nested_turn();
+    return 0;
+  }
+  if (thread && message == dialog_message)
+  {
+    thread->run_dialogs();
     return 0;
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -390,6 +562,7 @@ public:
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
   bool start_drag(std::vector<std::string> paths, drop_action_t allowed) override;
+  void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
 
   // What the window's drop target hears (G70).
   DWORD drop(drop_phase_t phase, IDataObject *data, DWORD keys, POINTL at, DWORD allowed);
@@ -1118,6 +1291,13 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     _window.drop_answer = drop_action_t::none;
   }
   return effect;
+}
+
+void win32_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
+{
+  auto &thread = *_display.thread;
+  thread.dialogs.push_back({std::move(request), handle});
+  PostMessageW(thread.helper, dialog_message, 0, 0);
 }
 
 bool win32_window_t::start_drag(std::vector<std::string> paths, drop_action_t allowed)

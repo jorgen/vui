@@ -24,6 +24,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <array>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -253,4 +254,50 @@ TEST_CASE("cocoa: a GL context draws into the window")
     loop.stop();
   }(loop, pixel));
   CHECK(pixel == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+}
+
+TEST_CASE("cocoa: a file dialog is a sheet on its window, and ending the sheet answers with nothing")
+{
+  vio::event_loop_t loop;
+  std::optional<std::expected<std::vector<std::string>, vio::error_t>> answer;
+  bool sheet = false;
+  run_gui_test(
+    loop,
+    [](vio::event_loop_t &loop, auto &answer, bool &sheet) -> vio::task_t<void> {
+      auto display = open_cocoa(loop);
+      {
+        auto window = vui::window_t::create(display);
+        co_await window->frame();
+        // The NSWindow is looked up each time rather than kept across an await.
+        auto ending = [](vio::event_loop_t &loop, vui::window_t &window, bool &sheet) -> vio::task_t<void> {
+          for (int i = 0; i < 150 && !((__bridge NSWindow *)window.native().handle).attachedSheet; ++i)
+            (void)co_await vio::sleep(loop, 20ms);
+          sheet = ((__bridge NSWindow *)window.native().handle).attachedSheet != nil;
+          if (sheet)
+          {
+            NSWindow *ns = (__bridge NSWindow *)window.native().handle;
+            [ns endSheet:ns.attachedSheet returnCode:NSModalResponseCancel];
+          }
+          else
+            window.close();
+        }(loop, *window, sheet);
+        answer = co_await window->file_dialog({.mode = vui::file_dialog_mode_t::open, .filters = {{"Text", {"*.txt"}}}});
+        co_await std::move(ending);
+      }
+      loop.stop();
+    }(loop, answer, sheet),
+    10s);
+  REQUIRE(answer.has_value());
+  if (sheet)
+  {
+    REQUIRE(answer->has_value());
+    CHECK((*answer)->empty());
+  }
+  else
+  {
+    // A runner without a window server to show sheets on still ends the dialog with its window.
+    MESSAGE("no sheet appeared; the window was closed instead");
+    REQUIRE_FALSE(answer->has_value());
+    CHECK(answer->error().code == vio::errc::canceled);
+  }
 }

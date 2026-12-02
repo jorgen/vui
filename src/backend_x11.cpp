@@ -21,6 +21,7 @@ Copyright (c) 2026 Jørgen Lind
 */
 
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -33,6 +34,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/operation/fd_watch.h>
 
+#include "portal_linux.h"
 #include "vui/backends.h"
 #include "vui/vui.h"
 
@@ -192,6 +194,7 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
+  void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
 
 private:
   static void tick(void *context);
@@ -361,7 +364,16 @@ public:
 
   void close() noexcept override
   {
+    _portal.reset();
     _watch.reset();
+  }
+
+  // The desktop portal, reached the first time a file dialog is asked for (G81).
+  portal_t &portal()
+  {
+    if (!_portal)
+      _portal = std::make_unique<portal_t>(*impl.loop);
+    return *_portal;
   }
 
   Cursor cursor(cursor_t shape)
@@ -575,6 +587,7 @@ private:
   std::string _clipboard_text;
   std::string _primary_text;
   Window _helper = 0;
+  std::unique_ptr<portal_t> _portal;
 };
 
 x11_window_t::x11_window_t(x11_display_t &display, window_impl_t &window)
@@ -949,6 +962,13 @@ void x11_window_t::tick(void *context)
 native_window_t x11_window_t::native() const
 {
   return {platform_t::x11, _display.display, nullptr, static_cast<std::uintptr_t>(_handle), nullptr, static_cast<std::uint32_t>(_visual)};
+}
+
+void x11_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
+{
+  char parent[32];
+  std::snprintf(parent, sizeof parent, "x11:%lx", static_cast<unsigned long>(_handle));
+  _display.portal().open_file_dialog(std::move(request), parent);
 }
 } // namespace
 

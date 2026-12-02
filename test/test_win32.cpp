@@ -32,6 +32,8 @@ Copyright (c) 2026 Jørgen Lind
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -447,5 +449,126 @@ TEST_CASE("win32: the window's drop target reports a drag and answers with what 
     }
     loop.stop();
   }(loop));
+}
+namespace
+{
+// The dialog `owner` has open on this thread: the common item dialog is a #32770 it owns.
+HWND owned_dialog(HWND owner)
+{
+  struct find_t
+  {
+    HWND owner;
+    HWND found;
+  } find{owner, nullptr};
+  EnumThreadWindows(
+    GetCurrentThreadId(),
+    [](HWND hwnd, LPARAM context) -> BOOL {
+      auto &find = *reinterpret_cast<find_t *>(context);
+      wchar_t name[16] = {};
+      GetClassNameW(hwnd, name, 16);
+      if (GetWindow(hwnd, GW_OWNER) == find.owner && wcscmp(name, L"#32770") == 0 && IsWindowVisible(hwnd))
+      {
+        find.found = hwnd;
+        return FALSE;
+      }
+      return TRUE;
+    },
+    LPARAM(&find));
+  return find.found;
+}
+
+// Waits, on the loop, for the window's file dialog to show and then presses `command` on it. The
+// loop only turns while the dialog is up because the backend turns it inside the dialog's modal
+// loop, so finding the dialog at all is part of what is tested.
+vio::task_t<bool> answer_dialog(vio::event_loop_t &loop, HWND owner, int command, vui::window_t *close_instead = nullptr)
+{
+  for (int i = 0; i < 250; ++i)
+  {
+    (void)co_await vio::sleep(loop, 20ms);
+    if (HWND dialog = owned_dialog(owner))
+    {
+      // Give it a moment to finish filling itself in from the options.
+      (void)co_await vio::sleep(loop, 100ms);
+      if (close_instead)
+        close_instead->close();
+      else
+        PostMessageW(dialog, WM_COMMAND, MAKEWPARAM(command, BN_CLICKED), 0);
+      co_return true;
+    }
+  }
+  co_return false;
+}
+
+std::filesystem::path fresh_folder(const char *name)
+{
+  auto folder = std::filesystem::temp_directory_path() / name;
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  return folder;
+}
+
+using dialog_answer_t = std::expected<std::vector<std::string>, vio::error_t>;
+
+// Runs one dialog on a fresh window and answers it with `command`.
+dialog_answer_t run_dialog(vui::file_dialog_t options, int command, bool close_window = false)
+{
+  vio::event_loop_t loop;
+  dialog_answer_t answer = std::unexpected(vio::make_error(vio::errc::invalid_argument));
+  bool found = false;
+  run_gui_test(
+    loop,
+    [](vio::event_loop_t &loop, vui::file_dialog_t options, int command, bool close_window, dialog_answer_t &answer, bool &found) -> vio::task_t<void> {
+      auto display = open_win32(loop);
+      {
+        auto window = vui::window_t::create(display);
+        co_await window->frame();
+        auto answering = answer_dialog(loop, hwnd_of(*window), command, close_window ? &*window : nullptr);
+        answer = co_await window->file_dialog(std::move(options));
+        found = co_await std::move(answering);
+      }
+      loop.stop();
+    }(loop, std::move(options), command, close_window, answer, found),
+    10s);
+  CHECK(found);
+  return answer;
+}
+} // namespace
+
+TEST_CASE("win32: a save dialog answers with the name it was given, in the folder it opened in")
+{
+  const auto folder = fresh_folder("vui_file_dialog_save");
+  auto answer = run_dialog({.mode = vui::file_dialog_mode_t::save, .title = "Save the test file", .folder = folder.string(), .name = "chosen", .filters = {{"Text", {"*.txt"}}}}, IDOK);
+  REQUIRE(answer.has_value());
+  REQUIRE(answer->size() == 1);
+  const std::filesystem::path path = std::filesystem::u8path(answer->front());
+  // The filter's extension is the default one.
+  CHECK(path.filename() == "chosen.txt");
+  CHECK(std::filesystem::equivalent(path.parent_path(), folder));
+  std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("win32: an open dialog answers with the existing file it was pointed at")
+{
+  const auto folder = fresh_folder("vui_file_dialog_open");
+  std::ofstream(folder / "existing.txt") << "here";
+  auto answer = run_dialog({.mode = vui::file_dialog_mode_t::open, .folder = folder.string(), .name = "existing.txt"}, IDOK);
+  REQUIRE(answer.has_value());
+  REQUIRE(answer->size() == 1);
+  CHECK(std::filesystem::equivalent(std::filesystem::u8path(answer->front()), folder / "existing.txt"));
+  std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("win32: a cancelled file dialog answers with no paths")
+{
+  auto answer = run_dialog({.mode = vui::file_dialog_mode_t::open_multiple}, IDCANCEL);
+  REQUIRE(answer.has_value());
+  CHECK(answer->empty());
+}
+
+TEST_CASE("win32: closing the window takes its file dialog down, and the await says it was cancelled")
+{
+  auto answer = run_dialog({.mode = vui::file_dialog_mode_t::folder}, 0, true);
+  REQUIRE_FALSE(answer.has_value());
+  CHECK(answer.error().code == vio::errc::canceled);
 }
 #endif

@@ -22,7 +22,8 @@ Copyright (c) 2026 Jørgen Lind
 
 // The widgets (G46): a settings form of buttons, checkboxes and comboboxes. Every value lives here
 // in the form and goes down to its widget as props; every change comes up as an event, which one
-// behaviour applies. Tab moves between them, Space presses, the arrows work a combobox.
+// behaviour applies. Tab moves between them, Space presses, the arrows work a combobox. Below the
+// form, file dialogs (G81): the system's own, or with the box ticked the one the toolkit draws.
 
 #include <array>
 #include <chrono>
@@ -61,12 +62,15 @@ struct form_t
   int quality = 2;
   int fruit = -1;
   int theme = 0;
+  bool drawn_dialog = false;
   std::string status = "Nothing changed yet.";
 
   // The widgets that show them.
   ui::checkbox_t notify_box, autosave_box, advanced_box, beta_box;
   ui::combobox_t quality_box, fruit_box, theme_box;
   ui::button_t save, reset, remove;
+  ui::checkbox_t drawn_box;
+  ui::button_t open_file, open_files, save_as, choose_folder;
 
   static ui::node_t label(const char *text)
   {
@@ -100,12 +104,64 @@ struct form_t
                                                                     line("Theme", ui::mount(theme_box, {.options = themes, .selected = theme, .enabled = advanced})),
                                                                   }}}},
                             ui::row_t{.gap = 10, .children = {ui::mount(save, {.label = "Save", .primary = true}), ui::mount(reset, {.label = "Reset"}), ui::mount(remove, {.label = "Delete", .enabled = advanced})}},
+                            ui::box_t{.color = panel,
+                                      .radius = 10,
+                                      .padding = 20,
+                                      .align_x = ui::align_t::start,
+                                      .children = {ui::column_t{.gap = 14,
+                                                                .children = {ui::row_t{.gap = 10,
+                                                                                       .children = {ui::mount(open_file, {.label = "Open..."}), ui::mount(open_files, {.label = "Open several..."}),
+                                                                                                    ui::mount(save_as, {.label = "Save as..."}), ui::mount(choose_folder, {.label = "Choose a folder..."})}},
+                                                                             ui::mount(drawn_box, {.label = "Draw the dialog in vui rather than asking the system", .checked = drawn_dialog})}}}},
                             ui::text_t{.text = status, .size = 14, .color = grey},
                           }};
   }
 
+  // One dialog, in a behaviour of its own so the form keeps answering while it is open.
+  ui::behaviour_t ask(ui::scope_t &scope, vui::file_dialog_t options)
+  {
+    auto paths = co_await ui::file_dialog(scope.window(), std::move(options), !drawn_dialog);
+    if (!paths)
+      status = "No dialog: " + paths.error().msg;
+    else if (paths->empty())
+      status = "Cancelled.";
+    else
+    {
+      status = "Chose " + paths->front();
+      if (paths->size() > 1)
+        status += " and " + std::to_string(paths->size() - 1) + " more";
+      status += ".";
+    }
+  }
+
+  ui::behaviour_t watch_files(ui::scope_t &scope)
+  {
+    const std::vector<vui::file_filter_t> filters{{"Text files", {"*.txt", "*.md"}}, {"Images", {"*.png", "*.jpg", "*.jpeg"}}, {"Everything", {"*"}}};
+    auto toggles = ui::subscribe<ui::toggle_event_t>(drawn_box.changed);
+    auto presses = ui::subscribe<ui::press_event_t>(open_file.press, open_files.press, save_as.press, choose_folder.press);
+    auto events = ui::merge(scope, toggles, presses);
+    while (auto event = co_await events)
+    {
+      if (event->index() == 0)
+      {
+        drawn_dialog = std::get<0>(*event).checked;
+        continue;
+      }
+      const auto *source = std::get<1>(*event).source;
+      if (source == &open_file.press)
+        scope.spawn(ask(scope, {.mode = vui::file_dialog_mode_t::open, .filters = filters}));
+      else if (source == &open_files.press)
+        scope.spawn(ask(scope, {.mode = vui::file_dialog_mode_t::open_multiple, .title = "Open several files", .filters = filters}));
+      else if (source == &save_as.press)
+        scope.spawn(ask(scope, {.mode = vui::file_dialog_mode_t::save, .name = "settings.txt", .filters = filters}));
+      else
+        scope.spawn(ask(scope, {.mode = vui::file_dialog_mode_t::folder}));
+    }
+  }
+
   ui::behaviour_t behave(ui::scope_t &scope)
   {
+    scope.spawn(watch_files(scope));
     auto toggles = ui::subscribe<ui::toggle_event_t>(notify_box.changed, autosave_box.changed, advanced_box.changed, beta_box.changed);
     auto selections = ui::subscribe<ui::select_event_t>(quality_box.changed, fruit_box.changed, theme_box.changed);
     auto presses = ui::subscribe<ui::press_event_t>(save.press, reset.press, remove.press);
@@ -172,7 +228,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "no display: %s\n", display.error().msg.c_str());
         co_return 1;
       }
-      auto window = vui::window_t::create(*display, {.title = "vui: widgets", .size = {720, 820}});
+      auto window = vui::window_t::create(*display, {.title = "vui: widgets", .size = {720, 960}});
       if (!window)
         co_return 1;
       auto closing = [](vui::window_t &window, std::chrono::milliseconds limit) -> vio::task_t<void>

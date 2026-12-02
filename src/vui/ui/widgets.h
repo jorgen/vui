@@ -56,12 +56,14 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "vui/ui/ui.h"
+#include "vui/vui.h"
 
 namespace vui::ui
 {
@@ -595,4 +597,124 @@ private:
   mutable std::size_t _widest = 0;
   mutable bool _widest_valid = false;
 };
+class file_picker_t;
+
+// What a file picker chose: the paths, UTF-8, none when it was cancelled.
+struct file_chosen_event_t
+{
+  const file_picker_t *source = nullptr;
+  std::vector<std::string> paths;
+};
+
+// A file dialog the toolkit draws (G81): what ui::file_dialog shows where the window system has
+// none, and a component like any other, for a program that wants one inside its own window. Its
+// props are the dialog's options, read when it is mounted; it answers once through `chosen`.
+//
+// A path field at the top, editable, with Up beside it; the folder's entries below, folders first,
+// narrowed by the filter in force; a name field and the filters at the bottom, then Cancel and the
+// button that answers. A click selects a row and a double click opens it: a folder is entered, a file
+// is the answer. With open_multiple, Ctrl or Cmd adds a row to the selection and Shift a range.
+// Keys on the list: Up, Down, Home, End, Page Up and Page Down move, Enter opens, Backspace goes up;
+// Escape cancels from the list or either field. A save that names an existing file asks to be
+// pressed again before it answers. Names starting with a dot, and on Windows hidden and system
+// files, are not listed.
+class file_picker_t
+{
+public:
+  using props_t = vui::file_dialog_t;
+  props_t props;
+  event_source_t<file_chosen_event_t> chosen;
+
+  struct entry_t
+  {
+    std::string name;
+    bool folder = false;
+    std::uintmax_t size = 0;
+  };
+
+  [[nodiscard]] node_t view() const;
+  behaviour_t behave(scope_t &scope);
+
+  // The folder shown, UTF-8, and what is listed in it, in the order shown.
+  [[nodiscard]] const std::string &folder() const noexcept
+  {
+    return _folder;
+  }
+  [[nodiscard]] const std::vector<entry_t> &entries() const noexcept
+  {
+    return _entries;
+  }
+  // The pressables a test or a parent may need: the list, and the button that answers.
+  [[nodiscard]] const pressable_t &list() const noexcept
+  {
+    return _list;
+  }
+  [[nodiscard]] const pressable_t &accept_button() const noexcept
+  {
+    return _accept.press;
+  }
+
+private:
+  behaviour_t watch_buttons(scope_t &scope);
+  behaviour_t watch_list(scope_t &scope);
+  behaviour_t watch_keys(scope_t &scope);
+  behaviour_t watch_wheel(scope_t &scope);
+  behaviour_t watch_hover(scope_t &scope);
+  behaviour_t watch_path(scope_t &scope);
+  behaviour_t watch_name(scope_t &scope);
+  behaviour_t watch_filter(scope_t &scope);
+  behaviour_t watch_escape(scope_t &scope, pressable_t &source);
+
+  void navigate(std::string folder);
+  void reload();
+  void up();
+  void open_row(int row, scope_t &scope);
+  void accept(scope_t &scope);
+  void answer(std::vector<std::string> paths, scope_t &scope);
+  void select_row(int row, modifier_t modifiers);
+  void move_cursor(int row, modifier_t modifiers);
+  void keep_in_view(int row);
+  [[nodiscard]] int row_at(point_t position) const noexcept;
+  [[nodiscard]] float list_height() const noexcept;
+  [[nodiscard]] bool multiple() const noexcept
+  {
+    return props.mode == vui::file_dialog_mode_t::open_multiple;
+  }
+  [[nodiscard]] bool selected(int row) const noexcept;
+
+  std::string _folder;
+  std::vector<entry_t> _entries;
+  // Why the folder could not be listed, shown in place of its entries.
+  std::string _problem;
+  // Under the name field: a name that is not there, a file a save would replace.
+  std::string _status;
+  std::string _path_text;
+  std::string _name_text;
+  // The file a save was last asked to replace, which a second press confirms.
+  std::string _replace;
+  std::vector<int> _selection;
+  int _cursor = -1;
+  int _anchor = -1;
+  int _hover = -1;
+  int _filter = 0;
+  float _scroll = 0;
+  bool _answered = false;
+
+  line_edit_t _path_edit;
+  line_edit_t _name_edit;
+  combobox_t _filter_box;
+  button_t _up;
+  button_t _cancel;
+  button_t _accept;
+  pressable_t _list{focusable};
+};
+
+// A file dialog for `parent` (G81): the window system's own where there is one, and otherwise a
+// file_picker_t in a window of its own, which closes with `parent`. Yields the chosen paths, none
+// when the user cancelled, or errc::canceled when `parent` closed first. `native = false` goes
+// straight to the drawn one.
+//
+//   auto paths = co_await ui::file_dialog(scope.window(), {.mode = vui::file_dialog_mode_t::save,
+//                                                          .name = "untitled.txt"});
+[[nodiscard]] vio::task_t<std::expected<std::vector<std::string>, vio::error_t>> file_dialog(vui::window_t &parent, vui::file_dialog_t options, bool native = true);
 } // namespace vui::ui

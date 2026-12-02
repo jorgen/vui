@@ -77,6 +77,10 @@ readme.
   file only compiles in CI; `vui_task_manager --probe` checks the layer there and on Linux.
 - The window keeps only the latest pointer move queued in one turn: a test that sends several must
   let each through (settle) before the next.
+- File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
+  is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
+  of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;
+  `test/test_portal.cpp` needs `dbus-daemon`, which the CI image has, and skips without it.
 - Images (G55) live in a second, RGBA atlas next to the glyph atlas; the shader's prim kind 5
   samples it. A change to `src/shaders/ui.slang` needs `ui_spirv.h` regenerated:
   `-DVUI_FETCH_SLANG=ON` then `cmake --build build --target vui_shaders`.

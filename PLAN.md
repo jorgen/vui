@@ -250,6 +250,10 @@ press or by Tab, is sent every key as a source of `key_event_t`, and is pressed 
 over everything, is kept inside the window, and sends a press anywhere outside it to `dismiss`.
 `examples/ui_widgets.cpp` is a settings form using all three.
 
+File dialogs (G81): `co_await window.file_dialog(options)` asks the window system (the common item
+dialog, an NSOpenPanel sheet, the desktop portal), and `ui::file_dialog` falls back to
+`ui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
+
 Text came next (G50): `ui::label`, `line_edit_t` and `text_edit_t`, the last two in the
 fixed-width font so that a column is an advance and caret, selection and slicing are arithmetic.
 The line edit is controlled like the rest. The text edit holds its own lines, because a document
@@ -560,6 +564,7 @@ Open:
 | 11 | Plots: polylines with joins, mesh pipeline, markers, heatmaps, M4 decimation. **In on Windows** (G41, G44); no mesh pipeline | thick translucent zigzag lines; a million-point series panned at frame rate |
 | 12 | D3D12 and Metal backends. **On hold** | the phase 9 to 11 examples on each |
 | -- | Widgets: `button_t`, `checkbox_t`, `combobox_t`; keyboard focus; popups. **In on Windows** (G46) | `vui_ui_widgets`; `test/test_ui_widgets.cpp` |
+| -- | File dialogs: the system's, awaited, and `file_picker_t` where there is none. **In on Windows and Linux; macOS compiled in CI** (G81) | `test/test_win32.cpp`, `test/test_portal.cpp`, `test/test_ui_file_dialog.cpp` |
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
 

@@ -28,6 +28,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -96,6 +97,38 @@ struct display_config_t
   std::string backend;
   std::int64_t frame_interval_ns = 0;
   std::size_t input_queue_limit = 4096;
+};
+
+// What a file dialog asks for (G81): one file to open, several, a name to save under, or a folder.
+enum class file_dialog_mode_t : std::uint8_t
+{
+  open,
+  open_multiple,
+  save,
+  folder,
+};
+
+// A named set of patterns a dialog offers to narrow what it lists: {"Images", {"*.png", "*.jpg"}}.
+// A pattern is a glob on the file's name, with `*` and `?`, matched without regard to case.
+struct file_filter_t
+{
+  std::string name;
+  std::vector<std::string> patterns;
+  friend bool operator==(const file_filter_t &, const file_filter_t &) = default;
+};
+
+struct file_dialog_t
+{
+  file_dialog_mode_t mode = file_dialog_mode_t::open;
+  // Empty: the dialog's own, "Open" or "Save".
+  std::string title;
+  // The folder it opens in. Empty: wherever the system or the dialog chooses.
+  std::string folder;
+  // The file name it starts with: what a save suggests.
+  std::string name;
+  // The first is the one in force when it opens. Empty: every file.
+  std::vector<file_filter_t> filters;
+  friend bool operator==(const file_dialog_t &, const file_dialog_t &) = default;
 };
 
 namespace detail
@@ -256,6 +289,33 @@ public:
   window_impl_t *window = nullptr;
 };
 
+// The paths a file dialog chose; none when it was cancelled.
+using file_dialog_result_t = std::expected<std::vector<std::string>, int>;
+
+// One file dialog on its way through a backend (G81). The awaitable and the backend share it: the
+// backend may still be showing the dialog after whoever awaited it has gone, so it lives until both
+// let go. The first answer wins, and closing the window is an answer, errc::canceled, which also
+// asks the backend through `abandon` to take the dialog down if it can.
+class file_dialog_request_t final : public window_attachment_t
+{
+public:
+  explicit file_dialog_request_t(file_dialog_t options) noexcept
+    : options(std::move(options))
+  {
+  }
+
+  void finish(file_dialog_result_t answer) noexcept;
+  void window_closing() noexcept override;
+
+  file_dialog_t options;
+  std::optional<file_dialog_result_t> result;
+  // Who awaits the answer, readied on the display when it comes.
+  waiter_t *waiter = nullptr;
+  display_impl_t *display = nullptr;
+  // Set by a backend that can close its dialog early.
+  std::function<void()> abandon;
+};
+
 class window_backend_t
 {
 public:
@@ -285,6 +345,12 @@ public:
     (void)paths;
     (void)allowed;
     return false;
+  }
+  // Show the system's file dialog for this window and finish the request when it is answered
+  // (G81). A backend without one finishes it with errc::not_supported, at once.
+  virtual void open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
+  {
+    request->finish(std::unexpected(vio::errc::not_supported));
   }
 };
 
