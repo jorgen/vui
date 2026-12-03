@@ -1290,6 +1290,11 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     _dragged_in.reset();
     _window.drop_answer = drop_action_t::none;
   }
+  // From inside our own drag's modal loop the loop turns only on the modal timer, up to a second
+  // apart, so the program would see this late (G89). Ask for a turn; a turn run from here would run
+  // the program's code inside OLE's call.
+  if (_display.thread->modal > 0)
+    PostMessageW(_display.thread->helper, wake_message, 0, 0);
   return effect;
 }
 

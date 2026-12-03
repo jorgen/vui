@@ -1414,3 +1414,17 @@ Every failure of `render` is treated as a loss, a surface that went away include
 renderer again is also what recovers from that. The test hands the frame loop fake renderers that
 fail after a set number of frames (`detail::set_renderer_source`), since a real device cannot be
 lost on demand.
+
+## G89. A drop event inside our own drag asks for a turn
+
+A drag that leaves a window goes to the window system (G70), and on Windows `SHDoDragDrop` runs
+OLE's modal loop until the drop, with the event loop turning inside it on the modal timer. That
+timer is set for the loop's next timeout, at most a second away. When the drag comes back over one
+of the program's windows, OLE calls the drop target straight from that loop, on the same thread,
+and the drop event was only recorded; the program saw it at the next timer, so whatever followed
+the pointer lagged, and was smooth only while something else kept the loop busy.
+
+`drop()` now posts the wake message to the helper window when a modal loop is running, and the
+turn runs from OLE's message pump, as the timer's do. It posts rather than turning there, so the
+program's code does not run inside OLE's call to the drop target. A drag from another program is
+untouched: there the program's own loop is running and turns after each message anyway.
