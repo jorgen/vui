@@ -1388,3 +1388,29 @@ the sheet if one appears and otherwise closes the window. The picker is tested o
 Not done: the parent named on Wayland (xdg-foreign); a dialog cancelled from code other than by
 closing its window; choices (the portal's extra checkboxes and combo boxes); the browser's file
 input, which yields file contents rather than paths.
+
+## G88. A renderer that fails is made again
+
+A GPU's driver can take away everything a program had on it: Windows resets a GPU that stopped
+answering (TDR), a driver is updated, an external GPU is unplugged. Vulkan reports it as
+VK_ERROR_DEVICE_LOST, WebGPU as a lost device, GL as a context that will not be made current; from
+then on every call fails and the only way back is a new device and everything made from it. Before
+this, `render` returning false ended drawing for the window: it stayed open, took input and showed
+its last image or nothing, and the program was not told.
+
+Now the frame loop reports `lost: <renderer>` through `on_renderer`, destroys the renderer -- the
+device last, so a new one is not made beside the dead one -- and chooses again as it did at the
+start, which reports the replacement. It then draws the display list as it stands without waiting
+for a change, uploading the atlases whole into the new renderer. Choosing again may pick GL where it
+had Vulkan, if the device cannot be made yet. The renderer is replaced at most three times with no
+frame drawn between; the fourth failure stops drawing, reported as `none: ...`, rather than making
+and losing a device every frame. A renderer that draws a frame starts the count again.
+
+A shared `vulkan_device` is the program's, so vui cannot make it again: choosing again borrows the
+same device, which fails again if it was lost, and after the replacements drawing stops. The
+program sees `lost:` and can run its window again with a new device.
+
+Every failure of `render` is treated as a loss, a surface that went away included, since making the
+renderer again is also what recovers from that. The test hands the frame loop fake renderers that
+fail after a set number of frames (`detail::set_renderer_source`), since a real device cannot be
+lost on demand.

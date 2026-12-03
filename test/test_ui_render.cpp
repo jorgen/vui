@@ -29,6 +29,8 @@ Copyright (c) 2026 Jørgen Lind
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -206,6 +208,153 @@ TEST_CASE("ui render: boxes become prims in painter's order, with a box's shadow
   CHECK(prims[1].y == 25 + 2);
   CHECK(prims[2].fill == green);
   CHECK(prims[2].y == 25);
+}
+
+// ---- a renderer that fails, as one does when its device is lost (G88).
+
+// What the fake renderers saw: each one made, and each frame each one was asked to draw.
+struct renderers_seen_t
+{
+  std::vector<std::string> reports;
+  std::vector<int> drawn; // frames drawn, per renderer made
+  int made = 0;
+};
+
+class failing_renderer_t final : public ui::detail::renderer_t
+{
+public:
+  // Draws `draws` frames, then fails; never fails when it is negative.
+  failing_renderer_t(renderers_seen_t &seen, int index, int draws)
+    : _seen(seen)
+    , _index(index)
+    , _draws(draws)
+  {
+  }
+  bool render(const ui::display_list_t &) override
+  {
+    if (_draws >= 0 && _seen.drawn[std::size_t(_index)] >= _draws)
+      return false;
+    ++_seen.drawn[std::size_t(_index)];
+    return true;
+  }
+  [[nodiscard]] std::string describe() const override
+  {
+    return "fake " + std::to_string(_index);
+  }
+
+private:
+  renderers_seen_t &_seen;
+  int _index;
+  int _draws;
+};
+
+// Hands out fake renderers, the nth drawing `draws(n)` frames before it fails, and puts the default
+// back after.
+struct fake_renderers_t
+{
+  fake_renderers_t(renderers_seen_t &seen, std::function<int(int)> draws)
+  {
+    ui::detail::set_renderer_source(
+      [&seen, draws = std::move(draws)](vui::window_t &) -> std::unique_ptr<ui::detail::renderer_t>
+      {
+        const int index = seen.made++;
+        seen.drawn.push_back(0);
+        return std::make_unique<failing_renderer_t>(seen, index, draws(index));
+      });
+  }
+  fake_renderers_t(const fake_renderers_t &) = delete;
+  fake_renderers_t &operator=(const fake_renderers_t &) = delete;
+  ~fake_renderers_t()
+  {
+    ui::detail::set_renderer_source({});
+  }
+};
+
+struct one_box_t
+{
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {30, 20}, .color = red};
+  }
+};
+
+// Waits, up to a second, until `done` holds; a frame here can take a while in a debug build.
+vio::task_t<void> wait_until(vio::event_loop_t &loop, const std::function<bool()> &done)
+{
+  for (int i = 0; i < 200 && !done(); ++i)
+    (void)co_await vio::sleep(loop, 5ms);
+}
+
+// Runs a window until `done(seen, 0)`, then damages it `damages` times, so that it draws again
+// although nothing in its view changes, each time until `done(seen, n)`.
+using fakes_done_t = std::function<bool(const renderers_seen_t &, int)>;
+void run_with_fakes(renderers_seen_t &seen, const fakes_done_t &done, int damages = 0)
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, renderers_seen_t &seen, const fakes_done_t &done, int damages) -> vio::task_t<void>
+               {
+                 auto display = open_null(loop);
+                 {
+                   auto window = vui::window_t::create(display, {.size = {200, 100}});
+                   one_box_t root;
+                   ui::run_config_t config;
+                   config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+                   auto running = ui::run(*window, root, std::move(config));
+                   co_await wait_until(loop, [&] { return done(seen, 0); });
+                   for (int i = 1; i <= damages; ++i)
+                   {
+                     window->impl()->on_damage();
+                     co_await wait_until(loop, [&] { return done(seen, i); });
+                   }
+                   // Long enough for anything still to come to show up as a failure.
+                   co_await settle(loop);
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, seen, done, damages));
+}
+
+TEST_CASE("ui render: a renderer that fails is replaced, and the new one draws without a change")
+{
+  renderers_seen_t seen;
+  {
+    fake_renderers_t fakes(seen, [](int index) { return index == 0 ? 0 : -1; });
+    run_with_fakes(seen, [](const renderers_seen_t &seen, int) { return seen.made == 2 && seen.drawn[1] >= 1; });
+  }
+  REQUIRE(seen.made == 2);
+  CHECK(seen.reports == std::vector<std::string>{"fake 0", "lost: fake 0", "fake 1"});
+  CHECK(seen.drawn[0] == 0);
+  // Nothing in the view changed after the loss; the replacement draws the list as it stood.
+  CHECK(seen.drawn[1] >= 1);
+}
+
+TEST_CASE("ui render: a renderer that keeps failing is replaced three times, then drawing stops")
+{
+  renderers_seen_t seen;
+  {
+    fake_renderers_t fakes(seen, [](int) { return 0; });
+    run_with_fakes(seen, [](const renderers_seen_t &seen, int) { return seen.reports.size() >= 9; });
+  }
+  CHECK(seen.made == 4);
+  CHECK(seen.reports == std::vector<std::string>{"fake 0", "lost: fake 0", "fake 1", "lost: fake 1", "fake 2", "lost: fake 2", "fake 3", "lost: fake 3",
+                                                 "none: the renderer failed 4 times in a row"});
+}
+
+TEST_CASE("ui render: failures with frames drawn between them are each replaced")
+{
+  renderers_seen_t seen;
+  {
+    // Each of the first five draws one frame and fails on the next, which a damage brings.
+    fake_renderers_t fakes(seen, [](int index) { return index < 5 ? 1 : -1; });
+    run_with_fakes(
+      seen, [](const renderers_seen_t &seen, int step) { return seen.made == step + 1 && seen.drawn.back() == 1; }, 5);
+  }
+  CHECK(seen.made == 6);
+  for (int i = 0; i < 6; ++i)
+    CHECK(seen.drawn[std::size_t(i)] == 1);
+  CHECK(seen.reports.back() == "fake 5");
 }
 
 TEST_CASE("ui render: a large subtree holds its own chunk, and moving it changes only its origin")

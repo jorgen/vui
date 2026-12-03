@@ -2332,7 +2332,10 @@ struct run_config_t
   std::function<void(std::span<const draw_item_t>)> on_layout;
   // Called after every layout with the display list, whether or not anything draws it.
   std::function<void(const display_list_t &)> on_display_list;
-  // Called once, with which renderer was chosen ("vulkan: <device>", "gl") or why none was.
+  // Called with which renderer was chosen ("vulkan: <device>", "gl") or why none was ("none: ...").
+  // When one fails -- a lost device, say -- it is called with "lost: <renderer>" and again with its
+  // replacement. It is replaced at most three times with no frame drawn between, then drawing stops
+  // (G88). A shared `vulkan_device` that was lost is the program's to make again.
   std::function<void(std::string_view)> on_renderer;
   // Called after every frame with what it cost.
   std::function<void(const frame_stats_t &)> on_stats;

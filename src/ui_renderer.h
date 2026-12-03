@@ -26,6 +26,7 @@ Copyright (c) 2026 Jørgen Lind
 // frame and draws all of it (PLAN.md, "Rendering"); it keeps nothing of the toolkit's.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,11 +41,16 @@ class renderer_t
 public:
   virtual ~renderer_t() = default;
   // Draw `list` and present it. Returns false once the renderer cannot draw any more (a lost
-  // device, a surface that went away), so the caller can stop asking.
+  // device, a surface that went away); the frame loop then makes a new one (G88).
   virtual bool render(const display_list_t &list) = 0;
   // What draws, for run_config_t::on_renderer.
   [[nodiscard]] virtual std::string describe() const = 0;
 };
+
+// For tests: when set, the frame loop takes every renderer from here instead of choosing one, so a
+// test can have one fail as a lost device does. Empty, the default, chooses as usual.
+using renderer_source_t = std::function<std::unique_ptr<renderer_t>(window_t &)>;
+void set_renderer_source(renderer_source_t source);
 
 // Each returns nullptr with `why` filled in when its API is unavailable here.
 std::unique_ptr<renderer_t> make_vulkan_renderer(window_t &window, const std::optional<vulkan_device_t> &shared, std::string &why);

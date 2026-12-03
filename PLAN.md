@@ -538,8 +538,6 @@ Open:
 - A chunk is bounded per descendant, not in total: a parent of many small children holds one big
   chunk and flattens all of it on any change, and a holder flattens again when only a nested holder
   below it changed. G29 records both and the fix for each.
-- Device loss is handled by giving up: `render` returns false and the frame loop stops drawing. A
-  recreate would be better and is not written.
 - The atlas never evicts: glyphs no longer shown stay until it fills at 4096 square and is emptied
   whole, which relays out everything once. Fine for UI text; a plot labelling at many sizes may want
   per-size eviction.

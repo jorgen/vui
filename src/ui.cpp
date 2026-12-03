@@ -2392,17 +2392,31 @@ std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why)
 
 namespace
 {
+renderer_source_t &renderer_source()
+{
+  static renderer_source_t source;
+  return source;
+}
+
+void report_renderer(const run_config_t &config, std::string_view what)
+{
+  if (config.on_renderer)
+    config.on_renderer(what);
+}
+
 vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const run_config_t &config)
 {
-  auto report = [&config](std::string_view what)
-  {
-    if (config.on_renderer)
-      config.on_renderer(what);
-  };
+  auto report = [&config](std::string_view what) { report_renderer(config, what); };
   if (!config.draw)
   {
     report("none: drawing is off");
     co_return nullptr;
+  }
+  if (const auto &source = renderer_source())
+  {
+    auto renderer = source(window);
+    report(renderer ? renderer->describe() : std::string("none: the test's source gave none"));
+    co_return renderer;
   }
   // A window with nothing native under it (the null backend) can have no surface. Asking anyway
   // would load the Vulkan driver only to fail, which is slow and, under LeakSanitizer, noisy (G18).
@@ -2508,8 +2522,17 @@ vio::task_t<void> repaint_loop(window_t &window, runtime_t &runtime)
 }
 } // namespace
 
+void set_renderer_source(renderer_source_t source)
+{
+  renderer_source() = std::move(source);
+}
+
 vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
 {
+  // A renderer that fails is replaced (G88), but only so many times before a frame draws: a
+  // device that fails again at once would otherwise be made and lost every frame.
+  constexpr int most_replaced = 3;
+  int replaced = 0;
   runtime_t runtime(window, std::move(config));
   runtime.set_root(root);
   auto renderer = co_await choose_renderer(window, runtime.config());
@@ -2525,7 +2548,22 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
     runtime.step(*frame);
     const auto rendering = std::chrono::steady_clock::now();
     if (renderer && !renderer->render(runtime.display_list()))
+    {
+      report_renderer(runtime.config(), "lost: " + renderer->describe());
+      // Everything goes first, the device last, so a new device is not made beside a dead one.
       renderer.reset();
+      if (replaced++ < most_replaced)
+      {
+        renderer = co_await choose_renderer(window, runtime.config());
+        // The display list as it stands, into the new renderer, without waiting for a change.
+        if (renderer)
+          runtime.wake_frame();
+      }
+      else
+        report_renderer(runtime.config(), "none: the renderer failed " + std::to_string(replaced) + " times in a row");
+    }
+    else if (renderer)
+      replaced = 0;
     runtime.stats().render = std::chrono::steady_clock::now() - rendering;
     if (runtime.config().on_stats)
       runtime.config().on_stats(runtime.stats());
