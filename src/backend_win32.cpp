@@ -615,7 +615,7 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
-  bool start_drag(std::vector<std::string> paths, drop_action_t allowed) override;
+  bool start_drag(drag_data_t data, drop_action_t allowed) override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
 
   // What the window's drop target hears (G70).
@@ -624,6 +624,29 @@ public:
   HWND handle = nullptr;
 
 private:
+  // For code that turns the event loop from inside one of this window's own calls: a turn can close
+  // the window, which destroys this object, and then nothing of it may be touched. The destructor
+  // marks every watch on the stack (G91).
+  struct destroyed_watch_t
+  {
+    explicit destroyed_watch_t(win32_window_t &window) noexcept
+      : window(window)
+      , previous(window._watches)
+    {
+      window._watches = this;
+    }
+    ~destroyed_watch_t()
+    {
+      if (!gone)
+        window._watches = previous;
+    }
+    destroyed_watch_t(const destroyed_watch_t &) = delete;
+    destroyed_watch_t &operator=(const destroyed_watch_t &) = delete;
+    win32_window_t &window;
+    destroyed_watch_t *previous;
+    bool gone = false;
+  };
+
   static void tick(void *context);
   [[nodiscard]] float scale() const;
   [[nodiscard]] RECT outer_rect(extent_t client) const;
@@ -651,9 +674,10 @@ private:
   IDropTargetHelper *_drop_helper = nullptr;
   std::shared_ptr<const drag_data_t> _dragged_in;
   // A drag asked for and not yet begun.
-  std::vector<std::string> _drag_paths;
+  drag_data_t _drag_data;
   drop_action_t _drag_allowed = drop_action_t::none;
   bool _drag_pending = false;
+  destroyed_watch_t *_watches = nullptr;
   bool _tracking = false;
   bool _fullscreen = false;
   bool _resizable = true;
@@ -895,13 +919,7 @@ std::shared_ptr<const drag_data_t> read_drag_data(IDataObject *data)
 // One of the actions allowed, from the answer: the answer itself when it is one.
 DWORD one_effect(DWORD effects) noexcept
 {
-  if (effects & DROPEFFECT_MOVE)
-    return DROPEFFECT_MOVE;
-  if (effects & DROPEFFECT_COPY)
-    return DROPEFFECT_COPY;
-  if (effects & DROPEFFECT_LINK)
-    return DROPEFFECT_LINK;
-  return DROPEFFECT_NONE;
+  return DWORD(one_of(drop_action_t(effects & 7)));
 }
 
 // The picture that follows the pointer: the first item as the shell draws it, its thumbnail or its
@@ -932,20 +950,39 @@ SHDRAGIMAGE drag_image(const std::string &path)
 // object (1 on enter, 0 on leave); over any other window the drag source draws the same picture
 // itself, in a layered window that follows the pointer, so a drag looks the same everywhere.
 
-int read_flag(IDataObject *data, const wchar_t *format)
+// A DWORD the data object holds under a registered format, -1 when it holds none.
+int read_dword(IDataObject *data, const wchar_t *format)
 {
   FORMATETC f{CLIPFORMAT(RegisterClipboardFormatW(format)), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
   STGMEDIUM medium{};
   if (FAILED(data->GetData(&f, &medium)))
     return -1;
   int value = -1;
-  if (const auto *p = static_cast<const BOOL *>(GlobalLock(medium.hGlobal)))
+  if (const auto *p = static_cast<const DWORD *>(GlobalLock(medium.hGlobal)))
   {
-    value = *p;
+    value = int(*p);
     GlobalUnlock(medium.hGlobal);
   }
   ReleaseStgMedium(&medium);
   return value;
+}
+
+void write_dword(IDataObject *data, const wchar_t *format, DWORD value)
+{
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+  if (!memory)
+    return;
+  if (auto *p = static_cast<DWORD *>(GlobalLock(memory)))
+  {
+    *p = value;
+    GlobalUnlock(memory);
+  }
+  FORMATETC f{CLIPFORMAT(RegisterClipboardFormatW(format)), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM medium{};
+  medium.tymed = TYMED_HGLOBAL;
+  medium.hGlobal = memory;
+  if (FAILED(data->SetData(&f, &medium, TRUE)))
+    GlobalFree(memory);
 }
 
 std::optional<DROPDESCRIPTION> read_description(IDataObject *data)
@@ -1042,15 +1079,12 @@ LRESULT CALLBACK drag_image_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 class drag_source_t final : public IDropSource
 {
 public:
-  drag_source_t(IDataObject *data, HWND owner, const std::string &first)
+  drag_source_t(IDataObject *data, HWND owner, pixels_t image, POINT offset)
     : _data(data)
     , _dpi(GetDpiForWindow(owner))
+    , _image(std::move(image))
+    , _offset(offset)
   {
-    SHDRAGIMAGE image = drag_image(first);
-    _image = read_pixels(image.hbmpDragImage);
-    _offset = image.ptOffset;
-    if (image.hbmpDragImage)
-      DeleteObject(image.hbmpDragImage);
   }
   ~drag_source_t()
   {
@@ -1091,7 +1125,7 @@ public:
     const HWND under = GetAncestor(WindowFromPoint(at), GA_ROOT);
     const bool moved_on = under != _under;
     _under = under;
-    if (read_flag(_data, L"IsShowingLayered") > 0)
+    if (read_dword(_data, L"IsShowingLayered") > 0)
     {
       hide();
       describe(effect, moved_on);
@@ -1260,7 +1294,7 @@ private:
 
 // A shell data object for the paths: what Explorer itself hands out, with CF_HDROP for programs
 // that read only that, and the shell's own list of items for those that read more.
-IDataObject *make_data_object(const std::vector<std::string> &paths)
+IDataObject *make_paths_object(const std::vector<std::string> &paths)
 {
   std::vector<PIDLIST_ABSOLUTE> items;
   const auto release = [&]
@@ -1301,6 +1335,49 @@ IDataObject *make_data_object(const std::vector<std::string> &paths)
   return object;
 }
 
+// What start_drag hands out: the shell's object for the paths, an empty one without them, and the
+// text on it as CF_UNICODETEXT.
+IDataObject *make_data_object(const drag_data_t &dragged)
+{
+  IDataObject *object = nullptr;
+  if (!dragged.paths.empty())
+    object = make_paths_object(dragged.paths);
+  else
+    SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&object));
+  if (!object || dragged.text.empty())
+    return object;
+  const std::wstring text = widen(dragged.text);
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+  if (!memory)
+    return object;
+  if (auto *p = static_cast<wchar_t *>(GlobalLock(memory)))
+  {
+    std::copy_n(text.c_str(), text.size() + 1, p);
+    GlobalUnlock(memory);
+  }
+  FORMATETC f{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM medium{};
+  medium.tymed = TYMED_HGLOBAL;
+  medium.hGlobal = memory;
+  if (FAILED(object->SetData(&f, &medium, TRUE)))
+    GlobalFree(memory);
+  return object;
+}
+
+// What a drag of ours ended as. A target that moves files itself, as Explorer does, returns
+// something other than DROPEFFECT_MOVE, so the source does not delete them, and says what it did
+// on the data object: the logical effect, before that optimisation (G91).
+drop_action_t drag_result(HRESULT done, DWORD effect, IDataObject *data)
+{
+  if (done != DRAGDROP_S_DROP)
+    return drop_action_t::none;
+  if (const int logical = read_dword(data, L"Logical Performed DropEffect"); logical >= 0)
+    return drop_action_t(one_effect(DWORD(logical)));
+  if (const int performed = read_dword(data, L"Performed DropEffect"); performed > 0)
+    return drop_action_t(one_effect(DWORD(performed)));
+  return drop_action_t(one_effect(effect));
+}
+
 DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, POINTL at, DWORD allowed)
 {
   POINT client{at.x, at.y};
@@ -1338,18 +1415,26 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
       break;
     }
   }
+  // Files moved are moved by this program, so the dragging one must not delete them: it is told so
+  // as Explorer tells it, with the move written on the data object and something else returned
+  // (G91). Text moved is the dragging program's to delete.
+  DWORD answer = effect;
+  if (phase == drop_phase_t::drop && data && effect != DROPEFFECT_NONE)
+  {
+    write_dword(data, L"Performed DropEffect", effect);
+    write_dword(data, L"Logical Performed DropEffect", effect);
+    if (effect == DROPEFFECT_MOVE && _dragged_in && !_dragged_in->paths.empty())
+      answer = DROPEFFECT_NONE;
+  }
   _window.on_input(drop_event_t{phase, {double(client.x), double(client.y)}, modifiers, drop_action_t(allowed & 7), _dragged_in});
   if (phase == drop_phase_t::leave || phase == drop_phase_t::drop)
-  {
     _dragged_in.reset();
-    _window.drop_answer = drop_action_t::none;
-  }
   // Inside our own drag's modal loop the loop turns only when the helper is woken, so ask for a turn
   // now (G89) rather than at the next timeout (G90); a turn run from here would run the program's
   // code inside OLE's call.
   if (_display.thread->modal > 0)
     PostMessageW(_display.thread->helper, wake_message, 0, 0);
-  return effect;
+  return answer;
 }
 
 void win32_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request)
@@ -1359,47 +1444,61 @@ void win32_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> req
   PostMessageW(thread.helper, dialog_message, 0, 0);
 }
 
-bool win32_window_t::start_drag(std::vector<std::string> paths, drop_action_t allowed)
+bool win32_window_t::start_drag(drag_data_t data, drop_action_t allowed)
 {
-  if (!_display.thread->ole || paths.empty() || _drag_pending)
+  if (!_display.thread->ole || _drag_pending)
     return false;
-  _drag_paths = std::move(paths);
+  _drag_data = std::move(data);
   _drag_allowed = allowed;
   _drag_pending = true;
   PostMessageW(handle, drag_message, 0, 0);
   return true;
 }
 
-// The drag itself: OLE's modal loop, inside which the event loop is turned by the modal timer, so
-// the program still draws and still answers drops on its own window. OLE took the button's release;
-// the window is told the button is up once the drag has said how it ended.
+// The drag itself: OLE's modal loop, inside which the event loop turns when the helper is woken
+// (G90), so the program still draws and still answers drops on its own window. A turn may close the
+// window, and then the drag ends with nothing more said (G91). OLE took the button's release; the
+// window is told the button is up once the drag has said how it ended.
 void win32_window_t::run_drag()
 {
   _drag_pending = false;
+  const drag_data_t dragged = std::exchange(_drag_data, {});
   drop_action_t result = drop_action_t::none;
-  if (IDataObject *data = make_data_object(_drag_paths))
+  if (IDataObject *data = make_data_object(dragged))
   {
-    auto &thread = *_display.thread;
+    const auto thread = _display.thread;
     DWORD effect = DROPEFFECT_NONE;
+    // The picture, once: the shell's helper takes the bitmap, and our source keeps its pixels for
+    // where no target draws it (G72).
+    SHDRAGIMAGE image = dragged.paths.empty() ? SHDRAGIMAGE{} : drag_image(dragged.paths.front());
+    pixels_t pixels = read_pixels(image.hbmpDragImage);
+    const POINT offset = image.ptOffset;
     // The drag image, and leave to say "Move to ..." in words where the target describes the drop.
     IDragSourceHelper2 *helper = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&helper))))
+    if (image.hbmpDragImage && SUCCEEDED(CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&helper))))
     {
       helper->SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT);
-      SHDRAGIMAGE image = drag_image(_drag_paths.front());
-      if (image.hbmpDragImage && FAILED(helper->InitializeFromBitmap(&image, data)))
-        DeleteObject(image.hbmpDragImage);
+      if (SUCCEEDED(helper->InitializeFromBitmap(&image, data)))
+        image.hbmpDragImage = nullptr;
       helper->Release();
     }
-    drag_source_t source(data, handle, _drag_paths.front());
-    thread.enter_modal();
-    const HRESULT done = SHDoDragDrop(handle, data, &source, DWORD(_drag_allowed), &effect);
-    thread.leave_modal();
+    if (image.hbmpDragImage)
+      DeleteObject(image.hbmpDragImage);
+    HRESULT done = DRAGDROP_S_CANCEL;
+    bool gone = false;
+    {
+      drag_source_t source(data, handle, std::move(pixels), offset);
+      destroyed_watch_t watch(*this);
+      thread->enter_modal();
+      done = SHDoDragDrop(handle, data, &source, DWORD(_drag_allowed), &effect);
+      thread->leave_modal();
+      gone = watch.gone;
+    }
+    result = drag_result(done, effect, data);
     data->Release();
-    if (done == DRAGDROP_S_DROP)
-      result = drop_action_t(effect & 7);
+    if (gone)
+      return;
   }
-  _drag_paths.clear();
   _window.on_input(drag_end_event_t{result});
   if (_buttons > 0)
   {
@@ -1422,6 +1521,8 @@ win32_window_t::win32_window_t(win32_display_t &display, window_impl_t &window)
 
 win32_window_t::~win32_window_t()
 {
+  for (auto *watch = _watches; watch; watch = watch->previous)
+    watch->gone = true;
   if (_drop_helper)
     _drop_helper->Release();
   if (!handle)
@@ -1538,14 +1639,15 @@ void win32_window_t::report_size()
 // a refresh later (G47). Turns run until a frame has been taken or none is due, at most three.
 void win32_window_t::turn_until_drawn()
 {
-  auto &thread = *_display.thread;
-  if (thread.modal == 0)
+  const auto thread = _display.thread;
+  if (thread->modal == 0)
     return;
+  destroyed_watch_t watch(*this);
   const auto before = _window.frames;
   for (int turn = 0; turn < 3; ++turn)
   {
-    thread.nested_turn();
-    if (_window.frames != before || !_window.frame_ready_now())
+    thread->nested_turn();
+    if (watch.gone || _window.frames != before || !_window.frame_ready_now())
       break;
   }
 }

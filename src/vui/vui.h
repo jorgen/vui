@@ -309,14 +309,16 @@ public:
   void set_cursor(cursor_t cursor);
   // The shape last set, the arrow until one is.
   [[nodiscard]] cursor_t cursor() const noexcept;
-  // Drag and drop with other programs (G70). start_drag hands files to the window system to be
-  // dragged, while the left button is held; a drag_end_event_t says how it ended. False where the
-  // window system cannot, which is everywhere but Windows for now. accept_drop answers what
-  // drop_event_t offered: what a drop here would do, `none` to refuse it. allow_system_drag(false)
-  // makes start_drag refuse, so a drag stays inside the window: for a test that drives the window
-  // through its input queue, where the system's drag would follow the real pointer instead.
-  bool start_drag(std::vector<std::string> paths, drop_action_t allowed);
-  void allow_system_drag(bool allow) noexcept;
+  // Drag and drop with other programs (G70). start_drag hands files, text or both to the window
+  // system to be dragged, while the left button is held; a drag_end_event_t says how it ended.
+  // False where the window system cannot, which is everywhere but Windows for now. accept_drop
+  // answers what drop_event_t offered: what a drop here would do, `none` to refuse it. It holds
+  // until the drag leaves or is dropped.
+  bool start_drag(drag_data_t data, drop_action_t allowed);
+  bool start_drag(std::vector<std::string> paths, drop_action_t allowed)
+  {
+    return start_drag(drag_data_t{std::move(paths), {}}, allowed);
+  }
   void accept_drop(drop_action_t action) noexcept;
   void request_frame();
 

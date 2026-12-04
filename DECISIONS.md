@@ -1151,7 +1151,7 @@ path a drag that left and came back already took. The image is the first item as
 it (IShellItemImageFactory), given to IDragSourceHelper2, with drop descriptions allowed.
 
 The runtime still carries the drag where the backend refuses one -- X11, Wayland, macOS, the null
-backend -- and where `window_t::allow_system_drag(false)` says so. The explorer's UI test does that:
+backend -- and where `run_config_t::system_drag` is off (G91). The explorer's UI test does that:
 it drives the window through its input queue, while OLE's drag follows the real pointer and the
 real button, and would drop wherever the user's mouse happened to be.
 
@@ -1417,10 +1417,11 @@ lost on demand.
 
 ## G89. A drop event inside our own drag asks for a turn
 
-A drag that leaves a window goes to the window system (G70), and on Windows `SHDoDragDrop` runs
-OLE's modal loop until the drop, with the event loop turning inside it on the modal timer. That
-timer is set for the loop's next timeout, at most a second away. When the drag comes back over one
-of the program's windows, OLE calls the drop target straight from that loop, on the same thread,
+A drag begun in a window goes to the window system at once (G72), and on Windows `SHDoDragDrop`
+runs OLE's modal loop until the drop, with the event loop turning inside it on the modal timer.
+That timer is set for the loop's next timeout, at most a second away. Over the program's own
+windows, the one the drag began in included, OLE calls the drop target straight from that loop, on
+the same thread,
 and the drop event was only recorded; the program saw it at the next timer, so whatever followed
 the pointer lagged, and was smooth only while something else kept the loop busy.
 
@@ -1449,3 +1450,55 @@ where a high-resolution one cannot. With nothing due, the loop still looks every
 The test runs a modal loop as SHDoDragDrop does, from a posted message rather than from inside a
 turn: a turn nested inside another turn cannot drain the queue the outer one is draining, so a
 modal loop run from a coroutine measures something else.
+
+## G91. Drag and drop: a move of files is the target's, and the rest of a review
+
+A review of drag and drop after G89 and G90 found these, all on the Windows side but the last few.
+
+**A move of files is done by the target.** On Windows DROPEFFECT_MOVE returned from a drop does
+not mean "moved": it asks the dragging program to delete the originals, the second half of a copy.
+A target that moves files itself, as Explorer does, returns something else, usually
+DROPEFFECT_NONE, and writes what it did on the data object as "Performed DropEffect" and "Logical
+Performed DropEffect"; calling Explorer's own folder drop target confirmed both, for a move and for
+a copy. vui did neither half:
+
+- As a source, it reported a drag by the effect SHDoDragDrop returned, so a move into Explorer
+  ended as `none`, and the explorer did not refresh the folder the files had left. It now reads
+  the logical effect from the data object first, then the performed one, then the returned one.
+- As a target, it returned DROPEFFECT_MOVE for a move of files, which a dragging program that does
+  what it is told answers by deleting them while vui's program is still moving them. A move of files
+  is now the program's to do, as Explorer's are: the target writes the move on the data object and
+  returns DROPEFFECT_NONE. A move of text still returns DROPEFFECT_MOVE, so the dragging program
+  deletes the text it dragged, which is what a move of text means everywhere. `drop_event_t` and
+  `drag_event_t::dropped` say which side finishes a move.
+
+**A drag ends as one action.** The window system picks one action from an answer that allows
+several, move before copy before link; the runtime's own drag reported the whole answer in
+`dropped`. Both now go through `one_of`, which is public for a program that needs the same pick.
+
+**A turn inside a window's own call can close it.** `run_drag` and `turn_until_drawn` turn the
+event loop from inside a call on the window, and a turn may close the window, which destroys the
+backend object. Both touched it afterwards. A `destroyed_watch_t` on the stack is marked by the
+destructor; after the turn the code looks at it and leaves without touching anything.
+
+**What G72 left behind.** The handoff to the window system is tried once, when the drag starts,
+not at the window's edge: the session's `refused_off` and its retry are gone, as are the comments
+that still spoke of the edge. The drag image is fetched from the shell once, not twice.
+
+**Smaller.**
+- `start_drag` takes `drag_data_t`, so text can be dragged as well as files; a paths overload
+  stays. On Windows text goes on the data object as CF_UNICODETEXT, on an empty shell data object
+  when there are no paths.
+- `window_t::allow_system_drag` was a test switch on the window. It is `run_config_t::system_drag`
+  now, since only the runtime has a drag of its own to keep.
+- Escape cancels a drag the runtime carries: the target hears `leave`, the source `end` with
+  `none`, and the press stays held without moves until it is released, which is no press. A drag
+  the window system carries it cancels itself.
+- The answer to a drag goes back to `none` on `leave` and `drop` in the window layer rather than in
+  the Win32 backend, and `accept_drop` calls `drop_answer_changed` on the backend when the answer
+  changes. Windows asks for the answer on every move and ignores it; Wayland is told only when it
+  changes, and X11 asks only while the pointer moves, so their drop targets will need it.
+
+Not tested: a real drag, which follows the real pointer (G70), so the source's reading of the
+performed effect and the closed-window guard are checked only by reading. The target's answers are
+tested by calling the registered drop target with shell data objects, for files and for text.

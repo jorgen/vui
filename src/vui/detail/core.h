@@ -340,11 +340,16 @@ public:
   [[nodiscard]] virtual native_window_t native() const = 0;
   // Hand a drag to the window system, while the left button is held (G70). False where this
   // backend cannot; true means a drag_end_event_t will follow.
-  virtual bool start_drag(std::vector<std::string> paths, drop_action_t allowed)
+  virtual bool start_drag(drag_data_t data, drop_action_t allowed)
   {
-    (void)paths;
+    (void)data;
     (void)allowed;
     return false;
+  }
+  // window_impl_t::drop_answer changed. Windows asks for the answer on every move and needs no
+  // telling; a window system that is told only when it changes is told from here (G91).
+  virtual void drop_answer_changed()
+  {
   }
   // Show the system's file dialog for this window and finish the request when it is answered
   // (G81). A backend without one finishes it with errc::not_supported, at once.
@@ -449,9 +454,9 @@ public:
   extent_t framebuffer;
   float scale = 1.0f;
   cursor_t cursor = cursor_t::arrow;
-  // The answer to a drag over the window, which the backend tells the dragging program (G70).
+  // The answer to a drag over the window, which the backend tells the dragging program (G70). Back
+  // to `none` when the drag leaves or is dropped.
   drop_action_t drop_answer = drop_action_t::none;
-  bool system_drag = true;
   bool visible = false;
   bool damaged = true;
   bool frame_tick = false;

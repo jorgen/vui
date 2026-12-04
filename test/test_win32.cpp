@@ -32,6 +32,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -297,16 +298,16 @@ TEST_CASE("win32: a short timer fires on time inside a modal loop")
     auto display = open_win32(loop);
     {
       auto window = vui::window_t::create(display);
-      co_await window->frame();
+      (void)co_await window->frame();
       modal_pump_t pump{hwnd_of(*window)};
       PostMessageW(poster, WM_APP, 0, LPARAM(&pump));
       for (int i = 0; i < 200 && !pump.inside; ++i)
-        co_await vio::sleep(loop, 5ms);
+        (void)co_await vio::sleep(loop, 5ms);
       REQUIRE(pump.inside);
       for (int i = 0; i < 20; ++i)
       {
         const auto asked = std::chrono::steady_clock::now();
-        co_await vio::sleep(loop, 4ms);
+        (void)co_await vio::sleep(loop, 4ms);
         late_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - asked - 4ms).count());
       }
       CHECK(pump.inside);
@@ -314,7 +315,7 @@ TEST_CASE("win32: a short timer fires on time inside a modal loop")
       // The pump only looks at `done` when it gets a message.
       PostMessageW(poster, WM_NULL, 0, 0);
       for (int i = 0; i < 200 && pump.inside; ++i)
-        co_await vio::sleep(loop, 5ms);
+        (void)co_await vio::sleep(loop, 5ms);
     }
     loop.stop();
   }(loop, poster, late_ms));
@@ -450,6 +451,27 @@ TEST_CASE("win32: a GL context draws or reports that GL is not available")
 #endif
 
 #if defined(_WIN32)
+namespace
+{
+// A DWORD a data object holds under a registered format, as a drop target writes the effect it
+// performed: -1 when it holds none.
+int data_dword(IDataObject *data, const wchar_t *format)
+{
+  FORMATETC f{CLIPFORMAT(RegisterClipboardFormatW(format)), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM medium{};
+  if (FAILED(data->GetData(&f, &medium)))
+    return -1;
+  int value = -1;
+  if (const auto *p = static_cast<const DWORD *>(GlobalLock(medium.hGlobal)))
+  {
+    value = int(*p);
+    GlobalUnlock(medium.hGlobal);
+  }
+  ReleaseStgMedium(&medium);
+  return value;
+}
+} // namespace
+
 TEST_CASE("win32: the window's drop target reports a drag and answers with what accept_drop said")
 {
   // OLE's calls made straight on the target RegisterDragDrop put on the window, with the shell's
@@ -515,7 +537,11 @@ TEST_CASE("win32: the window's drop target reports a drag and answers with what 
       window->accept_drop(vui::drop_action_t::move);
       effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
       target->Drop(data, 0, at, &effect);
-      CHECK(effect == DROPEFFECT_MOVE);
+      // Files moved are the program's to move: the dragging side is told, as Explorer tells it,
+      // that the move is done and it must not delete them (G91).
+      CHECK(effect == DROPEFFECT_NONE);
+      CHECK(data_dword(data, L"Performed DropEffect") == int(DROPEFFECT_MOVE));
+      CHECK(data_dword(data, L"Logical Performed DropEffect") == int(DROPEFFECT_MOVE));
       auto dropped = co_await drops;
       REQUIRE(dropped.has_value());
       CHECK(dropped->phase == vui::drop_phase_t::drop);
@@ -531,6 +557,78 @@ TEST_CASE("win32: the window's drop target reports a drag and answers with what 
     loop.stop();
   }(loop));
 }
+
+TEST_CASE("win32: text dropped as a move is the dragging side's to delete, and a copy of files is a copy")
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.title = "drop target", .size = {320, 200}, .visible = false});
+      REQUIRE(window.has_value());
+      auto drops = window->subscribe<vui::drop_event_t>();
+      const HWND hwnd = hwnd_of(*window);
+      auto *target = static_cast<IDropTarget *>(GetPropW(hwnd, L"OleDropTargetInterface"));
+      REQUIRE(target != nullptr);
+      POINT origin{12, 20};
+      ClientToScreen(hwnd, &origin);
+      const POINTL at{origin.x, origin.y};
+
+      // Text alone, on an empty shell data object, as start_drag makes one for text.
+      IDataObject *text = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&text))));
+      const wchar_t words[] = L"dragged words";
+      HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(words));
+      std::memcpy(GlobalLock(memory), words, sizeof(words));
+      GlobalUnlock(memory);
+      FORMATETC unicode{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+      STGMEDIUM medium{};
+      medium.tymed = TYMED_HGLOBAL;
+      medium.hGlobal = memory;
+      REQUIRE(SUCCEEDED(text->SetData(&unicode, &medium, TRUE)));
+
+      DWORD effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+      target->DragEnter(text, MK_LBUTTON, at, &effect);
+      auto entered = co_await drops;
+      REQUIRE(entered.has_value());
+      REQUIRE(entered->data);
+      CHECK(entered->data->text == "dragged words");
+      CHECK(entered->data->paths.empty());
+      window->accept_drop(vui::drop_action_t::move);
+      effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+      target->Drop(text, 0, at, &effect);
+      CHECK(effect == DROPEFFECT_MOVE);
+      CHECK(data_dword(text, L"Performed DropEffect") == int(DROPEFFECT_MOVE));
+      (void)co_await drops;
+      text->Release();
+
+      // Files copied: a copy, said both ways.
+      wchar_t self[MAX_PATH] = {};
+      GetModuleFileNameW(nullptr, self, MAX_PATH);
+      PIDLIST_ABSOLUTE item = nullptr;
+      REQUIRE(SUCCEEDED(SHParseDisplayName(self, nullptr, &item, 0, nullptr)));
+      PIDLIST_ABSOLUTE parent = ILClone(item);
+      ILRemoveLastID(parent);
+      PCUITEMID_CHILD child = ILFindLastID(item);
+      IDataObject *files = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(parent, 1, &child, nullptr, IID_PPV_ARGS(&files))));
+      effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+      target->DragEnter(files, MK_LBUTTON, at, &effect);
+      (void)co_await drops;
+      window->accept_drop(vui::drop_action_t::copy | vui::drop_action_t::move);
+      effect = DROPEFFECT_COPY;
+      target->Drop(files, MK_CONTROL, at, &effect);
+      CHECK(effect == DROPEFFECT_COPY);
+      CHECK(data_dword(files, L"Logical Performed DropEffect") == int(DROPEFFECT_COPY));
+      (void)co_await drops;
+      files->Release();
+      ILFree(parent);
+      ILFree(item);
+    }
+    loop.stop();
+  }(loop));
+}
+
 namespace
 {
 // The dialog `owner` has open on this thread: the common item dialog is a #32770 it owns.

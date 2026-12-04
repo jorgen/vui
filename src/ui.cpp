@@ -560,25 +560,33 @@ public:
       dragging(modifiers);
       return;
     }
-    if (_held.source)
+    // A press that became a drag gets no more moves, even once the drag is over.
+    if (_held.source && !_dragged)
       drag(_held.source, drag_phase_t::move, _pointer, modifiers, _clicks);
     update_cursor();
   }
 
   // ---- drag and drop (G70, G72). A drag begun by ui::start_drag goes to the window system at
   // once where the backend can take one, so it looks and behaves the same over this window as over
-  // any other, and arrives here as the window system's drop events. Where it cannot, the runtime
-  // carries the drag itself, inside the window.
-  bool start_drag(std::vector<std::string> paths, drop_action_t allowed)
+  // any other, and arrives here as the window system's drop events. Where it cannot, or
+  // run_config_t::system_drag is off, the runtime carries the drag itself, inside the window.
+  bool start_drag(drag_data_t data, drop_action_t allowed)
   {
-    if (!_held.source || _drag)
+    if (!_held.source || _drag || (data.paths.empty() && data.text.empty()))
       return false;
-    _drag = drag_session_t{_held.source, std::make_shared<const drag_data_t>(drag_data_t{std::move(paths), {}}), allowed};
+    _drag = drag_session_t{_held.source, std::make_shared<const drag_data_t>(std::move(data)), allowed};
     _dragged = true;
     _drop_data = _drag->data;
     _drop_allowed = allowed;
     _drop_from_here = true;
-    dragging(modifier_t::none);
+    drop_leave();
+    if (_config.system_drag && _window.start_drag(*_drag->data, allowed))
+    {
+      _drag->handed_off = true;
+      return true;
+    }
+    // The window system cannot take it: it stays inside, and leaving the window goes nowhere.
+    drop_over(_pointer);
     return true;
   }
 
@@ -588,18 +596,25 @@ public:
     if (_drag->handed_off)
       return;
     _drop_modifiers = modifiers;
-    if (!_drag->refused_off)
-    {
-      drop_leave();
-      if (_window.start_drag(_drag->data->paths, _drag->allowed))
-      {
-        _drag->handed_off = true;
-        return;
-      }
-      // This window system cannot take it: it stays inside, and leaving goes nowhere.
-      _drag->refused_off = true;
-    }
     drop_over(_pointer);
+  }
+
+  // Escape while the runtime carries a drag: nothing is dropped, and the source hears so. The press
+  // stays held, and its release is no press. A drag the window system has, it cancels itself.
+  bool cancel_drag(modifier_t modifiers)
+  {
+    if (!_drag || _drag->handed_off)
+      return false;
+    drop_leave();
+    _drop_data.reset();
+    _drop_from_here = false;
+    finish_drag(drop_action_t::none, _pointer, modifiers);
+    if (_cursor != cursor_t::arrow)
+    {
+      _cursor = cursor_t::arrow;
+      _window.set_cursor(cursor_t::arrow);
+    }
+    return true;
   }
 
   // Whether a pressable is still on screen: one that was is gone when its component unmounted.
@@ -690,11 +705,12 @@ public:
     }
   }
 
-  // Let go over the pressable under it: dropped there if it accepted, else nothing.
+  // Let go over the pressable under it: dropped there if it accepted, else nothing. One action, as
+  // the window system picks one from an answer of several.
   drop_action_t drop_here(point_t position)
   {
     drop_over(position);
-    const auto answer = drop_answer();
+    const auto answer = one_of(drop_answer());
     if (_drop_target && answer != drop_action_t::none)
       drop_emit(_drop_target, drop_phase_t::drop, position);
     else if (_drop_target)
@@ -1011,6 +1027,8 @@ public:
   // Space presses it -- held while down, pressed on release.
   void key(const key_event_t &event)
   {
+    if (event.pressed && event.key == vui::key_t::escape && cancel_drag(event.modifiers))
+      return;
     if (_focused && !owner_of(_focused))
       set_focus(nullptr, false);
     if (_focused)
@@ -2245,15 +2263,14 @@ private:
   const pressable_t *_mouse_capture = nullptr;
   std::uint8_t _mouse_held = 0;
 
-  // A drag begun by ui::start_drag (G70), and what it is over. `handed_off` once the window system
-  // carries it; `refused_off` when it could not, so the edge is not offered it again and again.
+  // A drag begun by ui::start_drag (G70). `handed_off` when the window system carries it (G72);
+  // otherwise the runtime does, inside the window.
   struct drag_session_t
   {
     const pressable_t *source = nullptr;
     std::shared_ptr<const drag_data_t> data;
     drop_action_t allowed = drop_action_t::none;
     bool handed_off = false;
-    bool refused_off = false;
   };
   std::optional<drag_session_t> _drag;
   // The press under way became a drag: its release is no press, and its end came from the drag.
@@ -2591,9 +2608,9 @@ void request_focus(runtime_t &runtime, const pressable_t *source) noexcept
   runtime.request_focus(source);
 }
 
-bool start_drag(runtime_t &runtime, std::vector<std::string> paths, drop_action_t allowed)
+bool start_drag(runtime_t &runtime, drag_data_t data, drop_action_t allowed)
 {
-  return runtime.start_drag(std::move(paths), allowed);
+  return runtime.start_drag(std::move(data), allowed);
 }
 
 bool scope_cancelled(const scope_t &scope) noexcept

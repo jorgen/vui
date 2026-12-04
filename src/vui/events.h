@@ -191,6 +191,18 @@ constexpr bool has(drop_action_t set, drop_action_t action) noexcept
   return (set & action) != drop_action_t::none;
 }
 
+// The one action a drop does when the answer allows several: move, else copy, else link, as
+// Windows picks.
+constexpr drop_action_t one_of(drop_action_t set) noexcept
+{
+  for (auto action : {drop_action_t::move, drop_action_t::copy, drop_action_t::link})
+  {
+    if (has(set, action))
+      return action;
+  }
+  return drop_action_t::none;
+}
+
 // What is being dragged: files and folders by path, UTF-8, and text.
 struct drag_data_t
 {
@@ -206,11 +218,15 @@ enum class drop_phase_t : std::uint8_t
   drop
 };
 
-// Something dragged over the window by the window system: from another program, or from this one
-// once its drag left the window it started in. Answer with window_t::accept_drop(); the answer
-// given by the time of the next event, or the drop, is what the dragging program is told. `data`
-// is shared by every event of one drag; a window system that reveals it only on the drop gives it
-// then, and none before.
+// Something dragged over the window by the window system: from another program, or from this one,
+// its own windows included. Answer with window_t::accept_drop(); the answer given by the time of
+// the next event, or the drop, is what the dragging program is told. `data` is shared by every
+// event of one drag; a window system that reveals it only on the drop gives it then, and none
+// before.
+//
+// A `move` of files is this program's to do: the dragging program is told the move is done and
+// does not delete them, as when Explorer moves files itself. A `move` of text asks the dragging
+// program to delete the text it dragged (G91).
 struct drop_event_t
 {
   drop_phase_t phase = drop_phase_t::enter;
@@ -221,8 +237,9 @@ struct drop_event_t
   std::shared_ptr<const drag_data_t> data;
 };
 
-// A drag this window started with window_t::start_drag() is over, and what the target did with it:
-// `none` when it was refused or cancelled.
+// A drag this window started with window_t::start_drag() is over, and what the target did with it,
+// one action: `none` when it was refused or cancelled. A `move` of files has been done by the
+// target; a `move` of text is this program's to finish by deleting what it dragged (G91).
 struct drag_end_event_t
 {
   drop_action_t action = drop_action_t::none;

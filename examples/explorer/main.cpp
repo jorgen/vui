@@ -4272,8 +4272,6 @@ int ui_test_main()
       auto window = vui::window_t::create(*display, {.title = "vui explorer test", .size = {1680, 1050}});
       if (!window)
         co_return 1;
-      // Its drags stay inside the window: the system's would follow the real pointer (G72).
-      window->allow_system_drag(false);
       auto closing = [](vui::window_t &window) -> vio::task_t<void>
       {
         auto requests = window.subscribe<vui::close_request_t>();
@@ -4281,7 +4279,8 @@ int ui_test_main()
         window.close();
       }(*window);
       auto test = ui_test(loop, *window, scratch, failures);
-      co_await ui::run(*window, explorer_t{scratch});
+      // Its drags stay inside the window: the system's would follow the real pointer (G72).
+      co_await ui::run(*window, explorer_t{scratch}, ui::run_config_t{.system_drag = false});
       co_await std::move(test);
       co_await std::move(closing);
 

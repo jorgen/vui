@@ -209,6 +209,9 @@ void window_impl_t::on_input(const window_event_t &event)
   }
   if (taken)
     mark_dirty();
+  // Whoever answered this drag answers the next one afresh.
+  if (const auto *drop = std::get_if<drop_event_t>(&event); drop && (drop->phase == drop_phase_t::leave || drop->phase == drop_phase_t::drop))
+    drop_answer = drop_action_t::none;
 }
 
 void window_impl_t::on_close_request()
@@ -750,21 +753,19 @@ cursor_t window_t::cursor() const noexcept
   return *this ? _impl->cursor : cursor_t::arrow;
 }
 
-bool window_t::start_drag(std::vector<std::string> paths, drop_action_t allowed)
+bool window_t::start_drag(drag_data_t data, drop_action_t allowed)
 {
-  return *this && _impl->system_drag && _impl->backend->start_drag(std::move(paths), allowed);
-}
-
-void window_t::allow_system_drag(bool allow) noexcept
-{
-  if (*this)
-    _impl->system_drag = allow;
+  if (!*this || (data.paths.empty() && data.text.empty()))
+    return false;
+  return _impl->backend->start_drag(std::move(data), allowed);
 }
 
 void window_t::accept_drop(drop_action_t action) noexcept
 {
-  if (_impl)
-    _impl->drop_answer = action;
+  if (!*this || _impl->drop_answer == action)
+    return;
+  _impl->drop_answer = action;
+  _impl->backend->drop_answer_changed();
 }
 
 void window_t::request_frame()

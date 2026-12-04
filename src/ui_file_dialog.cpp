@@ -216,7 +216,7 @@ node_t file_picker_t::view() const
              .border_color = ring ? t.focus_ring : t.border,
              .events = _list,
              .grow = 1,
-             .padding = float(list_border),
+             .padding = int(list_border),
              .align_x = align_t::start,
              .align_y = align_t::start,
              .clip = true};

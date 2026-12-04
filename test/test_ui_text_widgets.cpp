@@ -857,8 +857,10 @@ struct drag_root_t
 {
   ui::pressable_t from, to;
   vui::drop_action_t answer = vui::drop_action_t::move;
+  vui::drag_data_t dragged{{"/x/a.txt"}, {}};
   bool started = false;
   int presses = 0;
+  int moves_after_start = 0;
   std::vector<ui::drop_event_t> drops;
   std::vector<ui::drag_event_t> ends;
 
@@ -885,8 +887,10 @@ struct drag_root_t
         const auto &drag = std::get<0>(*event);
         if (drag.phase == ui::drag_phase_t::begin)
           started = false;
-        else if (drag.phase == ui::drag_phase_t::move && !started)
-          started = ui::start_drag(scope, {"/x/a.txt"}, vui::drop_action_t::copy | vui::drop_action_t::move);
+        else if (drag.phase == ui::drag_phase_t::move && started)
+          ++moves_after_start;
+        else if (drag.phase == ui::drag_phase_t::move)
+          started = ui::start_drag(scope, dragged, vui::drop_action_t::copy | vui::drop_action_t::move);
         else if (drag.phase == ui::drag_phase_t::end)
           ends.push_back(drag);
       }
@@ -946,6 +950,66 @@ TEST_CASE("ui drag and drop: a drag inside the window drops where it is accepted
           CHECK(root.ends[0].dropped == vui::drop_action_t::move);
           // A drag is not a press, on either end.
           CHECK(root.presses == 0);
+        });
+}
+
+TEST_CASE("ui drag and drop: an answer of several actions drops as one, and text can be dragged")
+{
+  drag_root_t root;
+  root.answer = vui::drop_action_t::copy | vui::drop_action_t::move;
+  root.dragged = vui::drag_data_t{{}, "some words"};
+  frame_t frame;
+  drive(root, frame,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          co_await drag_across(loop, window, frame, root, false);
+          REQUIRE(!root.drops.empty());
+          CHECK(root.drops.back().phase == vui::drop_phase_t::drop);
+          REQUIRE(root.drops.back().data);
+          CHECK(root.drops.back().data->text == "some words");
+          CHECK(root.drops.back().data->paths.empty());
+          REQUIRE(root.ends.size() == 1);
+          // Move before copy, as the window system picks (G91).
+          CHECK(root.ends[0].dropped == vui::drop_action_t::move);
+        });
+}
+
+TEST_CASE("ui drag and drop: Escape cancels a drag the runtime carries, and the release is no press")
+{
+  drag_root_t root;
+  frame_t frame;
+  drive(root, frame,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          const auto a = rect_of(frame, &root.from);
+          const auto b = rect_of(frame, &root.to);
+          const vui::point_t start{a.x + 50.0, a.y + 50.0};
+          const vui::point_t over{b.x + 50.0, b.y + 50.0};
+          window.impl()->on_input(vui::pointer_move_event_t{start});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, start});
+          window.impl()->on_input(vui::pointer_move_event_t{{start.x + 10, start.y}});
+          co_await settle(loop);
+          window.impl()->on_input(vui::pointer_move_event_t{over});
+          co_await settle(loop);
+          REQUIRE(root.started);
+          REQUIRE(!root.drops.empty());
+          CHECK(root.drops.back().phase != vui::drop_phase_t::leave);
+          window.impl()->on_input(vui::key_event_t{vui::key_t::escape, 0, vui::modifier_t::none, true});
+          co_await settle(loop);
+          REQUIRE(root.ends.size() == 1);
+          CHECK(root.ends[0].dropped == vui::drop_action_t::none);
+          CHECK(root.drops.back().phase == vui::drop_phase_t::leave);
+          const auto drops_before = root.drops.size();
+          // Still held: moving and letting go over the target drops nothing and presses nothing.
+          window.impl()->on_input(vui::pointer_move_event_t{{over.x + 5, over.y}});
+          co_await settle(loop);
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {over.x + 5, over.y}});
+          co_await settle(loop);
+          CHECK(root.drops.size() == drops_before);
+          CHECK(root.ends.size() == 1);
+          CHECK(root.presses == 0);
+          CHECK(root.moves_after_start == 0);
+          CHECK(window.cursor() == vui::cursor_t::arrow);
         });
 }
 

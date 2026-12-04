@@ -182,7 +182,8 @@ struct drag_event_t
   modifier_t modifiers = modifier_t::none;
   int clicks = 1;
   // On the `end` of a press that ui::start_drag turned into a drag and drop: what the target did
-  // with it, `none` when nothing took it.
+  // with it, one action, `none` when nothing took it. A `move` of files the target has done; a
+  // `move` of text is the source's to finish by deleting what it dragged (G91).
   drop_action_t dropped = drop_action_t::none;
 };
 
@@ -1761,17 +1762,23 @@ namespace detail
 {
 void invalidate_component(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
 void request_focus(runtime_t &runtime, const pressable_t *source) noexcept;
-bool start_drag(runtime_t &runtime, std::vector<std::string> paths, drop_action_t allowed);
+bool start_drag(runtime_t &runtime, drag_data_t data, drop_action_t allowed);
 } // namespace detail
 
-// Begin dragging `paths` from the pressable the left button is held on (G70), from its
-// drag_event_t `move` once the pointer has gone far enough to mean it. Inside the window the drag
-// goes to pressables subscribed to drop_event_t; past the window's edge the window system carries it
-// to other programs, where the backend can. The pressable gets no more moves; its `end` comes when
-// the drag is over, with `dropped` saying what the target did. False when no button is held there.
+// Begin dragging files, text or both from the pressable the left button is held on (G70), from its
+// drag_event_t `move` once the pointer has gone far enough to mean it. Where the backend can, the
+// window system carries the drag from the start, over this window and every other (G72), and
+// pressables subscribed to drop_event_t hear it as the window system's drop events; elsewhere the
+// runtime carries it inside the window, and Escape cancels it. The pressable gets no more moves; its
+// `end` comes when the drag is over, with `dropped` saying what the target did. False when no button
+// is held there, or nothing is given to drag.
+inline bool start_drag(scope_t &scope, drag_data_t data, drop_action_t allowed = drop_action_t::copy | drop_action_t::move)
+{
+  return detail::start_drag(detail::scope_runtime(scope), std::move(data), allowed);
+}
 inline bool start_drag(scope_t &scope, std::vector<std::string> paths, drop_action_t allowed = drop_action_t::copy | drop_action_t::move)
 {
-  return detail::start_drag(detail::scope_runtime(scope), std::move(paths), allowed);
+  return start_drag(scope, drag_data_t{std::move(paths), {}}, allowed);
 }
 
 // Give `source` keyboard focus, from a behaviour, as soon as a box showing it has been drawn: a field
@@ -2332,6 +2339,10 @@ struct run_config_t
   std::function<void(std::span<const draw_item_t>)> on_layout;
   // Called after every layout with the display list, whether or not anything draws it.
   std::function<void(const display_list_t &)> on_display_list;
+  // Drags begun with ui::start_drag go to the window system where it can take them (G72). Off, the
+  // runtime carries them inside the window: for a test that drives the window through its input
+  // queue, where the system's drag would follow the real pointer and drop wherever it is.
+  bool system_drag = true;
   // Called with which renderer was chosen ("vulkan: <device>", "gl") or why none was ("none: ...").
   // When one fails -- a lost device, say -- it is called with "lost: <renderer>" and again with its
   // replacement. It is replaced at most three times with no frame drawn between, then drawing stops
