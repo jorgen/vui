@@ -55,6 +55,12 @@ std::string utf8(const fs::path &path)
   return std::string(text.begin(), text.end());
 }
 
+// A UTF-8 path as the picker gives one, as a path: std::filesystem::u8path without its deprecation.
+fs::path to_path(std::string_view text)
+{
+  return fs::path(std::u8string(text.begin(), text.end()));
+}
+
 // A folder of its own for each test, filled with `files` (empty files) and `folders`.
 struct tree_t
 {
@@ -193,7 +199,7 @@ TEST_CASE("ui file picker: folders first, by name without case, hidden names lef
   tree_t tree("vui_picker_list", {"b.txt", "A.png", ".hidden", "c.TXT"}, {"beta", "Alpha"});
   picker_root_t root{.options = {.mode = vui::file_dialog_mode_t::open, .folder = tree.path(), .filters = {{"Text", {"*.txt"}}, {"Everything", {"*"}}}}};
   drive(root, [&](vio::event_loop_t &, vui::window_t &, const std::vector<seen_t> &) -> vio::task_t<void> {
-    CHECK(fs::equivalent(fs::u8path(root.picker.folder()), tree.root));
+    CHECK(fs::equivalent(to_path(root.picker.folder()), tree.root));
     CHECK(names(root.picker) == std::vector<std::string>{"Alpha", "beta", "b.txt", "c.TXT"});
     co_return;
   });
@@ -209,12 +215,12 @@ TEST_CASE("ui file picker: a double click enters a folder, Backspace comes back 
     click(window, at);
     click(window, at);
     co_await settle(loop);
-    CHECK(fs::equivalent(fs::u8path(root.picker.folder()), tree.root / "inner"));
+    CHECK(fs::equivalent(to_path(root.picker.folder()), tree.root / "inner"));
     CHECK(names(root.picker) == std::vector<std::string>{"deep.txt"});
 
     key(window, vui::key_t::backspace);
     co_await settle(loop);
-    CHECK(fs::equivalent(fs::u8path(root.picker.folder()), tree.root));
+    CHECK(fs::equivalent(to_path(root.picker.folder()), tree.root));
 
     const auto file = row_point(seen, root.picker, 1);
     click(window, file);
@@ -222,7 +228,7 @@ TEST_CASE("ui file picker: a double click enters a folder, Backspace comes back 
     co_await settle(loop);
     REQUIRE(root.answer.has_value());
     REQUIRE(root.answer->size() == 1);
-    CHECK(fs::equivalent(fs::u8path(root.answer->front()), tree.root / "top.txt"));
+    CHECK(fs::equivalent(to_path(root.answer->front()), tree.root / "top.txt"));
   });
 }
 
@@ -239,8 +245,8 @@ TEST_CASE("ui file picker: open_multiple adds rows with Ctrl and answers with ev
     co_await settle(loop);
     REQUIRE(root.answer.has_value());
     REQUIRE(root.answer->size() == 2);
-    CHECK(fs::equivalent(fs::u8path((*root.answer)[0]), tree.root / "a.txt"));
-    CHECK(fs::equivalent(fs::u8path((*root.answer)[1]), tree.root / "c.txt"));
+    CHECK(fs::equivalent(to_path((*root.answer)[0]), tree.root / "a.txt"));
+    CHECK(fs::equivalent(to_path((*root.answer)[1]), tree.root / "c.txt"));
   });
 }
 
@@ -256,7 +262,7 @@ TEST_CASE("ui file picker: the keyboard walks the list and Enter opens the file 
     co_await settle(loop);
     REQUIRE(root.answer.has_value());
     REQUIRE(root.answer->size() == 1);
-    CHECK(fs::equivalent(fs::u8path(root.answer->front()), tree.root / "three.txt"));
+    CHECK(fs::equivalent(to_path(root.answer->front()), tree.root / "three.txt"));
   });
 }
 
@@ -270,7 +276,7 @@ TEST_CASE("ui file picker: a save adds the filter's extension, and asks again be
     co_await settle(loop);
     REQUIRE(root.answer.has_value());
     REQUIRE(root.answer->size() == 1);
-    CHECK(fs::u8path(root.answer->front()) == tree.root / "fresh.txt");
+    CHECK(to_path(root.answer->front()) == tree.root / "fresh.txt");
   });
 
   // A file that is there: the first press only says so.
@@ -284,7 +290,7 @@ TEST_CASE("ui file picker: a save adds the filter's extension, and asks again be
     co_await settle(loop);
     REQUIRE(again.answer.has_value());
     REQUIRE(again.answer->size() == 1);
-    CHECK(fs::equivalent(fs::u8path(again.answer->front()), tree.root / "taken.txt"));
+    CHECK(fs::equivalent(to_path(again.answer->front()), tree.root / "taken.txt"));
   });
 }
 
@@ -312,7 +318,7 @@ TEST_CASE("ui file picker: a folder dialog lists only folders and answers with t
     co_await settle(loop);
     REQUIRE(root.answer.has_value());
     REQUIRE(root.answer->size() == 1);
-    CHECK(fs::equivalent(fs::u8path(root.answer->front()), tree.root));
+    CHECK(fs::equivalent(to_path(root.answer->front()), tree.root));
   });
 }
 

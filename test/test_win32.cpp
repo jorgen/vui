@@ -688,6 +688,13 @@ std::filesystem::path fresh_folder(const char *name)
 
 using dialog_answer_t = std::expected<std::vector<std::string>, vio::error_t>;
 
+// A UTF-8 path as a dialog answers with one, as a path: std::filesystem::u8path without its
+// deprecation.
+std::filesystem::path to_path(std::string_view text)
+{
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
 // Runs one dialog on a fresh window and answers it with `command`.
 dialog_answer_t run_dialog(vui::file_dialog_t options, int command, bool close_window = false)
 {
@@ -719,7 +726,7 @@ TEST_CASE("win32: a save dialog answers with the name it was given, in the folde
   auto answer = run_dialog({.mode = vui::file_dialog_mode_t::save, .title = "Save the test file", .folder = folder.string(), .name = "chosen", .filters = {{"Text", {"*.txt"}}}}, IDOK);
   REQUIRE(answer.has_value());
   REQUIRE(answer->size() == 1);
-  const std::filesystem::path path = std::filesystem::u8path(answer->front());
+  const std::filesystem::path path = to_path(answer->front());
   // The filter's extension is the default one.
   CHECK(path.filename() == "chosen.txt");
   CHECK(std::filesystem::equivalent(path.parent_path(), folder));
@@ -733,7 +740,7 @@ TEST_CASE("win32: an open dialog answers with the existing file it was pointed a
   auto answer = run_dialog({.mode = vui::file_dialog_mode_t::open, .folder = folder.string(), .name = "existing.txt"}, IDOK);
   REQUIRE(answer.has_value());
   REQUIRE(answer->size() == 1);
-  CHECK(std::filesystem::equivalent(std::filesystem::u8path(answer->front()), folder / "existing.txt"));
+  CHECK(std::filesystem::equivalent(to_path(answer->front()), folder / "existing.txt"));
   std::filesystem::remove_all(folder);
 }
 
