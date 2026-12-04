@@ -1428,3 +1428,24 @@ the pointer lagged, and was smooth only while something else kept the loop busy.
 turn runs from OLE's message pump, as the timer's do. It posts rather than turning there, so the
 program's code does not run inside OLE's call to the drop target. A drag from another program is
 untouched: there the program's own loop is running and turns after each message anyway.
+
+## G90. Inside a modal loop, a precise timer wakes the event loop
+
+G89 made a drop event reach the program at once, but the frame that shows it still came late. A
+frame is due on the frame clock, a vio timer a refresh away, and inside a modal loop (a drag, a size
+loop, a file dialog) the event loop turned for timers only on WM_TIMER. That waits at least 10 ms,
+fires on the system tick, 15.6 ms by default, and comes after every other message. A 4 ms timer
+fired about 12 ms late, so a frame missed its refresh and usually showed the event before the last:
+62 drag events a second drew about 32 frames, with gaps up to 154 ms.
+
+The helper is now woken by a high-resolution waitable timer (Windows 10 1803 and later), watched
+from the thread pool, whose callback posts the wake message; the modal loop runs the turn from its
+message pump, as before. The same 4 ms timer is now about half a millisecond late. Sleeping in the
+wake handler until the frame is due would also have drawn on time, but it holds the modal loop's
+input for up to a refresh each time, and timeBeginPeriod changes the tick for the whole process and
+costs power. Where the timer cannot be made, WM_TIMER is still used, and an ordinary waitable timer
+where a high-resolution one cannot. With nothing due, the loop still looks every 10 ms.
+
+The test runs a modal loop as SHDoDragDrop does, from a posted message rather than from inside a
+turn: a turn nested inside another turn cannot drain the queue the outer one is draining, so a
+modal loop run from a coroutine measures something else.

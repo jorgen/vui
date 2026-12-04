@@ -206,6 +206,14 @@ public:
   ~win32_thread_t() override
   {
     stop_forwarder();
+    if (_modal_wait)
+    {
+      SetThreadpoolWait(_modal_wait, nullptr, nullptr);
+      WaitForThreadpoolWaitCallbacks(_modal_wait, TRUE);
+      CloseThreadpoolWait(_modal_wait);
+    }
+    if (_modal_clock)
+      CloseHandle(_modal_clock);
     if (_arm)
       CloseHandle(_arm);
     if (_finished)
@@ -227,6 +235,7 @@ public:
     helper = CreateWindowExW(0, helper_class, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), this);
     if (!helper)
       return vio::errc::out_of_memory;
+    open_modal_clock();
     _arm = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     _finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!_arm || !_finished)
@@ -276,7 +285,16 @@ public:
   void leave_modal()
   {
     if (modal > 0 && --modal == 0)
-      KillTimer(helper, modal_timer);
+    {
+      if (_modal_wait)
+      {
+        // A wake already on its way finds no modal loop and is ignored.
+        CancelWaitableTimer(_modal_clock);
+        SetThreadpoolWait(_modal_wait, nullptr, nullptr);
+      }
+      else
+        KillTimer(helper, modal_timer);
+    }
   }
 
   void nested_turn()
@@ -305,13 +323,47 @@ public:
   bool showing_dialog = false;
 
 private:
+  // Inside a modal loop the event loop turns when the helper is woken (G90). WM_TIMER cannot do it
+  // on time: it waits at least 10 ms, fires on the system tick, and comes after every other
+  // message, so a frame due in 5 ms came a tick or two late. A high-resolution waitable timer,
+  // watched from the thread pool, posts the wake instead; WM_TIMER is left for where it cannot be
+  // made (before Windows 10 1803 the timer is an ordinary one, on the tick).
+  void open_modal_clock()
+  {
+#if !defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+    _modal_clock = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!_modal_clock)
+      _modal_clock = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    if (!_modal_clock)
+      return;
+    _modal_wait = CreateThreadpoolWait([](PTP_CALLBACK_INSTANCE, void *context, PTP_WAIT, TP_WAIT_RESULT) { PostMessageW(static_cast<HWND>(context), wake_message, 0, 0); },
+                                       helper, nullptr);
+    if (!_modal_wait)
+    {
+      CloseHandle(_modal_clock);
+      _modal_clock = nullptr;
+    }
+  }
+
   void arm_modal_timer()
   {
     const std::int64_t next = detail::timeout_ns(vio::loop_next_timeout(loop));
-    UINT milliseconds = USER_TIMER_MINIMUM;
-    if (next > 0)
-      milliseconds = static_cast<UINT>(std::clamp<std::int64_t>(next / 1'000'000, USER_TIMER_MINIMUM, 1000));
-    SetTimer(helper, modal_timer, milliseconds, nullptr);
+    if (!_modal_wait)
+    {
+      UINT milliseconds = USER_TIMER_MINIMUM;
+      if (next > 0)
+        milliseconds = static_cast<UINT>(std::clamp<std::int64_t>(next / 1'000'000, USER_TIMER_MINIMUM, 1000));
+      SetTimer(helper, modal_timer, milliseconds, nullptr);
+      return;
+    }
+    // Nothing due: look again every 10 ms, as WM_TIMER did, for work recorded without a wake.
+    std::int64_t due_ns = next < 0 ? 10'000'000 : std::min<std::int64_t>(next, 1'000'000'000);
+    LARGE_INTEGER due;
+    due.QuadPart = -(due_ns / 100); // relative, in 100 ns units
+    SetWaitableTimer(_modal_clock, &due, 0, nullptr, nullptr, FALSE);
+    SetThreadpoolWait(_modal_wait, _modal_clock, nullptr);
   }
 
   void forward()
@@ -357,6 +409,8 @@ private:
     _forwarder.join();
   }
 
+  HANDLE _modal_clock = nullptr;
+  PTP_WAIT _modal_wait = nullptr;
   HANDLE _port = nullptr;
   HANDLE _arm = nullptr;
   HANDLE _finished = nullptr;
@@ -1290,9 +1344,9 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     _dragged_in.reset();
     _window.drop_answer = drop_action_t::none;
   }
-  // From inside our own drag's modal loop the loop turns only on the modal timer, up to a second
-  // apart, so the program would see this late (G89). Ask for a turn; a turn run from here would run
-  // the program's code inside OLE's call.
+  // Inside our own drag's modal loop the loop turns only when the helper is woken, so ask for a turn
+  // now (G89) rather than at the next timeout (G90); a turn run from here would run the program's
+  // code inside OLE's call.
   if (_display.thread->modal > 0)
     PostMessageW(_display.thread->helper, wake_message, 0, 0);
   return effect;

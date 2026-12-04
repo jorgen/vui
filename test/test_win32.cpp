@@ -245,6 +245,87 @@ TEST_CASE("win32: the loop keeps turning inside a modal size loop")
   CHECK(ticks_inside >= 5);
 }
 
+// What a frame waits for inside a modal loop is a timer: the frame clock's, a refresh away. If the
+// loop only turns on WM_TIMER, which waits at least 10 ms and fires on the system tick, a frame is
+// a tick late and shows the input before the last (G90).
+namespace
+{
+struct modal_pump_t
+{
+  HWND window = nullptr; // the vui window the modal loop is for
+  bool inside = false;
+  bool done = false;
+};
+
+// Runs a modal loop as SHDoDragDrop does: from a posted message, so from the message pump and not
+// from inside a turn of the event loop, around the vui window's WM_ENTERSIZEMOVE.
+LRESULT CALLBACK modal_pump_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+  if (message != WM_APP)
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  auto &pump = *reinterpret_cast<modal_pump_t *>(lparam);
+  SendMessageW(pump.window, WM_ENTERSIZEMOVE, 0, 0);
+  pump.inside = true;
+  const auto until = std::chrono::steady_clock::now() + 5s;
+  while (!pump.done && std::chrono::steady_clock::now() < until)
+  {
+    MSG next;
+    if (GetMessageW(&next, nullptr, 0, 0) <= 0)
+      break;
+    TranslateMessage(&next);
+    DispatchMessageW(&next);
+  }
+  pump.inside = false;
+  SendMessageW(pump.window, WM_EXITSIZEMOVE, 0, 0);
+  return 0;
+}
+} // namespace
+
+TEST_CASE("win32: a short timer fires on time inside a modal loop")
+{
+  WNDCLASSW type{};
+  type.lpfnWndProc = modal_pump_procedure;
+  type.hInstance = GetModuleHandleW(nullptr);
+  type.lpszClassName = L"vui_test_modal_pump";
+  RegisterClassW(&type);
+  const HWND poster = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, type.hInstance, nullptr);
+  REQUIRE(poster);
+
+  vio::event_loop_t loop;
+  std::vector<double> late_ms;
+  run_gui_test(loop, [](vio::event_loop_t &loop, HWND poster, std::vector<double> &late_ms) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display);
+      co_await window->frame();
+      modal_pump_t pump{hwnd_of(*window)};
+      PostMessageW(poster, WM_APP, 0, LPARAM(&pump));
+      for (int i = 0; i < 200 && !pump.inside; ++i)
+        co_await vio::sleep(loop, 5ms);
+      REQUIRE(pump.inside);
+      for (int i = 0; i < 20; ++i)
+      {
+        const auto asked = std::chrono::steady_clock::now();
+        co_await vio::sleep(loop, 4ms);
+        late_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - asked - 4ms).count());
+      }
+      CHECK(pump.inside);
+      pump.done = true;
+      // The pump only looks at `done` when it gets a message.
+      PostMessageW(poster, WM_NULL, 0, 0);
+      for (int i = 0; i < 200 && pump.inside; ++i)
+        co_await vio::sleep(loop, 5ms);
+    }
+    loop.stop();
+  }(loop, poster, late_ms));
+  DestroyWindow(poster);
+  REQUIRE(late_ms.size() == 20);
+  std::sort(late_ms.begin(), late_ms.end());
+  MESSAGE("lateness ms, median " << late_ms[10] << ", worst " << late_ms.back());
+  // A tick of the default 15.6 ms timer is far past this; a precise timer is well inside it.
+  CHECK(late_ms[10] < 3.0);
+}
+
 TEST_CASE("win32: there is no primary selection, and asking for it says so")
 {
   vio::event_loop_t loop;
