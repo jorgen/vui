@@ -31,11 +31,13 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -164,44 +166,75 @@ float to_linear(float c)
   return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
+// d3d11.dll, opened once and never closed, as the Vulkan loader is: freeing it with the last device
+// unloads the runtime and the driver while they may still have cleanup to run.
+struct api_t
+{
+  PFN_D3D11_CREATE_DEVICE create_device = nullptr;
+  const char *missing = nullptr;
+};
+
+const api_t &load_api()
+{
+  static const api_t api = []
+  {
+    api_t a;
+    HMODULE d3d11 = LoadLibraryW(L"d3d11.dll");
+    if (!d3d11)
+    {
+      a.missing = "d3d11.dll could not be loaded";
+      return a;
+    }
+    a.create_device = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void (*)()>(GetProcAddress(d3d11, "D3D11CreateDevice")));
+    if (!a.create_device)
+      a.missing = "d3d11.dll has no D3D11CreateDevice";
+    return a;
+  }();
+  return api;
+}
+
 // A device and its immediate context, hardware first, then WARP so it also runs where there is no
 // GPU driver: a VM, a remote session, CI. VUI_D3D11_WARP=1 asks for WARP only.
 struct device_t
 {
-  HMODULE library = nullptr;
   com_t<ID3D11Device> device;
   com_t<ID3D11DeviceContext> context;
   com_t<IDXGIFactory2> factory;
+  com_t<ID3D11InfoQueue> messages;
   std::string name;
   bool warp = false;
 
   device_t() = default;
   device_t(const device_t &) = delete;
   device_t &operator=(const device_t &) = delete;
-  ~device_t()
+
+  // What the debug layer said since last asked, to stderr: on its own it only tells a debugger.
+  void report_messages() const
   {
-    // The objects first: the library holds their code.
-    factory.reset();
-    context.reset();
-    device.reset();
-    if (library)
-      FreeLibrary(library);
+    if (!messages)
+      return;
+    const UINT64 count = messages->GetNumStoredMessages();
+    for (UINT64 i = 0; i < count; ++i)
+    {
+      SIZE_T bytes = 0;
+      messages->GetMessage(i, nullptr, &bytes);
+      std::vector<std::byte> storage(bytes);
+      auto *message = reinterpret_cast<D3D11_MESSAGE *>(storage.data());
+      if (SUCCEEDED(messages->GetMessage(i, message, &bytes)) && message->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
+        std::fprintf(stderr, "d3d11 debug: %.*s\n", int(message->DescriptionByteLength), message->pDescription);
+    }
+    messages->ClearStoredMessages();
   }
 
   bool create(std::string &why)
   {
-    library = LoadLibraryW(L"d3d11.dll");
-    if (!library)
+    const api_t &api = load_api();
+    if (api.missing)
     {
-      why = "d3d11.dll could not be loaded";
+      why = api.missing;
       return false;
     }
-    auto create_device = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void (*)()>(GetProcAddress(library, "D3D11CreateDevice")));
-    if (!create_device)
-    {
-      why = "d3d11.dll has no D3D11CreateDevice";
-      return false;
-    }
+    const auto create_device = api.create_device;
     // The shader is shader model 5.0, which needs 11_0.
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     UINT flags = 0;
@@ -236,6 +269,8 @@ struct device_t
       why = "no device at feature level 11_0 (" + tried + ")";
       return false;
     }
+    if (flags & D3D11_CREATE_DEVICE_DEBUG)
+      messages = device.as<ID3D11InfoQueue>();
 
     // DXGI through the device: its adapter, and the factory that made it, which a swap chain
     // must come from.
@@ -516,6 +551,14 @@ private:
 constexpr DXGI_FORMAT buffer_format = DXGI_FORMAT_B8G8R8A8_UNORM;
 constexpr DXGI_FORMAT view_format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
+// A swap chain larger than any texture cannot be made, and a window across several large monitors
+// asks for one: draw at the largest size and let the swap chain stretch it, as Vulkan does.
+extent_t clamp_extent(extent_t size)
+{
+  constexpr int largest = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+  return {std::min(size.width, largest), std::min(size.height, largest)};
+}
+
 class d3d11_renderer_t final : public renderer_t
 {
 public:
@@ -558,7 +601,7 @@ public:
 
   bool render(const display_list_t &list) override
   {
-    const extent_t wanted = list.framebuffer;
+    const extent_t wanted = clamp_extent(list.framebuffer);
     if (wanted.width <= 0 || wanted.height <= 0 || IsIconic(_hwnd))
     {
       _pipeline->forget_atlas();
@@ -590,6 +633,7 @@ public:
     // Queued for the next refresh. With one frame of latency this blocks only while the previous
     // frame has not been shown yet. Occluded is not a failure: the frame is simply not seen.
     const HRESULT hr = _swapchain->Present(1, 0);
+    _d.report_messages();
     if (hr == DXGI_STATUS_OCCLUDED)
       return true;
     if (is_lost(hr) || FAILED(hr))
@@ -663,6 +707,12 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
       return std::nullopt;
     }
   }
+  // Refused rather than clamped: the caller compares the image against the size it asked for.
+  if (list.framebuffer.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || list.framebuffer.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+  {
+    why = "the framebuffer is larger than a texture can be";
+    return std::nullopt;
+  }
   device_t d;
   if (!d.create(why))
     return std::nullopt;
@@ -720,6 +770,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
   for (int y = 0; y < extent.height; ++y)
     std::memcpy(out.rgba.data() + std::size_t(y) * row, static_cast<const std::uint8_t *>(mapped.pData) + std::size_t(y) * mapped.RowPitch, row);
   d.context->Unmap(readback.get(), 0);
+  d.report_messages();
   return out;
 }
 } // namespace vui::ui::detail
