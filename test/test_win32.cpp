@@ -457,6 +457,167 @@ TEST_CASE("win32: a change after a pause has its frame at once")
   CHECK(took_ms[6] < 5.0);
 }
 
+namespace
+{
+// A drop zone that grows by one with every drag event it hears.
+struct dropped_on_t
+{
+  int heard = 0;
+  vui::ui::pressable_t zone;
+
+  vui::ui::node_t view() const
+  {
+    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone, .children = {vui::ui::box_t{.size = {10 + heard, 10}, .color = {1, 1, 1, 1}}}};
+  }
+
+  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  {
+    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    while (auto drop = co_await drops)
+    {
+      ++heard;
+      if (drop->phase == vui::drop_phase_t::enter || drop->phase == vui::drop_phase_t::over)
+        zone.accept_drop(vui::drop_action_t::copy);
+    }
+  }
+};
+
+// A drag over the vui window as our own SHDoDragDrop makes it: inside a modal loop run from the
+// message pump, OLE's calls made on the window's drop target, one DragOver every 60 ms.
+struct drag_pump_t
+{
+  HWND window = nullptr;
+  IDropTarget *target = nullptr;
+  IDataObject *data = nullptr;
+  const int *shown = nullptr; // the count of drag events the last frame showed
+  const std::chrono::steady_clock::time_point *shown_at = nullptr;
+  std::vector<double> took_ms;
+  int sent = 0;
+  std::chrono::steady_clock::time_point asked;
+  bool inside = false;
+  bool done = false;
+};
+
+LRESULT CALLBACK drag_pump_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+  if (message == WM_TIMER)
+  {
+    auto &pump = *reinterpret_cast<drag_pump_t *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    // The enter was the first event heard, so the frame for the last DragOver shows one more.
+    if (pump.sent > 0 && *pump.shown == pump.sent + 1)
+      pump.took_ms.push_back(std::chrono::duration<double, std::milli>(*pump.shown_at - pump.asked).count());
+    if (pump.sent == 12)
+    {
+      pump.done = true;
+      return 0;
+    }
+    POINT at{40 + pump.sent * 5, 40};
+    ClientToScreen(pump.window, &at);
+    DWORD effect = DROPEFFECT_COPY;
+    pump.asked = std::chrono::steady_clock::now();
+    pump.target->DragOver(MK_LBUTTON, POINTL{at.x, at.y}, &effect);
+    ++pump.sent;
+    return 0;
+  }
+  if (message != WM_APP)
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  auto &pump = *reinterpret_cast<drag_pump_t *>(lparam);
+  SetWindowLongPtrW(hwnd, GWLP_USERDATA, lparam);
+  SendMessageW(pump.window, WM_ENTERSIZEMOVE, 0, 0);
+  pump.inside = true;
+  POINT origin{40, 40};
+  ClientToScreen(pump.window, &origin);
+  DWORD effect = DROPEFFECT_COPY;
+  pump.target->DragEnter(pump.data, MK_LBUTTON, POINTL{origin.x, origin.y}, &effect);
+  SetTimer(hwnd, 1, 60, nullptr);
+  const auto until = std::chrono::steady_clock::now() + 8s;
+  while (!pump.done && std::chrono::steady_clock::now() < until)
+  {
+    MSG next;
+    if (GetMessageW(&next, nullptr, 0, 0) <= 0)
+      break;
+    TranslateMessage(&next);
+    DispatchMessageW(&next);
+  }
+  KillTimer(hwnd, 1);
+  pump.target->DragLeave();
+  pump.inside = false;
+  SendMessageW(pump.window, WM_EXITSIZEMOVE, 0, 0);
+  return 0;
+}
+} // namespace
+
+// What a friend's drag showed: the drag event arrived on time (G89) and the timer was on time
+// (G90), and the frame that showed it was still late, because it waited for the clock's grid.
+// From OLE's DragOver to the frame that shows it, inside the drag's modal loop (G96).
+TEST_CASE("win32: a drag event inside a modal loop has its frame at once")
+{
+  WNDCLASSW type{};
+  type.lpfnWndProc = drag_pump_procedure;
+  type.hInstance = GetModuleHandleW(nullptr);
+  type.lpszClassName = L"vui_test_drag_pump";
+  RegisterClassW(&type);
+  const HWND poster = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, type.hInstance, nullptr);
+  REQUIRE(poster);
+
+  vio::event_loop_t loop;
+  std::vector<double> took_ms;
+  run_gui_test(loop, [](vio::event_loop_t &loop, HWND poster, std::vector<double> &took_ms) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.title = "drag in a modal loop", .size = {320, 200}});
+      REQUIRE(window.has_value());
+      const HWND hwnd = hwnd_of(*window);
+      auto *target = static_cast<IDropTarget *>(GetPropW(hwnd, L"OleDropTargetInterface"));
+      REQUIRE(target != nullptr);
+      wchar_t self[MAX_PATH] = {};
+      GetModuleFileNameW(nullptr, self, MAX_PATH);
+      PIDLIST_ABSOLUTE item = nullptr;
+      REQUIRE(SUCCEEDED(SHParseDisplayName(self, nullptr, &item, 0, nullptr)));
+      PIDLIST_ABSOLUTE parent = ILClone(item);
+      ILRemoveLastID(parent);
+      PCUITEMID_CHILD child = ILFindLastID(item);
+      IDataObject *data = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(parent, 1, &child, nullptr, IID_PPV_ARGS(&data))));
+
+      dropped_on_t root;
+      int shown = 0;
+      std::chrono::steady_clock::time_point shown_at;
+      vui::ui::run_config_t config;
+      config.draw = false;
+      config.on_stats = [&](const vui::ui::frame_stats_t &) {
+        if (root.heard != shown)
+        {
+          shown = root.heard;
+          shown_at = std::chrono::steady_clock::now();
+        }
+      };
+      auto running = vui::ui::run(*window, root, std::move(config));
+      (void)co_await vio::sleep(loop, 100ms);
+
+      drag_pump_t pump{.window = hwnd, .target = target, .data = data, .shown = &shown, .shown_at = &shown_at};
+      PostMessageW(poster, WM_APP, 0, LPARAM(&pump));
+      for (int i = 0; i < 400 && !(pump.done && !pump.inside); ++i)
+        (void)co_await vio::sleep(loop, 5ms);
+      CHECK(pump.done);
+      CHECK_FALSE(pump.inside);
+      took_ms = pump.took_ms;
+
+      window->close();
+      co_await std::move(running);
+      data->Release();
+      ILFree(parent);
+      ILFree(item);
+    }
+    loop.stop();
+  }(loop, poster, took_ms));
+  DestroyWindow(poster);
+  REQUIRE(took_ms.size() >= 10);
+  std::sort(took_ms.begin(), took_ms.end());
+  MESSAGE("DragOver to frame ms, median " << took_ms[took_ms.size() / 2] << ", worst " << took_ms.back());
+  CHECK(took_ms[took_ms.size() / 2] < 5.0);
+}
+
 TEST_CASE("win32: there is no primary selection, and asking for it says so")
 {
   vio::event_loop_t loop;

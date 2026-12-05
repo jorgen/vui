@@ -1611,6 +1611,9 @@ wait bought nothing and cost half a refresh on average on everything the user di
 due at once when the last one is more than an interval back, and an interval after the last
 otherwise. Windows that start in the same turn still tick together; the rest of G14's alignment is
 given up. This is the clock X11, macOS and the null backend share, so they gain the same.
+It is also what G89 and G90 left of a drag's lateness: inside the drag's modal loop the event came
+on time and the timer was on time, and the timer was set for the grid. From OLE's DragOver to the
+frame that shows it was 10.4 ms at the median and 16.7 ms at worst, and is 1.3 ms.
 
 **FIFO is a queue.** Of two frames presented between the same two refreshes the newer waits a
 refresh behind the older, and every frame after it stays that refresh late until drawing pauses:
