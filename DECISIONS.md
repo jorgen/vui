@@ -1615,7 +1615,20 @@ inside OLE's call, as it already ran inside the drag's modal loop and inside a s
 G89 would not have it there and posted a wake instead; a real drag showed what that cost. A drag
 from another program is answered the same way, which holding our own drag's drop back, the first
 fix tried, could not do. The toolkit also reports an answer when the behaviour gives it, not at
-the next frame.
+the next frame. The turns run only when OLE's call came through the message pump, as a drag's
+calls do; made from inside a turn of the loop (a coroutine that pumps messages itself, or a test)
+the call answers as before, an event late, since a nested turn there cannot run the program. If a
+drag from another program should prove to be an input-synchronous call, the program cannot call
+out of its process over COM during those turns; drawing does not.
+
+**The cursor says what a drop would do.** In a drag of our own the cursor was an arrow, or a
+barred circle where nothing took the drop, so a drag of text, which has no picture, never said
+whether a drop would copy, move or link. Where the target does not draw the shell's picture and
+words, the source leaves the cursor to OLE: the arrow with a plus for a copy, with a bent arrow
+for a link. This is from vrakrav's `workprint` branch. The same branch drew a drag's frame inside
+OLE's call by sleeping until the clock's tick, with the timer resolution raised to 1 ms for the
+drag; with G96 the frame is due at once and the answer's turns draw it, so nothing sleeps and
+the resolution stays as it is.
 
 **A drop is the action the dragging side was told.** OLE's Drop is answered from the answer given
 before it. The toolkit reported `over` with the drop's own keys and then looked the answer up
@@ -1629,8 +1642,9 @@ has or else the icon, about 30 ms; making a thumbnail could take a second. OLE t
 to 60 ms before it first asks, and the first drag in a process waits about 0.7 s for the shell to
 load. A drag let go before OLE's loop begins is lost; that is still so.
 
-**A popup.** A drag over a popup no longer reaches a drop target the popup covers
-(`drop_target_at` stops where `mouse_target_at` does).
+**A popup.** A drag over a popup no longer reaches a drop target the popup covers. The floor is
+the popup's rectangle; `mouse_target_at` still sets its floor only where a pressable of the popup
+is under the pointer, which most of a popup is not.
 
 Not done, and found by the samples:
 - X11, Wayland, macOS and the web have no drag and drop with other programs at all: nothing can be
@@ -1686,3 +1700,14 @@ frame was laid out. What the compositor adds after the present is not in them, a
 has been compared by eye. Not done: timing frames to the compositor's own clock
 (`DCompositionWaitForCompositorClock`, or `DwmFlush` on a thread). A frame is still presented at
 whatever phase of the refresh its first one began at, so up to a refresh of that is left.
+
+## G97. On macOS a thread watches the loop's kqueue while the run loop waits
+
+From vrakrav's `workprint` branch. Work posted to vio's loop from another thread is signalled on
+its kqueue, which the run loop watches through a CFFileDescriptor. While the loop waits in
+`nextEventMatchingMask` that callback does not come, so the posted work, and the frame it asked
+for, waited for the next input event or timer: a window changed 30 times a second from another
+thread drew once in four seconds. A thread now watches the kqueue while the loop waits and posts
+the loop's wake event when it becomes readable, once for each wait, as the forwarder thread does
+for the completion port on Windows (G15). Not run here, where there is no Mac: it is as its
+author tested it.
