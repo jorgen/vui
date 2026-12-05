@@ -965,8 +965,12 @@ SHDRAGIMAGE drag_image(const std::string &path)
   IShellItemImageFactory *factory = nullptr;
   if (FAILED(SHCreateItemFromParsingName(widen(path).c_str(), nullptr, IID_PPV_ARGS(&factory))))
     return image;
+  // A thumbnail the shell already has, else the icon. Making a thumbnail can take a second, and
+  // nothing of the drag begins until this returns: a drag let go meanwhile is lost (G95).
   HBITMAP bitmap = nullptr;
-  if (SUCCEEDED(factory->GetImage(SIZE{96, 96}, SIIGBF_BIGGERSIZEOK, &bitmap)) && bitmap)
+  if (FAILED(factory->GetImage(SIZE{96, 96}, SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY, &bitmap)) || !bitmap)
+    (void)factory->GetImage(SIZE{96, 96}, SIIGBF_BIGGERSIZEOK | SIIGBF_ICONONLY, &bitmap);
+  if (bitmap)
   {
     BITMAP info{};
     GetObjectW(bitmap, sizeof(info), &info);

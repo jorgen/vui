@@ -312,6 +312,81 @@ TEST_CASE("ui raw input: every mouse button is pressed and released on the press
   CHECK(root.navigates == 1);
 }
 
+// What a popup covers cannot be seen, so a drag over the popup is not over what lies under it.
+TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
+{
+  struct menu_t
+  {
+    ui::pressable_t item;
+    ui::node_t view() const
+    {
+      return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .events = item};
+    }
+  };
+  struct root_t
+  {
+    std::shared_ptr<menu_t> menu = std::make_shared<menu_t>();
+    ui::pressable_t under, close;
+    bool open = true;
+    int heard = 0;
+
+    ui::node_t view() const
+    {
+      ui::column_t column{.children = {ui::box_t{.size = {50, 20}}}};
+      if (open)
+        column.children.push_back(ui::mount(menu).on_top(close));
+      column.children.push_back(ui::box_t{.size = {50, 20}, .events = under});
+      return ui::at_t{.x = 300, .y = 0, .children = {std::move(column)}};
+    }
+    ui::behaviour_t behave(ui::scope_t &scope)
+    {
+      auto drops = ui::subscribe<ui::drop_event_t>(under);
+      auto presses = ui::subscribe<ui::press_event_t>(close);
+      auto events = ui::merge(scope, drops, presses);
+      while (auto event = co_await events)
+      {
+        if (event->index() == 1)
+        {
+          open = false;
+          continue;
+        }
+        ++heard;
+        under.accept_drop(vui::drop_action_t::copy);
+      }
+    }
+  } root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // `under` is at 300,20 and the popup lies over it.
+          const vui::point_t on{320, 30};
+          const auto data = std::make_shared<const vui::drag_data_t>(vui::drag_data_t{{}, "text"});
+          const auto drag = [&](vui::drop_phase_t phase) { window.impl()->on_input(vui::drop_event_t{phase, on, vui::modifier_t::none, vui::drop_action_t::copy, data, vui::drop_action_t::none}); };
+          drag(vui::drop_phase_t::enter);
+          co_await settle(loop);
+          drag(vui::drop_phase_t::over);
+          co_await settle(loop);
+          CHECK(root.heard == 0);
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+          drag(vui::drop_phase_t::leave);
+          co_await settle(loop);
+
+          // A press outside the popup dismisses it, and then the same drag is over `under`.
+          window.impl()->on_input(vui::pointer_move_event_t{{10, 200}});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {10, 200}});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {10, 200}});
+          co_await settle(loop);
+          REQUIRE_FALSE(root.open);
+          drag(vui::drop_phase_t::enter);
+          co_await settle(loop);
+          CHECK(root.heard == 1);
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::copy);
+          drag(vui::drop_phase_t::leave);
+          co_await settle(loop);
+        });
+}
+
 TEST_CASE("ui popup: takes no room, is drawn last and kept in the window, and a press outside it dismisses")
 {
   struct menu_t

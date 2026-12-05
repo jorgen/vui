@@ -634,15 +634,29 @@ public:
     return false;
   }
 
+  // The topmost pressable under the drag that listens for drops. Kept inside a popup the drag is
+  // over, as a press is: what a popup covers cannot be seen, so nothing is dropped on it.
   [[nodiscard]] const pressable_t *drop_target_at(point_t position) const noexcept
   {
-    for (auto it = _items.rbegin(); it != _items.rend(); ++it)
+    std::size_t floor = 0;
+    bool landed = false;
+    for (std::size_t i = _items.size(); i-- > floor;)
     {
-      const auto *source = it->box->events.source;
-      if (!source || !it->rect.contains(position))
+      const auto &item = _items[i];
+      const auto *source = item.box->events.source;
+      if (!source || !item.rect.contains(position))
         continue;
       if (static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
         return source;
+      if (!landed)
+      {
+        landed = true;
+        for (const auto &[first, last] : _popup_items)
+        {
+          if (i >= first && i < last)
+            floor = first;
+        }
+      }
     }
     return nullptr;
   }
