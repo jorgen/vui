@@ -92,10 +92,11 @@ readme.
   (`ui_spirv.h`, `ui_wgsl.h`, `ui_msl.h`, and `ui_dxbc.h`, which only a Windows host can make):
   `-DVUI_FETCH_SLANG=ON` then `cmake --build build --target vui_shaders`.
 - No graphics library is linked. GL, EGL, Vulkan and Direct3D are loaded at run time (G6, G31). The
-  UI renderer prefers Vulkan and falls back to GL (G32). Its SPIR-V is committed in
+  UI renderer prefers Vulkan and falls back to GL (G32); on Windows Direct3D 11 comes first (G99). Its SPIR-V is committed in
   `src/shaders/ui_spirv.h`, and only the `vui_shaders` target (slangc) regenerates it.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
-  `ui_metal.mm`) are asked for by name: `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
+  `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows; the other two are asked for
+  by name, and a program can lend its Direct3D 11 or Metal device (G98): `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
   in the environment for a program that left it at `automatic`. The Metal one is built and tested
   only in macOS CI. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On

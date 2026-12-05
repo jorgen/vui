@@ -203,6 +203,22 @@ constexpr drop_action_t one_of(drop_action_t set) noexcept
   return drop_action_t::none;
 }
 
+// What a drop does by the keys held, as Windows has it: Ctrl copies, Shift moves, Ctrl with Shift,
+// or Alt, links; with none of them held, one_of(allowed). `none` when the keys ask for what the
+// dragging side does not allow. For a drop target's answer: accept_drop(by_keys(allowed, keys)).
+constexpr drop_action_t by_keys(drop_action_t allowed, modifier_t modifiers) noexcept
+{
+  const bool control = has(modifiers, modifier_t::control);
+  const bool shift = has(modifiers, modifier_t::shift);
+  if ((control && shift) || has(modifiers, modifier_t::alt))
+    return allowed & drop_action_t::link;
+  if (control)
+    return allowed & drop_action_t::copy;
+  if (shift)
+    return allowed & drop_action_t::move;
+  return one_of(allowed);
+}
+
 // What is being dragged: files and folders by path, UTF-8, and text.
 struct drag_data_t
 {

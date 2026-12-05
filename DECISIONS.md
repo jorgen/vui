@@ -1746,3 +1746,25 @@ Not done: Direct3D 12, which would lend a device and its queue as Vulkan does. A
 is lost cannot be made again by the renderer (G88). And the part that makes lending useful for
 video: a view that shows a texture of the program's. The renderers draw only the toolkit's own
 atlases so far, so a program can share the device but not yet put its picture in the UI.
+
+## G99. Direct3D 11 first on Windows, the keys' convention, and the display's exact refresh
+
+**Direct3D 11 is what `automatic` picks on Windows**, then Vulkan, then GL. It is there on every
+Windows, in software (WARP) where there is no driver, so a VM or a remote session no longer falls
+to the GL stopgap; its picture is Vulkan's pixel for pixel (G92), a resize costs a third of the
+time, and the program can lend it its device (G98). A program that lends a Vulkan device still
+gets Vulkan. Direct3D 12 and Metal stay asked for by name: Metal has run only on CI's paravirtual
+device, never on a real Mac's screen. `VUI_RENDER_API=vulkan` gives the old behaviour to compare.
+
+**`by_keys(allowed, modifiers)`** is the answer Windows' own drop targets give: Ctrl copies, Shift
+moves, Ctrl with Shift, or Alt, links, and with no key the first of move, copy and link the drag
+allows. A key that asks for what the drag does not allow gets `none`. Each target wrote this
+itself (G95); `accept_drop(by_keys(drop.allowed, drop.modifiers))` is now the one line.
+
+**The frame interval is the display's exact refresh**, the ratio `QueryDisplayConfig` has for the
+path that shows the window's monitor, where it was the mode's rate in whole hertz (G96): a
+59.94 Hz mode was paced at 59. Where the path is not found, the whole-hertz rate as before. On the
+display this was written on both give 16,666,666 ns, so the lookup was not seen to differ.
+
+Not done of the same list: a drag that carries the program's own object and its own picture, and
+drag and drop with other programs on X11, Wayland and macOS (G95).

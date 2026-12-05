@@ -2573,10 +2573,16 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
 #endif
   else
   {
-    // Vulkan, then the GL stopgap (G32). The system's own APIs (Direct3D 11 and 12 on Windows,
-    // Metal on Apple platforms; G92 to G94) are asked for by name until they have been lived with;
-    // putting one first is a line here, for a program that does not share its Vulkan device.
-    order = {render_api_t::vulkan, render_api_t::gl};
+    // On Windows Direct3D 11 first (G99): every Windows has it, in software where there is no
+    // driver, and it resizes in a third of the time. Then Vulkan, then the GL stopgap (G32), which
+    // is the whole order elsewhere and for a program that lends its Vulkan device. Direct3D 12 and
+    // Metal are still asked for by name.
+#if defined(_WIN32)
+    if (!config.vulkan_device)
+      order.push_back(render_api_t::d3d11);
+#endif
+    order.push_back(render_api_t::vulkan);
+    order.push_back(render_api_t::gl);
   }
 #endif
   std::string tried;

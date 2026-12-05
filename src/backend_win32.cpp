@@ -182,6 +182,38 @@ LPCWSTR cursor_resource(cursor_t cursor)
   }
 }
 
+// The refresh of the display path that shows `device`, as the exact ratio the display
+// configuration has, or 0. The mode's rate in whole hertz is not enough: 59.94 Hz comes as 59, and
+// a frame clock a hundredth slow leaves about one refresh a second without a new frame (G99).
+std::int64_t exact_refresh_interval(const wchar_t *device)
+{
+  UINT32 path_count = 0;
+  UINT32 mode_count = 0;
+  if (!device || GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS || path_count == 0)
+    return 0;
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+  if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr) != ERROR_SUCCESS)
+    return 0;
+  for (UINT32 i = 0; i < path_count; ++i)
+  {
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+    name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    name.header.size = sizeof(name);
+    name.header.adapterId = paths[i].sourceInfo.adapterId;
+    name.header.id = paths[i].sourceInfo.id;
+    if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || lstrcmpW(name.viewGdiDeviceName, device) != 0)
+      continue;
+    const auto &rate = paths[i].targetInfo.refreshRate;
+    // Between 10 and 1000 Hz, or the path does not say.
+    if (rate.Numerator == 0 || rate.Denominator == 0)
+      return 0;
+    const double interval = 1e9 * double(rate.Denominator) / double(rate.Numerator);
+    return interval >= 1e6 && interval <= 1e8 ? std::int64_t(interval) : 0;
+  }
+  return 0;
+}
+
 // A refresh of `monitor`, or of the primary one when it is null. Monitors differ: a window paced at
 // the primary's rate on a slower monitor draws frames nobody sees, and on a faster one too few.
 std::int64_t refresh_interval(std::int64_t configured, HMONITOR monitor = nullptr)
@@ -191,6 +223,8 @@ std::int64_t refresh_interval(std::int64_t configured, HMONITOR monitor = nullpt
   MONITORINFOEXW info{};
   info.cbSize = sizeof(info);
   const wchar_t *device = monitor && GetMonitorInfoW(monitor, &info) ? info.szDevice : nullptr;
+  if (const std::int64_t exact = exact_refresh_interval(device); exact > 0)
+    return exact;
   DEVMODEW mode{};
   mode.dmSize = sizeof(mode);
   if (EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)

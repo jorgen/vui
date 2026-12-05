@@ -713,6 +713,16 @@ TEST_CASE("d3d11: VUI_RENDER_API picks the renderer for a program that left the 
   CHECK_MESSAGE(kept, named.reports.front());
 }
 
+// On Windows a program that leaves the choice open draws through Direct3D 11 (G99).
+TEST_CASE("d3d11: automatic is Direct3D 11 on Windows")
+{
+  REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
+  window_seen_t seen;
+  run_window(seen, false, ui::render_api_t::automatic);
+  REQUIRE(!seen.reports.empty());
+  CHECK_MESSAGE(seen.reports.front().starts_with("d3d11: "), seen.reports.front());
+}
+
 TEST_CASE("d3d11: a window resized while it runs draws at each new size")
 {
   window_seen_t seen;

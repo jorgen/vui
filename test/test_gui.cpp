@@ -227,6 +227,23 @@ TEST_CASE("a frame after a pause comes at once, and the next an interval after i
   }(loop));
 }
 
+TEST_CASE("by_keys answers a drop as the keys ask, within what the drag allows")
+{
+  using vui::drop_action_t;
+  using vui::modifier_t;
+  const auto all = drop_action_t::copy | drop_action_t::move | drop_action_t::link;
+  CHECK(vui::by_keys(all, modifier_t::none) == drop_action_t::move);
+  CHECK(vui::by_keys(all, modifier_t::control) == drop_action_t::copy);
+  CHECK(vui::by_keys(all, modifier_t::shift) == drop_action_t::move);
+  CHECK(vui::by_keys(all, modifier_t::control | modifier_t::shift) == drop_action_t::link);
+  CHECK(vui::by_keys(all, modifier_t::alt) == drop_action_t::link);
+  // With no key, what there is: a drag that only copies is a copy.
+  CHECK(vui::by_keys(drop_action_t::copy, modifier_t::none) == drop_action_t::copy);
+  // A key that asks for what the drag does not allow gets nothing.
+  CHECK(vui::by_keys(drop_action_t::copy, modifier_t::shift) == drop_action_t::none);
+  CHECK(vui::by_keys(drop_action_t::copy | drop_action_t::move, modifier_t::alt) == drop_action_t::none);
+}
+
 TEST_CASE("a hidden window gets no frames until it is shown")
 {
   vio::event_loop_t loop;
