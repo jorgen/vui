@@ -379,6 +379,9 @@ public:
   int modal = 0;
   // Above zero while dispatch() is on the stack: only then can a nested turn run the program.
   int dispatching = 0;
+  // What a drag this thread started carries, while it lasts: its own windows are handed this, with
+  // the program's object, and not what can be read back off the data object (G100).
+  std::shared_ptr<const drag_data_t> dragging;
   std::size_t displays = 0;
   std::deque<pending_dialog_t> dialogs;
   bool showing_dialog = false;
@@ -1467,7 +1470,7 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
   if (keys & MK_ALT)
     modifiers = modifiers | modifier_t::alt;
   if (phase == drop_phase_t::enter || (phase == drop_phase_t::drop && data))
-    _dragged_in = read_drag_data(data);
+    _dragged_in = _display.thread->dragging ? _display.thread->dragging : read_drag_data(data);
   const point_t position{double(client.x), double(client.y)};
   if (phase == drop_phase_t::enter || phase == drop_phase_t::over)
   {
@@ -1558,7 +1561,8 @@ bool win32_window_t::start_drag(drag_data_t data, drop_action_t allowed)
 void win32_window_t::run_drag()
 {
   _drag_pending = false;
-  const drag_data_t dragged = std::exchange(_drag_data, {});
+  const auto carried = std::make_shared<const drag_data_t>(std::exchange(_drag_data, {}));
+  const drag_data_t &dragged = *carried;
   drop_action_t result = drop_action_t::none;
   if (IDataObject *data = make_data_object(dragged))
   {
@@ -1586,7 +1590,9 @@ void win32_window_t::run_drag()
       drag_source_t source(data, handle, std::move(pixels), offset);
       destroyed_watch_t watch(*this);
       thread->enter_modal();
+      thread->dragging = carried;
       done = SHDoDragDrop(handle, data, &source, DWORD(_drag_allowed), &effect);
+      thread->dragging.reset();
       thread->leave_modal();
       gone = watch.gone;
     }

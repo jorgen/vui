@@ -22,6 +22,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #pragma once
 
+#include <any>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -224,6 +225,9 @@ struct drag_data_t
 {
   std::vector<std::string> paths;
   std::string text;
+  // The program's own object, for a drop in this program (G100): std::any_cast gets it back. It
+  // does not leave the process, so another program sees only the paths and the text.
+  std::any object;
 };
 
 enum class drop_phase_t : std::uint8_t

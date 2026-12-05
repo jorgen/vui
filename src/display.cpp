@@ -759,7 +759,7 @@ cursor_t window_t::cursor() const noexcept
 
 bool window_t::start_drag(drag_data_t data, drop_action_t allowed)
 {
-  if (!*this || (data.paths.empty() && data.text.empty()))
+  if (!*this || (data.paths.empty() && data.text.empty() && !data.object.has_value()))
     return false;
   return _impl->backend->start_drag(std::move(data), allowed);
 }

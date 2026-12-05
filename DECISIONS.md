@@ -1766,5 +1766,22 @@ path that shows the window's monitor, where it was the mode's rate in whole hert
 59.94 Hz mode was paced at 59. Where the path is not found, the whole-hertz rate as before. On the
 display this was written on both give 16,666,666 ns, so the lookup was not seen to differ.
 
-Not done of the same list: a drag that carries the program's own object and its own picture, and
-drag and drop with other programs on X11, Wayland and macOS (G95).
+Not done of the same list: a drag's own picture (its own object came with G100), and drag and
+drop with other programs on X11, Wayland and macOS (G95).
+
+## G100. A drag carries the program's own object
+
+`drag_data_t::object` is a `std::any`: what the program drags when it is neither a file nor text,
+a row of its list, a chip, a clip. A drop target in the same program gets it back with
+`std::any_cast`, from the first `enter`, so it can answer by what is dragged. It does not leave
+the process: another program sees the paths and the text and nothing else, and a drag of an
+object alone offers other programs nothing.
+
+A drag the runtime carries hands the same data on, so the object was there once the field was. A
+drag OLE carries is read back off the data object by the window it is dropped on, which would
+lose it, so while a drag this thread started lasts its own windows are handed the data it was
+started with.
+
+Tested for a drag the runtime carries. The OLE path was run only for what it must not break: the
+real drag test passes, and no test of it reads the object back yet. Not done: a picture of the
+program's own for the drag.

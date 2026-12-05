@@ -954,6 +954,36 @@ TEST_CASE("ui drag and drop: a drag inside the window drops where it is accepted
         });
 }
 
+// A program drags its own object: it arrives at the drop as it was given, with no paths or text
+// standing in for it.
+TEST_CASE("ui drag and drop: a drag carries the program's own object to a drop in the program")
+{
+  struct chip_t
+  {
+    int id = 0;
+    std::string name;
+  };
+  drag_root_t root;
+  root.dragged = vui::drag_data_t{{}, {}, chip_t{7, "seven"}};
+  frame_t frame;
+  drive(root, frame,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          co_await drag_across(loop, window, frame, root, false);
+          REQUIRE(!root.drops.empty());
+          CHECK(root.drops.back().phase == vui::drop_phase_t::drop);
+          REQUIRE(root.drops.back().data);
+          const auto *chip = std::any_cast<chip_t>(&root.drops.back().data->object);
+          REQUIRE(chip != nullptr);
+          CHECK(chip->id == 7);
+          CHECK(chip->name == "seven");
+          // The target sees it from the start, so it can answer by what is dragged.
+          CHECK(std::any_cast<chip_t>(&root.drops.front().data->object) != nullptr);
+          REQUIRE(root.ends.size() == 1);
+          CHECK(root.ends[0].dropped == vui::drop_action_t::move);
+        });
+}
+
 TEST_CASE("ui drag and drop: an answer of several actions drops as one, and text can be dragged")
 {
   drag_root_t root;

@@ -585,7 +585,7 @@ public:
   // run_config_t::system_drag is off, the runtime carries the drag itself, inside the window.
   bool start_drag(drag_data_t data, drop_action_t allowed)
   {
-    if (!_held.source || _drag || (data.paths.empty() && data.text.empty()))
+    if (!_held.source || _drag || (data.paths.empty() && data.text.empty() && !data.object.has_value()))
       return false;
     _drag = drag_session_t{_held.source, std::make_shared<const drag_data_t>(std::move(data)), allowed};
     _dragged = true;
