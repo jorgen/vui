@@ -1,4 +1,5 @@
-# Writes a C++ header holding SPIR-V modules as std::uint32_t arrays (G25).
+# Writes a C++ header holding SPIR-V modules as std::uint32_t arrays (G25). Direct3D bytecode goes
+# through it too (G92): a DXBC container is a whole number of little-endian words as well.
 #
 #   cmake -DOUTPUT=<header> -DCOMPILER=<what produced them> -DNAMES=ui_vertex;ui_fragment
 #         -DFILES=<a.spv>;<b.spv> -P embed_spirv.cmake

@@ -72,10 +72,25 @@ float4 premultiplied_linear(float4 c)
 }
 
 [shader("vertex")]
+#if defined(VUI_CLIP_Y_UP)
+// Direct3D and Metal (G92): clip space's y points up there, while the framebuffer's origin, which
+// scissors and the fragment shader's position use, stays at the top left. The entry point turns y
+// over around the body below, which is left exactly as Vulkan compiles it; without the define not
+// a token of this file changes, so the SPIR-V and the WGSL stay as they are.
+Varyings vertexMain(Prim prim, uint vertex : SV_VertexID)
+{
+    Varyings out = vertex_of(prim, vertex);
+    out.position.y = -out.position.y;
+    return out;
+}
+
+Varyings vertex_of(Prim prim, uint vertex)
+#else
 // SV_VulkanVertexID, not SV_VertexID: Slang makes the latter zero-based by subtracting BaseVertex,
 // which needs DrawParameters and so SPIR-V 1.3, and the renderer asks for Vulkan 1.0. Every draw
 // starts at vertex 0, so the two are the same number.
 Varyings vertexMain(Prim prim, uint vertex : SV_VulkanVertexID)
+#endif
 {
     // Two triangles: 0 1 2, 2 1 3 over the corners (0,0) (1,0) (0,1) (1,1).
     const uint corner_index = vertex < 3 ? vertex : (vertex == 3 ? 2 : (vertex == 4 ? 1 : 3));

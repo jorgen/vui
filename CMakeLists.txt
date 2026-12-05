@@ -131,6 +131,23 @@ endforeach()
 find_program(VUI_SLANGC slangc)
 if(VUI_SLANGC)
     set(shader_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+    # Direct3D bytecode for the D3D11 and D3D12 renderers (G92): slangc has it made by fxc, which
+    # only Windows has, so on another host the committed ui_dxbc.h is left as it is. Shader model 5.0
+    # is what both APIs take. The registers are slangc's: b0 the push block, t0 the glyph atlas,
+    # t1 the image atlas, s0 the sampler.
+    set(dxbc_commands "")
+    if(CMAKE_HOST_WIN32)
+        set(dxbc_commands
+            COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target dxbc -profile sm_5_0
+                    -entry vertexMain -stage vertex -o ${shader_dir}/ui.vert.dxbc
+            COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target dxbc -profile sm_5_0
+                    -entry fragmentMain -stage fragment -o ${shader_dir}/ui.frag.dxbc
+            COMMAND ${CMAKE_COMMAND} -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_dxbc.h
+                    "-DCOMPILER=slangc from ui.slang, -DVUI_CLIP_Y_UP -target dxbc -profile sm_5_0 (b0 push, t0 atlas, t1 images, s0 sampler)"
+                    "-DNAMES=ui_vertex_dxbc$<SEMICOLON>ui_fragment_dxbc"
+                    "-DFILES=${shader_dir}/ui.vert.dxbc$<SEMICOLON>${shader_dir}/ui.frag.dxbc"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake)
+    endif()
     add_custom_target(vui_shaders
         COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
         COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -target spirv -profile spirv_1_0
@@ -146,6 +163,7 @@ if(VUI_SLANGC)
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${shader_dir}/ui.wgsl
         COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_dir}/ui.wgsl -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_wgsl.h
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_wgsl.cmake
+        ${dxbc_commands}
         COMMENT "Compiling the UI shaders with slangc"
         VERBATIM)
 endif()
