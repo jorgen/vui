@@ -2299,6 +2299,24 @@ struct vulkan_device_t
   void (*(*get_instance_proc_addr)(void *instance, const char *name))() = nullptr;
 };
 
+// A Direct3D 11 device the program already has, lent as vulkan_device_t is (G98): the
+// ID3D11Device *, as a pointer so this header needs no d3d11.h. The renderer makes its swap chain,
+// pipeline and buffers on it and releases only those. It draws through the device's immediate
+// context from the loop thread and leaves that context's state as it last set it, so the program
+// must not use the immediate context from another thread while the loop draws, and sets its own
+// state when it draws. The device must be at feature level 11_0 or above.
+struct d3d11_device_t
+{
+  void *device = nullptr;
+};
+
+// A Metal device the program already has (G98): the id<MTLDevice>, bridged to a pointer. The
+// renderer makes its own command queue on it.
+struct metal_device_t
+{
+  void *device = nullptr;
+};
+
 enum class render_api_t : std::uint8_t
 {
   // Vulkan when it can be loaded and a device made, else the GL stopgap, else nothing. The
@@ -2343,6 +2361,10 @@ struct run_config_t
   render_api_t api = render_api_t::automatic;
   // Share the program's Vulkan device. Without one the renderer creates and owns its own.
   std::optional<vulkan_device_t> vulkan_device;
+  // The same for Direct3D 11 and for Metal (G98). A program that lends one and leaves `api` at
+  // automatic gets that API.
+  std::optional<d3d11_device_t> d3d11_device;
+  std::optional<metal_device_t> metal_device;
   // Commands per chunk before a subtree holds its own (G29). Tests lower it.
   std::size_t chunk_threshold = 128;
   // The font for text that names none. Empty: font_t::system_default(), looked up once.

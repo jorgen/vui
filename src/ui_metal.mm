@@ -409,9 +409,12 @@ public:
     }
   }
 
-  bool open(window_t &window, std::string &why)
+  bool open(window_t &window, const std::optional<metal_device_t> &shared, std::string &why)
   {
-    _device = MTLCreateSystemDefaultDevice();
+    // The program's device when it lends one (G98), else the system's default. The command queue
+    // is the renderer's own either way.
+    _borrowed = shared && shared->device;
+    _device = _borrowed ? (__bridge id<MTLDevice>)shared->device : MTLCreateSystemDefaultDevice();
     if (!_device)
     {
       why = "no Metal device";
@@ -445,7 +448,7 @@ public:
 
   [[nodiscard]] std::string describe() const override
   {
-    return "metal: " + _name;
+    return "metal: " + _name + (_borrowed ? " (the program's device)" : "");
   }
 
   bool render(const display_list_t &list) override
@@ -499,6 +502,7 @@ public:
 
 private:
   id<MTLDevice> _device = nil;
+  bool _borrowed = false;
   id<MTLCommandQueue> _queue = nil;
   CAMetalLayer *_layer = nil;
   pipeline_t _pipeline;
@@ -509,10 +513,10 @@ private:
 };
 } // namespace
 
-std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, std::string &why)
+std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, const std::optional<metal_device_t> &shared, std::string &why)
 {
   auto renderer = std::make_unique<metal_renderer_t>();
-  if (!renderer->open(window, why))
+  if (!renderer->open(window, shared, why))
     return nullptr;
   return renderer;
 }

@@ -1719,3 +1719,30 @@ thread drew once in four seconds. A thread now watches the kqueue while the loop
 the loop's wake event when it becomes readable, once for each wait, as the forwarder thread does
 for the completion port on Windows (G15). Not run here, where there is no Mac: it builds and the
 tests pass in macOS CI, and what it fixes is as its author saw it.
+
+## G98. A program lends its Direct3D 11 or Metal device
+
+Workprint composites video with Direct3D 11 and Metal code of its own, and the toolkit made a
+device of its own beside it, so nothing of the program's could live on the device the window is
+drawn with. Only a Vulkan device could be lent (G31). `run_config_t::d3d11_device` and
+`metal_device` lend the program's, and with `api` left at automatic the renderer is then that
+API's.
+
+**Direct3D 11.** The renderer makes its swap chain, from the factory of the device's own adapter,
+and its pipeline and buffers on the lent device, and releases only those. It draws through the
+device's immediate context from the loop thread and leaves that context's state as it last set
+it: the program must not use the immediate context from another thread while the loop draws, and
+sets its own state when it draws. On a resize and at its end the renderer unbinds its render
+target rather than clearing the whole context, and it leaves the device's frame latency to the
+program. `describe()` says the device is the program's.
+
+**Metal.** The renderer uses the lent `id<MTLDevice>` and makes its own command queue on it.
+
+Tested on Windows: a window draws on a device the test made, the device's reference count is
+above the test's own while it draws and back when the window is gone, and the device still makes
+a texture afterwards. Metal's test runs only in macOS CI.
+
+Not done: Direct3D 12, which would lend a device and its queue as Vulkan does. A lent device that
+is lost cannot be made again by the renderer (G88). And the part that makes lending useful for
+video: a view that shows a texture of the program's. The renderers draw only the toolkit's own
+atlases so far, so a program can share the device but not yet put its picture in the UI.

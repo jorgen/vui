@@ -46,6 +46,10 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 #include "ui_text.h"
 
+#include <windows.h>
+
+#include <d3d11.h>
+
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
 
@@ -731,4 +735,90 @@ TEST_CASE("d3d11: a window resized while it runs draws at each new size")
   for (const auto &each : seen.render)
     longest = std::max(longest, each);
   MESSAGE(seen.drawn.size() << " frames; the longest render (draw and present) took " << std::chrono::duration<double, std::milli>(longest).count() << " ms");
+}
+
+// A program that already draws with Direct3D 11 lends its device (G98) and leaves the API open:
+// the window draws on that device, and the device is the program's alone again afterwards.
+TEST_CASE("d3d11: a window draws on a device the program lends, and gives it back")
+{
+  const HMODULE library = LoadLibraryW(L"d3d11.dll");
+  REQUIRE(library);
+  const auto create = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void (*)()>(GetProcAddress(library, "D3D11CreateDevice")));
+  REQUIRE(create);
+  ID3D11Device *device = nullptr;
+  ID3D11DeviceContext *context = nullptr;
+  const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+  HRESULT made = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context);
+  if (FAILED(made))
+    made = create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context);
+  if (FAILED(made))
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  const auto references = [device] {
+    device->AddRef();
+    return device->Release();
+  };
+  const ULONG before = references();
+
+  struct lent_seen_t
+  {
+    std::vector<std::string> reports;
+    int frames = 0;
+    ULONG references = 0;
+  } seen;
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, lent_seen_t &seen, ID3D11Device *device) -> vio::task_t<void>
+               {
+                 auto display = vui::display_t::open(loop);
+                 REQUIRE(display.has_value());
+                 {
+                   auto window = vui::window_t::create(*display, {.title = "d3d11, lent", .size = {240, 160}});
+                   REQUIRE(window.has_value());
+                   boxes_t root;
+                   ui::run_config_t config;
+                   config.d3d11_device = ui::d3d11_device_t{device};
+                   config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+                   config.on_stats = [&seen, device](const ui::frame_stats_t &stats)
+                   {
+                     if (stats.prims > 0)
+                     {
+                       ++seen.frames;
+                       device->AddRef();
+                       seen.references = device->Release();
+                     }
+                   };
+                   auto running = ui::run(*window, root, std::move(config));
+                   co_await wait_for(loop, [&] { return seen.frames >= 1; });
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, seen, device));
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front());
+  CHECK(seen.reports.front().starts_with("d3d11: "));
+  CHECK(seen.reports.front().ends_with("(the program's device)"));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.frames >= 1);
+  // While it drew, the renderer held the device; it is not another one.
+  CHECK(seen.references > before);
+  // What the renderer made is released, and the device still works for the program.
+  context->Flush();
+  CHECK(references() <= before);
+  CHECK(device->GetDeviceRemovedReason() == S_OK);
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = desc.Height = 4;
+  desc.MipLevels = desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  ID3D11Texture2D *texture = nullptr;
+  CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+  if (texture)
+    texture->Release();
+  context->Release();
+  device->Release();
 }

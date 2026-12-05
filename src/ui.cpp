@@ -2509,7 +2509,7 @@ vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_
   case render_api_t::gl: co_return make_gl_renderer(window, why);
   case render_api_t::d3d11:
 #if defined(_WIN32)
-    co_return make_d3d11_renderer(window, why);
+    co_return make_d3d11_renderer(window, config.d3d11_device, why);
 #else
     break;
 #endif
@@ -2521,7 +2521,7 @@ vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_
 #endif
   case render_api_t::metal:
 #if defined(__APPLE__)
-    co_return make_metal_renderer(window, why);
+    co_return make_metal_renderer(window, config.metal_device, why);
 #else
     break;
 #endif
@@ -2563,6 +2563,14 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
   const render_api_t api = config.api != render_api_t::automatic ? config.api : api_asked();
   if (api != render_api_t::automatic)
     order = {api};
+#if defined(_WIN32)
+  // A program that lends a device wants what it lent it for (G98).
+  else if (config.d3d11_device)
+    order = {render_api_t::d3d11};
+#elif defined(__APPLE__)
+  else if (config.metal_device)
+    order = {render_api_t::metal};
+#endif
   else
   {
     // Vulkan, then the GL stopgap (G32). The system's own APIs (Direct3D 11 and 12 on Windows,

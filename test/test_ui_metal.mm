@@ -372,3 +372,53 @@ TEST_CASE("metal: a window asked for Metal draws its frames through it")
   CHECK(seen.reports.size() == 1);
   CHECK(seen.frames >= 1);
 }
+
+// A program that already draws with Metal lends its device (G98), and leaves the API open.
+TEST_CASE("metal: a window draws on a device the program lends")
+{
+  id<MTLDevice> lent = MTLCreateSystemDefaultDevice();
+  if (!lent)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  struct boxes_t
+  {
+    ui::node_t view() const
+    {
+      return ui::row_t{.gap = 4, .children = {ui::box_t{.size = {40, 30}, .color = red, .radius = 6}, ui::box_t{.size = {40, 30}, .color = green}}};
+    }
+  };
+  struct seen_t
+  {
+    std::vector<std::string> reports;
+    int frames = 0;
+  };
+  vio::event_loop_t loop;
+  seen_t seen;
+  void *device = (__bridge void *)lent;
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen, void *device) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "metal, lent", .size = {200, 120}});
+      REQUIRE(window.has_value());
+      boxes_t root;
+      ui::run_config_t config;
+      config.metal_device = ui::metal_device_t{device};
+      config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
+      auto running = ui::run(*window, root, std::move(config));
+      for (int i = 0; i < 100 && seen.frames < 3; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      window->close();
+      co_await std::move(running);
+    }
+    loop.stop();
+  }(loop, seen, device));
+  REQUIRE(!seen.reports.empty());
+  MESSAGE("renderer: " << seen.reports.front());
+  CHECK(seen.reports.front().starts_with("metal: "));
+  CHECK(seen.reports.front().ends_with("(the program's device)"));
+  CHECK(seen.frames >= 1);
+}

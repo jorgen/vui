@@ -203,6 +203,8 @@ struct device_t
   com_t<ID3D11InfoQueue> messages;
   std::string name;
   bool warp = false;
+  // The program's device (G98): only what the renderer made on it is the renderer's to undo.
+  bool borrowed = false;
 
   device_t() = default;
   device_t(const device_t &) = delete;
@@ -224,6 +226,27 @@ struct device_t
         std::fprintf(stderr, "d3d11 debug: %.*s\n", int(message->DescriptionByteLength), message->pDescription);
     }
     messages->ClearStoredMessages();
+  }
+
+  // The program's device and its immediate context, kept for as long as the renderer lives.
+  bool borrow(const d3d11_device_t &shared, std::string &why)
+  {
+    auto *lent = static_cast<ID3D11Device *>(shared.device);
+    if (!lent)
+    {
+      why = "d3d11_device_t has no device";
+      return false;
+    }
+    if (lent->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0)
+    {
+      why = "the program's device is below feature level 11_0";
+      return false;
+    }
+    lent->AddRef();
+    *device.put() = lent;
+    lent->GetImmediateContext(context.put());
+    borrowed = true;
+    return find_factory(why);
   }
 
   bool create(std::string &why)
@@ -271,9 +294,13 @@ struct device_t
     }
     if (flags & D3D11_CREATE_DEVICE_DEBUG)
       messages = device.as<ID3D11InfoQueue>();
+    return find_factory(why);
+  }
 
-    // DXGI through the device: its adapter, and the factory that made it, which a swap chain
-    // must come from.
+  // DXGI through the device: its adapter, and the factory that made it, which a swap chain must
+  // come from.
+  bool find_factory(std::string &why)
+  {
     auto dxgi = device.as<IDXGIDevice>();
     com_t<IDXGIAdapter> adapter;
     if (!dxgi || FAILED(dxgi->GetAdapter(adapter.put())))
@@ -286,6 +313,8 @@ struct device_t
       name = narrow(desc.Description);
     if (warp)
       name += " (WARP)";
+    if (borrowed)
+      name += " (the program's device)";
     if (FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void **>(factory.put()))))
     {
       why = "DXGI 1.2 is not available";
@@ -571,10 +600,10 @@ public:
     // the device last.
     _target.reset();
     if (_d.context)
-      _d.context->ClearState();
+      unbind();
   }
 
-  bool open(window_t &window, std::string &why)
+  bool open(window_t &window, const std::optional<d3d11_device_t> &shared, std::string &why)
   {
     const auto native = window.native();
     if (native.platform != platform_t::win32 || !native.handle)
@@ -583,15 +612,29 @@ public:
       return false;
     }
     _hwnd = static_cast<HWND>(native.handle);
-    if (!_d.create(why))
+    if (!(shared ? _d.borrow(*shared, why) : _d.create(why)))
       return false;
     _pipeline = std::make_unique<pipeline_t>(_d);
     if (!_pipeline->create(why))
       return false;
-    // One frame queued at most: a frame is shown a refresh after it is drawn, not three.
-    if (auto dxgi = _d.device.as<IDXGIDevice1>())
-      dxgi->SetMaximumFrameLatency(1);
+    // One frame queued at most: a frame is shown a refresh after it is drawn, not three. The
+    // setting is the whole device's, so on the program's device it is the program's to make.
+    if (!_d.borrowed)
+    {
+      if (auto dxgi = _d.device.as<IDXGIDevice1>())
+        dxgi->SetMaximumFrameLatency(1);
+    }
     return true;
+  }
+
+  // Nothing of the swap chain's left bound. Our own context is cleared whole; the program's keeps
+  // what the program bound, less the render targets, which were ours.
+  void unbind()
+  {
+    if (_d.borrowed)
+      _d.context->OMSetRenderTargets(0, nullptr, nullptr);
+    else
+      _d.context->ClearState();
   }
 
   [[nodiscard]] std::string describe() const override
@@ -616,7 +659,7 @@ public:
     {
       // Every reference to the old buffers goes before they are resized.
       _target.reset();
-      _d.context->ClearState();
+      unbind();
       _d.context->Flush();
       const HRESULT hr = _swapchain->ResizeBuffers(0, UINT(wanted.width), UINT(wanted.height), DXGI_FORMAT_UNKNOWN, 0);
       if (FAILED(hr))
@@ -683,10 +726,10 @@ private:
 };
 } // namespace
 
-std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, std::string &why)
+std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, const std::optional<d3d11_device_t> &shared, std::string &why)
 {
   auto renderer = std::make_unique<d3d11_renderer_t>();
-  if (!renderer->open(window, why))
+  if (!renderer->open(window, shared, why))
     return nullptr;
   return renderer;
 }
