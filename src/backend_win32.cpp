@@ -1167,16 +1167,18 @@ public:
     _under = under;
     if (read_dword(_data, L"IsShowingLayered") > 0)
     {
+      // The target draws the shell's picture, and the words beside it say what a drop would do:
+      // the plain arrow, as Explorer shows.
       hide();
       describe(effect, moved_on);
       SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+      return S_OK;
     }
-    else
-    {
-      show(effect, at);
-      SetCursor(LoadCursorW(nullptr, effect == DROPEFFECT_NONE ? MAKEINTRESOURCEW(32648) : MAKEINTRESOURCEW(32512)));
-    }
-    return S_OK;
+    // Nothing else says what a drop would do here (a drag of text has no picture at all), so the
+    // cursor does: OLE's own, the arrow with a plus for a copy, with a bent arrow for a link, the
+    // barred circle where nothing takes it (G95).
+    show(effect, at);
+    return DRAGDROP_S_USEDEFAULTCURSORS;
   }
 
 private:
