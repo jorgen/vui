@@ -23,15 +23,20 @@ Copyright (c) 2026 Jørgen Lind
 #define GL_SILENCE_DEPRECATION
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <dlfcn.h>
 #include <poll.h>
+#include <unistd.h>
 
 #include "vui/backends.h"
 #include "vui/context.h"
@@ -274,6 +279,7 @@ public:
 
   ~cocoa_thread_t() override
   {
+    stop_watcher();
     (void)vio::loop_set_host_wait(loop, nullptr);
     if (_observer)
     {
@@ -318,6 +324,7 @@ public:
     CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, kCFRunLoopCommonModes);
     if (auto installed = vio::loop_set_host_wait(loop, this); !installed)
       return installed.error().code;
+    start_watcher(static_cast<int>(handle));
     return 0;
   }
 
@@ -329,6 +336,7 @@ public:
       return;
     NSDate *until = timeout_ns < 0 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:static_cast<double>(timeout_ns) / 1e9];
     _state = wait_state_t::waiting;
+    arm_watcher();
     NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
     _state = wait_state_t::idle;
     if (event && !is_wake(event))
@@ -369,6 +377,76 @@ public:
   std::size_t displays = 0;
 
 private:
+  // Work posted from another thread wakes vio's loop through its kqueue, which the run loop
+  // watches with a CFFileDescriptor. While the loop waits in nextEventMatchingMask, that callback
+  // does not come -- the posted work then waits for the next event or timer, and a window
+  // changed from another thread is not drawn. A thread of its own watches the kqueue instead, and
+  // wakes the wait the way the callback would: once each time the loop goes to wait.
+  void start_watcher(int fd)
+  {
+    if (::pipe(_watch_stop) != 0)
+      return;
+    _watcher = std::thread([this, fd] { watch(fd); });
+  }
+
+  void stop_watcher()
+  {
+    if (!_watcher.joinable())
+      return;
+    {
+      std::lock_guard lock(_watch_mutex);
+      _watch_quit = true;
+    }
+    _watch_wanted.notify_one();
+    const char byte = 1;
+    (void)::write(_watch_stop[1], &byte, 1);
+    _watcher.join();
+    ::close(_watch_stop[0]);
+    ::close(_watch_stop[1]);
+  }
+
+  void arm_watcher()
+  {
+    if (!_watcher.joinable())
+      return;
+    {
+      std::lock_guard lock(_watch_mutex);
+      _watch_armed = true;
+    }
+    _watch_wanted.notify_one();
+  }
+
+  void watch(int fd)
+  {
+    for (;;)
+    {
+      {
+        std::unique_lock lock(_watch_mutex);
+        _watch_wanted.wait(lock, [this] { return _watch_armed || _watch_quit; });
+        if (_watch_quit)
+          return;
+      }
+      pollfd watched[2] = {{fd, POLLIN, 0}, {_watch_stop[0], POLLIN, 0}};
+      if (::poll(watched, 2, -1) < 0)
+      {
+        if (errno == EINTR)
+          continue;
+        return;
+      }
+      // Asked to stop, or the kqueue is gone: nothing more to watch.
+      if (watched[1].revents != 0 || (watched[0].revents & POLLIN) == 0)
+        return;
+      {
+        std::lock_guard lock(_watch_mutex);
+        _watch_armed = false;
+      }
+      @autoreleasepool
+      {
+        post_wake();
+      }
+    }
+  }
+
   static bool is_wake(NSEvent *event)
   {
     return event.type == NSEventTypeApplicationDefined && event.subtype == wake_subtype;
@@ -457,6 +535,12 @@ private:
   int _in_descriptor = 0;
   std::vector<NSEvent *> _pending;
   wait_state_t _state = wait_state_t::idle;
+  std::thread _watcher;
+  std::mutex _watch_mutex;
+  std::condition_variable _watch_wanted;
+  bool _watch_armed = false;
+  bool _watch_quit = false;
+  int _watch_stop[2] = {-1, -1};
 };
 
 namespace
