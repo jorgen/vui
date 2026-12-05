@@ -836,6 +836,9 @@ TEST_CASE("win32: the window's drop target reports a drag and answers with what 
       auto dropped = co_await drops;
       REQUIRE(dropped.has_value());
       CHECK(dropped->phase == vui::drop_phase_t::drop);
+      // The program hears the move it is to do, though the dragging side was told none (G95).
+      CHECK(dropped->action == vui::drop_action_t::move);
+      CHECK(over->action == vui::drop_action_t::none);
       REQUIRE(dropped->data);
       CHECK(dropped->data->paths.size() == 1);
       // The next drag starts unanswered.
@@ -890,7 +893,9 @@ TEST_CASE("win32: text dropped as a move is the dragging side's to delete, and a
       target->Drop(text, 0, at, &effect);
       CHECK(effect == DROPEFFECT_MOVE);
       CHECK(data_dword(text, L"Performed DropEffect") == int(DROPEFFECT_MOVE));
-      (void)co_await drops;
+      auto moved = co_await drops;
+      REQUIRE(moved.has_value());
+      CHECK(moved->action == vui::drop_action_t::move);
       text->Release();
 
       // Files copied: a copy, said both ways.
@@ -911,7 +916,10 @@ TEST_CASE("win32: text dropped as a move is the dragging side's to delete, and a
       target->Drop(files, MK_CONTROL, at, &effect);
       CHECK(effect == DROPEFFECT_COPY);
       CHECK(data_dword(files, L"Logical Performed DropEffect") == int(DROPEFFECT_COPY));
-      (void)co_await drops;
+      // One action of the answer's two: the one the dragging side was told (G95).
+      auto copied = co_await drops;
+      REQUIRE(copied.has_value());
+      CHECK(copied->action == vui::drop_action_t::copy);
       files->Release();
       ILFree(parent);
       ILFree(item);

@@ -283,6 +283,10 @@ struct drop_event_t
   std::shared_ptr<const drag_data_t> data;
   // The drag began in this window.
   bool from_here = false;
+  // On `drop`: the one action it does, which the dragging side is told (G95). It comes from the
+  // answer given before the drop, so it is the action to do even where the pressable would now
+  // answer otherwise -- a key let go with the button, say. `none` on the other phases.
+  drop_action_t action = drop_action_t::none;
 };
 
 namespace detail

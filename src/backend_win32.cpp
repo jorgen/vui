@@ -1459,7 +1459,7 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     if (effect == DROPEFFECT_MOVE && _dragged_in && !_dragged_in->paths.empty())
       answer = DROPEFFECT_NONE;
   }
-  _window.on_input(drop_event_t{phase, {double(client.x), double(client.y)}, modifiers, drop_action_t(allowed & 7), _dragged_in});
+  _window.on_input(drop_event_t{phase, {double(client.x), double(client.y)}, modifiers, drop_action_t(allowed & 7), _dragged_in, phase == drop_phase_t::drop ? drop_action_t(effect) : drop_action_t::none});
   if (phase == drop_phase_t::leave || phase == drop_phase_t::drop)
     _dragged_in.reset();
   // Inside our own drag's modal loop the loop turns only when the helper is woken, so ask for a turn

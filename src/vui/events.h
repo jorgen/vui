@@ -235,6 +235,10 @@ struct drop_event_t
   // What the dragging program allows.
   drop_action_t allowed = drop_action_t::none;
   std::shared_ptr<const drag_data_t> data;
+  // On `drop`: the one action the drop does, as the dragging program has been told it, from the
+  // answer given before the drop; `none` on the other phases. An answer the program changes on
+  // seeing the drop comes too late to change it (G95).
+  drop_action_t action = drop_action_t::none;
 };
 
 // A drag this window started with window_t::start_drag() is over, and what the target did with it,

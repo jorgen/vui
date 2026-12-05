@@ -643,10 +643,10 @@ public:
     return nullptr;
   }
 
-  void drop_emit(const pressable_t *target, drop_phase_t phase, point_t position)
+  void drop_emit(const pressable_t *target, drop_phase_t phase, point_t position, drop_action_t action = drop_action_t::none)
   {
     auto &drops = static_cast<detail::source_t<drop_event_t> &>(*const_cast<pressable_t *>(target));
-    drops.emit(drop_event_t{target, phase, position, _drop_modifiers, _drop_allowed, _drop_data, _drop_from_here}, *this);
+    drops.emit(drop_event_t{target, phase, position, _drop_modifiers, _drop_allowed, _drop_data, _drop_from_here, action}, *this);
   }
 
   // The drag at `position`: leave what it was over, enter what it is over now, or move over it.
@@ -708,13 +708,22 @@ public:
   }
 
   // Let go over the pressable under it: dropped there if it accepted, else nothing. One action, as
-  // the window system picks one from an answer of several.
-  drop_action_t drop_here(point_t position)
+  // the window system picks one from an answer of several. Where the window system carries the
+  // drag it has told the dragging side its `verdict` already, from the answer the pressable under
+  // the drag gave before: the drop goes there, as that action, and is not looked up again, since a
+  // pressable that hears the drop's own position or keys may answer otherwise by now (G95).
+  drop_action_t drop_here(point_t position, std::optional<drop_action_t> verdict = std::nullopt)
   {
-    drop_over(position);
-    const auto answer = one_of(drop_answer());
+    if (verdict)
+    {
+      if (_drop_target && !shown(_drop_target))
+        _drop_target = nullptr;
+    }
+    else
+      drop_over(position);
+    const auto answer = verdict ? *verdict : one_of(drop_answer());
     if (_drop_target && answer != drop_action_t::none)
-      drop_emit(_drop_target, drop_phase_t::drop, position);
+      drop_emit(_drop_target, drop_phase_t::drop, position, answer);
     else if (_drop_target)
       drop_emit(_drop_target, drop_phase_t::leave, position);
     _drop_target = nullptr;
@@ -765,7 +774,7 @@ public:
       if (event.data)
         _drop_data = event.data;
       _drop_allowed = event.allowed;
-      (void)drop_here(position);
+      (void)drop_here(position, event.action);
       break;
     }
   }

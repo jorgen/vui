@@ -946,6 +946,7 @@ TEST_CASE("ui drag and drop: a drag inside the window drops where it is accepted
           CHECK(root.drops.back().data->paths == std::vector<std::string>{"/x/a.txt"});
           CHECK(root.drops.back().from_here);
           CHECK(root.drops.back().allowed == (vui::drop_action_t::copy | vui::drop_action_t::move));
+          CHECK(root.drops.back().action == vui::drop_action_t::move);
           REQUIRE(root.ends.size() == 1);
           CHECK(root.ends[0].dropped == vui::drop_action_t::move);
           // A drag is not a press, on either end.
@@ -1044,6 +1045,45 @@ TEST_CASE("ui drag and drop: where the window system cannot take a drag, leaving
         });
 }
 
+TEST_CASE("ui drag and drop: a drop the window system carries is the action the dragging side was told")
+{
+  // The window system answers the dragging side from the answer given before the drop. A pressable
+  // that would answer otherwise on seeing the drop -- a key let go with the button -- still gets
+  // the drop as that action, and a drop the window system refused is a leave (G95).
+  drag_root_t root;
+  root.answer = vui::drop_action_t::copy;
+  frame_t frame;
+  drive(root, frame,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          const auto b = rect_of(frame, &root.to);
+          const vui::point_t at{b.x + 40.0, b.y + 40.0};
+          auto data = std::make_shared<const vui::drag_data_t>(vui::drag_data_t{{}, "words"});
+          const auto all = vui::drop_action_t::copy | vui::drop_action_t::move;
+          const auto offer = [&](vui::drop_phase_t phase, vui::drop_action_t action = vui::drop_action_t::none)
+          { window.impl()->on_input(vui::drop_event_t{phase, at, vui::modifier_t::none, all, data, action}); };
+          offer(vui::drop_phase_t::enter);
+          co_await settle(loop);
+          offer(vui::drop_phase_t::over);
+          co_await settle(loop);
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::copy);
+          root.answer = vui::drop_action_t::move;
+          offer(vui::drop_phase_t::drop, vui::drop_action_t::copy);
+          co_await settle(loop);
+          REQUIRE(!root.drops.empty());
+          CHECK(root.drops.back().phase == vui::drop_phase_t::drop);
+          CHECK(root.drops.back().action == vui::drop_action_t::copy);
+
+          // Refused by the window system although the pressable has accepted by now.
+          offer(vui::drop_phase_t::enter);
+          co_await settle(loop);
+          offer(vui::drop_phase_t::drop, vui::drop_action_t::none);
+          co_await settle(loop);
+          CHECK(root.drops.back().phase == vui::drop_phase_t::leave);
+          CHECK(root.drops.back().action == vui::drop_action_t::none);
+        });
+}
+
 TEST_CASE("ui drag and drop: a drag from another program goes to the pressable under it, and is answered")
 {
   drag_root_t root;
@@ -1056,7 +1096,10 @@ TEST_CASE("ui drag and drop: a drag from another program goes to the pressable u
           const vui::point_t at{b.x + 40.0, b.y + 40.0};
           auto data = std::make_shared<const vui::drag_data_t>(vui::drag_data_t{{"C:/in/one.txt", "C:/in/two.txt"}, {}});
           const auto offer = [&](vui::drop_phase_t phase, vui::point_t p)
-          { window.impl()->on_input(vui::drop_event_t{phase, p, vui::modifier_t::none, vui::drop_action_t::copy | vui::drop_action_t::link, data}); };
+          {
+            const auto action = phase == vui::drop_phase_t::drop ? vui::drop_action_t::copy : vui::drop_action_t::none;
+            window.impl()->on_input(vui::drop_event_t{phase, p, vui::modifier_t::none, vui::drop_action_t::copy | vui::drop_action_t::link, data, action});
+          };
           offer(vui::drop_phase_t::enter, {10, 10});
           co_await settle(loop);
           CHECK(root.drops.empty());
