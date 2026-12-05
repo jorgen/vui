@@ -888,7 +888,7 @@ vui::point_t window_point(ui::scope_t &scope, ui::rect_t box, double fx = 0.5, d
   return {(box.x + box.width * fx) * 1000 / f.x, (box.y + box.height * fy) * 1000 / f.y};
 }
 
-vio::task_t<void> drag(vio::event_loop_t &loop, vui::window_t &window, vui::point_t from, vui::point_t to, vui::modifier_t m = vui::modifier_t::none, bool escape = false)
+vio::task_t<void> drag(vio::event_loop_t &loop, vui::window_t &window, const model_t &model, vui::point_t from, vui::point_t to, vui::modifier_t m = vui::modifier_t::none, bool escape = false)
 {
   window.impl()->on_input(vui::pointer_move_event_t{from, m});
   window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, from, m});
@@ -911,8 +911,13 @@ vio::task_t<void> drag(vio::event_loop_t &loop, vui::window_t &window, vui::poin
     window.impl()->on_input(vui::key_event_t{vui::key_t::escape, 0, m, false});
     co_await pause(loop, 60);
   }
+  // The next drag must find every box where the drop left it: bounds() are the last frame's, and a
+  // loaded machine can take longer than the pause to draw the frame the drop rebuilt.
+  const auto frames = model.frames[0];
   window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {to.x + 1, to.y}, m});
   co_await pause(loop, 120);
+  for (int i = 0; i < 100 && model.frames[0] < frames + 1; ++i)
+    co_await pause(loop, 10);
 }
 
 struct checker_t
@@ -958,75 +963,82 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, dragdr
 {
   while (!model.scopes[0] || root.zones[zone_copy].bounds().width <= 0 || root.chips[0].bounds().width <= 0)
     co_await pause(loop, 20);
-  co_await pause(loop, 100);
+  // The window may still be resized to its monitor's scale: wait until the layout holds still.
+  for (int still = 0; still < 4;)
+  {
+    const auto before = root.zones[zone_text].bounds();
+    co_await pause(loop, 50);
+    const auto after = root.zones[zone_text].bounds();
+    still = before.x == after.x && before.y == after.y && before.width == after.width ? still + 1 : 0;
+  }
   auto &scope = *model.scopes[0];
   const auto at = [&](const ui::pressable_t &p, double fx = 0.5, double fy = 0.5) { return window_point(scope, p.bounds(), fx, fy); };
 
   // A copy leaves the chip on the tray.
-  co_await drag(loop, window, at(root.chips[0]), at(root.zones[zone_copy]));
+  co_await drag(loop, window, model, at(root.chips[0]), at(root.zones[zone_copy]));
   c.check(model.held[zone_copy] == std::vector<std::string>{"Apple"}, "copy zone holds Apple");
   c.check(std::ranges::count(model.tray, 0) == 1, "a copied chip stays on the tray");
   auto end = last_of(model, "source", "end");
   c.check(end && end->answer == drop_action_t::copy, "the source hears copy");
 
   // A move takes it off.
-  co_await drag(loop, window, at(root.chips[1]), at(root.zones[zone_move]));
+  co_await drag(loop, window, model, at(root.chips[1]), at(root.zones[zone_move]));
   c.check(model.held[zone_move] == std::vector<std::string>{"Banana"}, "move zone holds Banana");
   c.check(std::ranges::count(model.tray, 1) == 0, "a moved chip leaves the tray");
   end = last_of(model, "source", "end");
   c.check(end && end->answer == drop_action_t::move, "the source hears move");
 
-  co_await drag(loop, window, at(root.chips[2]), at(root.zones[zone_link]));
+  co_await drag(loop, window, model, at(root.chips[2]), at(root.zones[zone_link]));
   end = last_of(model, "source", "end");
   c.check(model.held[zone_link] == std::vector<std::string>{"Cherry"} && end && end->answer == drop_action_t::link, "link zone takes a link");
 
   // The keys decide: Ctrl copies.
-  co_await drag(loop, window, at(root.chips[3]), at(root.zones[zone_keys], 0.5, 0.9), vui::modifier_t::control);
+  co_await drag(loop, window, model, at(root.chips[3]), at(root.zones[zone_keys], 0.5, 0.9), vui::modifier_t::control);
   end = last_of(model, "source", "end");
   c.check(model.held[zone_keys] == std::vector<std::string>{"Damson"} && end && end->answer == drop_action_t::copy, "Ctrl over the keys zone copies");
   c.check(std::ranges::count(model.tray, 3) == 1, "the chip copied with Ctrl stays");
 
   // The nested zone takes the drop rather than the zone around it.
-  co_await drag(loop, window, at(root.chips[4]), at(root.zones[zone_inner]));
+  co_await drag(loop, window, model, at(root.chips[4]), at(root.zones[zone_inner]));
   c.check(model.held[zone_inner] == std::vector<std::string>{"Elder"} && model.held[zone_keys].size() == 1, "the inner zone takes a drop over it");
 
   // Refused: the right half of the half zone.
   const auto tray_before = model.tray;
-  co_await drag(loop, window, at(root.chips[5]), at(root.zones[zone_half], 0.85, 0.5));
+  co_await drag(loop, window, model, at(root.chips[5]), at(root.zones[zone_half], 0.85, 0.5));
   end = last_of(model, "source", "end");
   c.check(model.held[zone_half].empty() && model.tray == tray_before && end && end->answer == drop_action_t::none, "a refused drop leaves everything in place");
   // Accepted on its left half.
-  co_await drag(loop, window, at(root.chips[5]), at(root.zones[zone_half], 0.15, 0.5));
+  co_await drag(loop, window, model, at(root.chips[5]), at(root.zones[zone_half], 0.15, 0.5));
   c.check(model.held[zone_half] == std::vector<std::string>{"Fig"}, "the left half of the half zone takes it");
 
   // Escape cancels.
   const auto before = log_size(model);
-  co_await drag(loop, window, at(root.chips[6]), at(root.zones[zone_copy]), vui::modifier_t::none, true);
+  co_await drag(loop, window, model, at(root.chips[6]), at(root.zones[zone_copy]), vui::modifier_t::none, true);
   end = last_of(model, "source", "end");
   c.check(model.held[zone_copy].size() == 1 && end && end->answer == drop_action_t::none && !logged_since(model, before, "copy", "drop"), "Escape cancels the drag");
 
   // The list: "one" dropped below "three".
-  co_await drag(loop, window, at(root.row_press[0]), at(root.row_press[2], 0.5, 0.9));
+  co_await drag(loop, window, model, at(root.row_press[0]), at(root.row_press[2], 0.5, 0.9));
   c.check(model.rows == std::vector<std::string>{"two", "three", "one", "four", "five", "six"}, "the list reorders");
 
   // A chip refused by the list, which takes only its own rows.
-  co_await drag(loop, window, at(root.chips[7]), at(root.row_press[4]));
+  co_await drag(loop, window, model, at(root.chips[7]), at(root.row_press[4]));
   c.check(model.rows[4] == "five" && std::ranges::count(model.tray, 7) == 1, "the list refuses a chip");
 
   // A file onto the file zone; text refused there.
-  co_await drag(loop, window, at(root.file_press[0]), at(root.zones[zone_files]));
+  co_await drag(loop, window, model, at(root.file_press[0]), at(root.zones[zone_files]));
   c.check(model.held[zone_files].size() == 1 && model.held[zone_files][0] == model.files[0], "the file zone takes our file's path");
   end = last_of(model, "source", "end");
   c.check(end && end->answer == drop_action_t::copy, "the file was copied, not moved");
-  co_await drag(loop, window, at(root.chips[7]), at(root.zones[zone_files]));
+  co_await drag(loop, window, model, at(root.chips[7]), at(root.zones[zone_files]));
   c.check(model.held[zone_files].size() == 1, "the file zone refuses text");
 
   // A chip from the clipped tray, which starts on the press.
-  co_await drag(loop, window, at(root.scrolled_press[0]), at(root.zones[zone_copy]));
+  co_await drag(loop, window, model, at(root.scrolled_press[0]), at(root.zones[zone_copy]));
   c.check(model.held[zone_copy].size() == 2 && model.held[zone_copy].back() == "Scrolled 1", "a drag starts from a clipped tray on the press");
 
   // The sentence moved into the text zone: deleted at its source.
-  co_await drag(loop, window, at(root.sentence_press), at(root.zones[zone_text]));
+  co_await drag(loop, window, model, at(root.sentence_press), at(root.zones[zone_text]));
   c.check(model.held[zone_text].size() == 1 && model.sentence.empty(), "moved text is deleted at its source");
 
   c.check(model.last_drop_frames >= 1, "a drop showed in a frame (" + std::to_string(model.last_drop_frames) + " frames)");
@@ -1065,6 +1077,15 @@ int ui_test_main()
     });
   std::error_code error;
   std::filesystem::remove_all(model.folder, error);
+  // What the drags did, to tell a failure apart from the ones it causes after it.
+  if (c.failures > 0)
+  {
+    for (const auto &e : model.log)
+    {
+      if (e.what != "over")
+        std::printf("  %8.3f %s %s at %.0f,%.0f mods %s -> %s %s\n", e.t, e.where.c_str(), e.what.c_str(), e.position.x, e.position.y, mods(e.modifiers).c_str(), actions(e.answer).c_str(), e.data.c_str());
+    }
+  }
   std::printf("ui test: %d failed\n", c.failures);
   return code != 0 ? code : (c.failures == 0 ? 0 : 1);
 }
@@ -1126,6 +1147,9 @@ struct real_case_t
   WORD hold = 0;       // a key held from the middle of the drag to the release
   bool escape = false; // Escape before the release
   bool quick = false;  // let go 15 ms after arriving, as a hurried hand does
+  // Wait here, off any zone, then jump onto `to` and let go 5 ms later: the program cannot have
+  // answered by then, so this is the drop that depends on the answer arriving in time (G95).
+  std::optional<real_point_t> approach;
 };
 
 struct real_shared_t
@@ -1164,8 +1188,18 @@ void real_drags(real_shared_t &shared, model_t &model)
       mouse_to({c.from.x + (c.to.x - c.from.x) * step / 16, c.from.y + (c.to.y - c.from.y) * step / 16});
       std::this_thread::sleep_for(c.quick ? 12ms : 30ms);
     }
-    mouse_to({c.to.x + 2, c.to.y + 1});
-    std::this_thread::sleep_for(c.quick ? 15ms : 150ms);
+    if (c.approach)
+    {
+      mouse_to(*c.approach);
+      std::this_thread::sleep_for(200ms);
+      mouse_to(c.to);
+      std::this_thread::sleep_for(5ms);
+    }
+    else
+    {
+      mouse_to({c.to.x + 2, c.to.y + 1});
+      std::this_thread::sleep_for(c.quick ? 15ms : 150ms);
+    }
     if (c.escape)
     {
       key(VK_ESCAPE, true);
@@ -1211,6 +1245,8 @@ vio::task_t<void> real_test(vio::event_loop_t &loop, std::array<vui::window_t *,
     {"text move inside one window", screen_point(*windows[0], s0, a.chips[3]), screen_point(*windows[0], s0, a.zones[zone_move])},
     {"quick copy to the second window", screen_point(*windows[0], s0, a.chips[2]), screen_point(*windows[1], s1, b.zones[zone_copy]), 0, false, true},
     {"quick copy inside one window", screen_point(*windows[0], s0, a.chips[1]), screen_point(*windows[0], s0, a.zones[zone_copy]), 0, false, true},
+    {"instant copy to the second window", screen_point(*windows[0], s0, a.chips[0]), screen_point(*windows[1], s1, b.zones[zone_copy]), 0, false, false, screen_point(*windows[1], s1, b.zones[zone_copy], -0.15, 0.5)},
+    {"instant copy inside one window", screen_point(*windows[0], s0, a.scrolled_press[0]), screen_point(*windows[0], s0, a.zones[zone_copy]), 0, false, false, screen_point(*windows[0], s0, a.zones[zone_copy], -0.15, 0.5)},
   };
   POINT saved{};
   GetCursorPos(&saved);
@@ -1306,6 +1342,12 @@ vio::task_t<void> real_test(vio::event_loop_t &loop, std::array<vui::window_t *,
     const auto *drop = find(run(i), "copy", "drop");
     const auto *end = find(run(i), "source", "end");
     c.check(drop && end && end->answer == drop_action_t::copy, std::to_string(i + 1) + ": a drop let go 15 ms after arriving is taken");
+  }
+  for (std::size_t i = 8; i < 10; ++i)
+  {
+    const auto *drop = find(run(i), "copy", "drop");
+    const auto *end = find(run(i), "source", "end");
+    c.check(drop && end && end->answer == drop_action_t::copy, std::to_string(i + 1) + ": a drop let go 5 ms after jumping onto the zone is taken");
   }
   std::printf("drop to frame: %s\nmarker event to frame: %s\n", model.drop_lag.text().c_str(), model.marker_lag.text().c_str());
   windows[0]->close();
