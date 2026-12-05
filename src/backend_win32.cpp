@@ -341,6 +341,10 @@ public:
   HWND helper = nullptr;
   bool ole = false;
   int modal = 0;
+  // The drop target of one of this thread's windows last told OLE `none` for a drag over it. The
+  // program answers on its next turn, after OLE asked, so a drag let go just then would be
+  // refused although the program takes it; our own drag source waits a moment for it (G95).
+  bool drop_unanswered = false;
   std::size_t displays = 0;
   std::deque<pending_dialog_t> dialogs;
   bool showing_dialog = false;
@@ -1112,8 +1116,9 @@ LRESULT CALLBACK drag_image_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 class drag_source_t final : public IDropSource
 {
 public:
-  drag_source_t(IDataObject *data, HWND owner, pixels_t image, POINT offset)
+  drag_source_t(IDataObject *data, HWND owner, pixels_t image, POINT offset, const win32_thread_t &thread)
     : _data(data)
+    , _thread(thread)
     , _dpi(GetDpiForWindow(owner))
     , _image(std::move(image))
     , _offset(offset)
@@ -1147,7 +1152,19 @@ public:
     if (escape)
       return DRAGDROP_S_CANCEL;
     if (!(keys & MK_LBUTTON))
+    {
+      // Let go over one of our own windows before its answer reached OLE: OLE would drop with the
+      // `none` it was told last, as a refusal. A little longer, and OLE asks again (G95).
+      if (_thread.drop_unanswered)
+      {
+        const auto now = GetTickCount64();
+        if (_let_go == 0)
+          _let_go = now;
+        if (now - _let_go < 150)
+          return S_OK;
+      }
       return DRAGDROP_S_DROP;
+    }
     return S_OK;
   }
 
@@ -1314,6 +1331,8 @@ private:
   }
 
   IDataObject *_data;
+  const win32_thread_t &_thread;
+  ULONGLONG _let_go = 0;
   UINT _dpi;
   ULONG _refs = 1;
   pixels_t _image;
@@ -1427,6 +1446,7 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     _dragged_in = read_drag_data(data);
   // The answer the program has given so far, within what the dragging side allows.
   const DWORD effect = phase == drop_phase_t::leave ? DROPEFFECT_NONE : one_effect(DWORD(_window.drop_answer) & allowed);
+  _display.thread->drop_unanswered = (phase == drop_phase_t::enter || phase == drop_phase_t::over) && effect == DROPEFFECT_NONE;
   // The shell draws the dragged items' image over windows that tell it where the drag is.
   if (!_drop_helper && phase == drop_phase_t::enter)
     CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&_drop_helper));
@@ -1520,7 +1540,7 @@ void win32_window_t::run_drag()
     HRESULT done = DRAGDROP_S_CANCEL;
     bool gone = false;
     {
-      drag_source_t source(data, handle, std::move(pixels), offset);
+      drag_source_t source(data, handle, std::move(pixels), offset, *thread);
       destroyed_watch_t watch(*this);
       thread->enter_modal();
       done = SHDoDragDrop(handle, data, &source, DWORD(_drag_allowed), &effect);
