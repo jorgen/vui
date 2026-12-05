@@ -1572,10 +1572,12 @@ from then on.
 `render_api_t::metal`, `ui_metal.mm`. On macOS the toolkit drew through MoltenVK, which has to be
 installed, or else through GL, which Apple has deprecated.
 
-**Uncompiled.** It was written on Windows, where there is no macOS SDK. It was read through twice,
-the second time by a reviewer who had not written it, with the selectors and enums checked against
-Apple's documentation; the first macOS build may still find what reading did not. Its tests ask
-for it by name, so CI says whether it works before `automatic` depends on it (G92).
+**Written unseen.** It was written on Windows, where there is no macOS SDK, and read through
+twice, the second time by a reviewer who had not written it, with the selectors and enums checked
+against Apple's documentation. The first macOS build in CI compiled it without a warning, and its
+tests, which ask for it by name, passed there on the runner's Apple Paravirtual device: the pixel
+tests offscreen and a window drawing through it. The runner has no Vulkan, so the comparison with
+Vulkan's image has not run anywhere yet, and it has not been seen on a real Mac's screen.
 
 The shader is `ui.slang` again: slangc compiles it to MSL with `-DVUI_CLIP_Y_UP` (G92),
 `cmake/embed_msl.cmake` commits the text as `ui_msl.h`, and Metal compiles it at run time. The
@@ -1711,5 +1713,5 @@ its kqueue, which the run loop watches through a CFFileDescriptor. While the loo
 for, waited for the next input event or timer: a window changed 30 times a second from another
 thread drew once in four seconds. A thread now watches the kqueue while the loop waits and posts
 the loop's wake event when it becomes readable, once for each wait, as the forwarder thread does
-for the completion port on Windows (G15). Not run here, where there is no Mac: it is as its
-author tested it.
+for the completion port on Windows (G15). Not run here, where there is no Mac: it builds and the
+tests pass in macOS CI, and what it fixes is as its author saw it.

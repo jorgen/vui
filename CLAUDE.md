@@ -96,8 +96,8 @@ readme.
   `src/shaders/ui_spirv.h`, and only the `vui_shaders` target (slangc) regenerates it.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
   `ui_metal.mm`) are asked for by name: `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
-  in the environment for a program that left it at `automatic`. The Metal one has never been
-  compiled outside CI. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
+  in the environment for a program that left it at `automatic`. The Metal one is built and tested
+  only in macOS CI. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`
