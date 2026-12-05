@@ -2297,7 +2297,9 @@ struct vulkan_device_t
 
 enum class render_api_t : std::uint8_t
 {
-  // Vulkan when it can be loaded and a device made, else the GL stopgap, else nothing.
+  // Vulkan when it can be loaded and a device made, else the GL stopgap, else nothing. The
+  // environment's VUI_RENDER_API, set to one of the names below, picks for a program that left
+  // this at automatic.
   automatic,
   vulkan,
   gl,
@@ -2305,6 +2307,8 @@ enum class render_api_t : std::uint8_t
   webgpu,
   // Direct3D 11, on Windows only: the GPU's driver, or else WARP, Windows' own software device (G92).
   d3d11,
+  // Metal, on Apple platforms only (G94); elsewhere it reports that there is none.
+  metal,
 };
 
 // What one frame cost, for a program measuring itself. Times are CPU time on the loop thread:

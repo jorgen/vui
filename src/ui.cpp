@@ -26,8 +26,10 @@ Copyright (c) 2026 Jørgen Lind
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <vio/event_loop.h>
 
@@ -2421,6 +2423,69 @@ void report_renderer(const run_config_t &config, std::string_view what)
     config.on_renderer(what);
 }
 
+const char *api_name(render_api_t api)
+{
+  switch (api)
+  {
+  case render_api_t::vulkan: return "vulkan";
+  case render_api_t::gl: return "gl";
+  case render_api_t::webgpu: return "webgpu";
+  case render_api_t::d3d11: return "d3d11";
+  case render_api_t::metal: return "metal";
+  case render_api_t::automatic: break;
+  }
+  return "automatic";
+}
+
+// VUI_RENDER_API=vulkan|gl|d3d11|metal|webgpu picks the API for a program that left the choice
+// open, so the renderers can be compared in any program without building it again.
+render_api_t api_asked()
+{
+#if defined(_MSC_VER)
+  char *value = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&value, &size, "VUI_RENDER_API") != 0 || !value)
+    return render_api_t::automatic;
+  const std::string asked(value);
+  std::free(value);
+#else
+  const char *value = std::getenv("VUI_RENDER_API");
+  const std::string asked(value ? value : "");
+#endif
+  for (auto api : {render_api_t::vulkan, render_api_t::gl, render_api_t::webgpu, render_api_t::d3d11, render_api_t::metal})
+  {
+    if (asked == api_name(api))
+      return api;
+  }
+  return render_api_t::automatic;
+}
+
+// The renderer for one API, or nullptr with `why`.
+vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_t &window, const run_config_t &config, std::string &why)
+{
+  switch (api)
+  {
+  case render_api_t::webgpu: co_return co_await make_webgpu_renderer(window, &why);
+  case render_api_t::vulkan: co_return make_vulkan_renderer(window, config.vulkan_device, why);
+  case render_api_t::gl: co_return make_gl_renderer(window, why);
+  case render_api_t::d3d11:
+#if defined(_WIN32)
+    co_return make_d3d11_renderer(window, why);
+#else
+    break;
+#endif
+  case render_api_t::metal:
+#if defined(__APPLE__)
+    co_return make_metal_renderer(window, why);
+#else
+    break;
+#endif
+  case render_api_t::automatic: break;
+  }
+  why = "not on this platform";
+  co_return nullptr;
+}
+
 vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const run_config_t &config)
 {
   auto report = [&config](std::string_view what) { report_renderer(config, what); };
@@ -2443,68 +2508,36 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
     report("none: the window has no native surface");
     co_return nullptr;
   }
-  std::string tried;
+  // What to try, in order. An API asked for by name is tried alone: a program that names one
+  // wants to know when it is not there, not to be handed another.
+  std::vector<render_api_t> order;
 #if defined(__EMSCRIPTEN__)
   // A browser has WebGPU and nothing else this renderer can use.
-  {
-    std::string why;
-    if (auto renderer = co_await make_webgpu_renderer(window, &why))
-    {
-      report(renderer->describe());
-      co_return renderer;
-    }
-    report("none: webgpu: " + why);
-    co_return nullptr;
-  }
-#endif
-  if (config.api == render_api_t::webgpu)
-  {
-    std::string why;
-    if (auto renderer = co_await make_webgpu_renderer(window, &why))
-    {
-      report(renderer->describe());
-      co_return renderer;
-    }
-    report("none: webgpu: " + why);
-    co_return nullptr;
-  }
-  if (config.api == render_api_t::d3d11)
-  {
-#if defined(_WIN32)
-    std::string why;
-    if (auto renderer = make_d3d11_renderer(window, why))
-    {
-      report(renderer->describe());
-      co_return renderer;
-    }
-    report("none: d3d11: " + why);
+  order = {render_api_t::webgpu};
 #else
-    report("none: d3d11: not on this platform");
-#endif
-    co_return nullptr;
+  const render_api_t api = config.api != render_api_t::automatic ? config.api : api_asked();
+  if (api != render_api_t::automatic)
+    order = {api};
+  else
+  {
+    // Vulkan, then the GL stopgap (G32). The system's own APIs (Direct3D 11 and 12 on Windows,
+    // Metal on Apple platforms; G92 to G94) are asked for by name until they have been lived with;
+    // putting one first is a line here, for a program that does not share its Vulkan device.
+    order = {render_api_t::vulkan, render_api_t::gl};
   }
-  if (config.api == render_api_t::automatic || config.api == render_api_t::vulkan)
+#endif
+  std::string tried;
+  for (const auto candidate : order)
   {
     std::string why;
-    if (auto renderer = make_vulkan_renderer(window, config.vulkan_device, why))
+    if (auto renderer = co_await make_renderer(candidate, window, config, why))
     {
-      report(renderer->describe());
+      report(renderer->describe() + (tried.empty() ? "" : " (" + tried + ")"));
       co_return renderer;
     }
-    tried = "vulkan: " + why;
-    if (config.api == render_api_t::vulkan)
-    {
-      report("none: " + tried);
-      co_return nullptr;
-    }
+    tried += (tried.empty() ? "" : "; ") + std::string(api_name(candidate)) + ": " + why;
   }
-  std::string why;
-  if (auto renderer = make_gl_renderer(window, why))
-  {
-    report(renderer->describe() + (tried.empty() ? "" : " (" + tried + ")"));
-    co_return renderer;
-  }
-  report("none: " + (tried.empty() ? "" : tried + "; ") + "gl: " + why);
+  report("none: " + tried);
   co_return nullptr;
 }
 

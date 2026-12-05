@@ -55,6 +55,10 @@ void set_renderer_source(renderer_source_t source);
 // Each returns nullptr with `why` filled in when its API is unavailable here.
 std::unique_ptr<renderer_t> make_vulkan_renderer(window_t &window, const std::optional<vulkan_device_t> &shared, std::string &why);
 std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why);
+#if defined(__APPLE__)
+// Metal, into the window's CAMetalLayer (G94). Only Apple builds have it.
+std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, std::string &why);
+#endif
 // Awaited: a WebGPU adapter and device arrive through callbacks, and in a browser nothing may wait
 // for them (WEB_PLAN.md, G85). `why` is filled in when it returns nullptr.
 vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, std::string *why);
@@ -83,6 +87,14 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
 inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_list_t &list, std::string &why)
 {
   return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why);
+}
+#endif
+#if defined(__APPLE__)
+// The same through the Metal renderer's pipeline, on the system's default Metal device.
+std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_list_t> lists, std::string &why);
+inline std::optional<offscreen_image_t> render_offscreen_metal(const display_list_t &list, std::string &why)
+{
+  return render_offscreen_metal(std::span<const display_list_t>(&list, 1), why);
 }
 #endif
 } // namespace vui::ui::detail
