@@ -41,6 +41,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/event_loop.h>
 #include <vui/context.h>
+#include <vui/ui/ui.h>
 #include <vui/vui.h>
 #include <vio/operation/sleep.h>
 #include <vio/task.h>
@@ -325,6 +326,135 @@ TEST_CASE("win32: a short timer fires on time inside a modal loop")
   MESSAGE("lateness ms, median " << late_ms[10] << ", worst " << late_ms.back());
   // A tick of the default 15.6 ms timer is far past this; a precise timer is well inside it.
   CHECK(late_ms[10] < 3.0);
+}
+
+// Outside a modal loop the loop sleeps in the host wait. Counted in milliseconds that wait ends on
+// the system tick, 15.6 ms apart, so a frame due in 4 ms was up to a tick late, and two frames
+// could land between the same two refreshes (G96).
+TEST_CASE("win32: a short timer fires on time in the host wait")
+{
+  vio::event_loop_t loop;
+  std::vector<double> late_ms;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::vector<double> &late_ms) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display);
+      (void)co_await window->frame();
+      for (int i = 0; i < 20; ++i)
+      {
+        const auto asked = std::chrono::steady_clock::now();
+        (void)co_await vio::sleep(loop, 4ms);
+        late_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - asked - 4ms).count());
+      }
+    }
+    loop.stop();
+  }(loop, late_ms));
+  REQUIRE(late_ms.size() == 20);
+  std::sort(late_ms.begin(), late_ms.end());
+  MESSAGE("lateness ms, median " << late_ms[10] << ", worst " << late_ms.back());
+  CHECK(late_ms[10] < 3.0);
+}
+
+// Frames that keep being wanted come an interval apart. On the system tick they came 15.6 or
+// 31.2 ms apart whatever the interval was, so some refreshes got two frames and some none (G96).
+TEST_CASE("win32: frames come an interval apart")
+{
+  vio::event_loop_t loop;
+  std::vector<double> off_ms;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::vector<double> &off_ms) -> vio::task_t<void> {
+    auto opened = vui::display_t::open(loop, {.frame_interval_ns = std::chrono::nanoseconds(10ms).count()});
+    REQUIRE(opened.has_value());
+    {
+      auto window = vui::window_t::create(*opened);
+      (void)co_await window->frame();
+      auto last = std::chrono::steady_clock::now();
+      for (int i = 0; i < 40; ++i)
+      {
+        auto frame = co_await window->frame();
+        REQUIRE(frame.has_value());
+        const auto now = std::chrono::steady_clock::now();
+        off_ms.push_back(std::abs(std::chrono::duration<double, std::milli>(now - last).count() - 10.0));
+        last = now;
+      }
+    }
+    loop.stop();
+  }(loop, off_ms));
+  REQUIRE(off_ms.size() == 40);
+  std::sort(off_ms.begin(), off_ms.end());
+  MESSAGE("off the interval by ms, median " << off_ms[20] << ", worst " << off_ms.back());
+  CHECK(off_ms[20] < 2.0);
+}
+
+namespace
+{
+// A box that grows by one with every press anywhere on it.
+struct pressed_t
+{
+  int count = 0;
+  vui::ui::pressable_t all;
+
+  vui::ui::node_t view() const
+  {
+    return vui::ui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = all, .children = {vui::ui::box_t{.size = {10 + count, 10}, .color = {1, 1, 1, 1}}}};
+  }
+
+  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  {
+    auto presses = vui::ui::subscribe<vui::ui::press_event_t>(all);
+    while (co_await presses)
+      ++count;
+  }
+};
+} // namespace
+
+// From a click to the frame that shows it, the whole way: the message, the toolkit, the frame
+// clock and the host wait, with drawing off so no GPU is in it. It was a tick of the clock's grid
+// and a tick of the system timer, some 20 ms of a user's every action (G96).
+TEST_CASE("win32: a change after a pause has its frame at once")
+{
+  vio::event_loop_t loop;
+  std::vector<double> took_ms;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::vector<double> &took_ms) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.size = {200, 100}});
+      const HWND hwnd = hwnd_of(*window);
+      pressed_t root;
+      int shown = 0;
+      std::chrono::steady_clock::time_point shown_at;
+      vui::ui::run_config_t config;
+      config.draw = false;
+      config.on_stats = [&](const vui::ui::frame_stats_t &) {
+        if (root.count != shown)
+        {
+          shown = root.count;
+          shown_at = std::chrono::steady_clock::now();
+        }
+      };
+      auto running = vui::ui::run(*window, root, std::move(config));
+      (void)co_await vio::sleep(loop, 100ms);
+      for (int i = 0; i < 12; ++i)
+      {
+        // Longer than a refresh, so each press comes after a pause.
+        (void)co_await vio::sleep(loop, 60ms);
+        const int before = shown;
+        const auto asked = std::chrono::steady_clock::now();
+        PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(50, 40));
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(50, 40));
+        for (int wait = 0; wait < 500 && shown == before; ++wait)
+          (void)co_await vio::sleep(loop, 1ms);
+        REQUIRE(shown == before + 1);
+        took_ms.push_back(std::chrono::duration<double, std::milli>(shown_at - asked).count());
+      }
+      window->close();
+      co_await std::move(running);
+    }
+    loop.stop();
+  }(loop, took_ms));
+  REQUIRE(took_ms.size() == 12);
+  std::sort(took_ms.begin(), took_ms.end());
+  MESSAGE("click to frame ms, median " << took_ms[6] << ", worst " << took_ms.back());
+  CHECK(took_ms[6] < 5.0);
 }
 
 TEST_CASE("win32: there is no primary selection, and asking for it says so")

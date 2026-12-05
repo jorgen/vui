@@ -182,13 +182,18 @@ LPCWSTR cursor_resource(cursor_t cursor)
   }
 }
 
-std::int64_t refresh_interval(std::int64_t configured)
+// A refresh of `monitor`, or of the primary one when it is null. Monitors differ: a window paced at
+// the primary's rate on a slower monitor draws frames nobody sees, and on a faster one too few.
+std::int64_t refresh_interval(std::int64_t configured, HMONITOR monitor = nullptr)
 {
   if (configured > 0)
     return configured;
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  const wchar_t *device = monitor && GetMonitorInfoW(monitor, &info) ? info.szDevice : nullptr;
   DEVMODEW mode{};
   mode.dmSize = sizeof(mode);
-  if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+  if (EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
     return 1'000'000'000 / static_cast<std::int64_t>(mode.dmDisplayFrequency);
   return 16'666'667;
 }
@@ -214,6 +219,8 @@ public:
     }
     if (_modal_clock)
       CloseHandle(_modal_clock);
+    if (_wait_clock)
+      CloseHandle(_wait_clock);
     if (_arm)
       CloseHandle(_arm);
     if (_finished)
@@ -236,6 +243,7 @@ public:
     if (!helper)
       return vio::errc::out_of_memory;
     open_modal_clock();
+    _wait_clock = make_clock();
     _arm = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     _finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!_arm || !_finished)
@@ -254,13 +262,28 @@ public:
     const std::int64_t timeout_ns = detail::timeout_ns(timeout);
     if (timeout_ns == 0)
       return;
+    SetEvent(_arm);
+    // A wait counted in milliseconds ends on the system tick, 15.6 ms apart unless the process
+    // raised the timer resolution: a frame due in 4 ms came 11 ms late. Frames so left the refresh
+    // they were timed for, and two could be presented between the same two refreshes, the newer
+    // then shown a refresh late behind the older (G96). The timer ends the wait on time instead; a
+    // message that ends it first leaves the timer to be set again by the next wait.
+    if (timeout_ns > 0 && _wait_clock)
+    {
+      LARGE_INTEGER due;
+      due.QuadPart = -std::max<std::int64_t>(timeout_ns / 100, 1); // relative, in 100 ns units
+      if (SetWaitableTimer(_wait_clock, &due, 0, nullptr, nullptr, FALSE))
+      {
+        MsgWaitForMultipleObjectsEx(1, &_wait_clock, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        return;
+      }
+    }
     DWORD milliseconds = INFINITE;
     if (timeout_ns > 0)
     {
       const std::int64_t rounded = timeout_ns / 1'000'000 + (timeout_ns % 1'000'000 != 0 ? 1 : 0);
       milliseconds = static_cast<DWORD>(std::min<std::int64_t>(rounded, INFINITE - 1));
     }
-    SetEvent(_arm);
     MsgWaitForMultipleObjectsEx(0, nullptr, milliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
   }
 
@@ -323,6 +346,17 @@ public:
   bool showing_dialog = false;
 
 private:
+  // A waitable timer that keeps time to well under a millisecond where Windows has one (10 1803
+  // on), and an ordinary one, on the system tick, before that.
+  static HANDLE make_clock()
+  {
+#if !defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+    const HANDLE clock = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    return clock ? clock : CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+  }
+
   // Inside a modal loop the event loop turns when the helper is woken (G90). WM_TIMER cannot do it
   // on time: it waits at least 10 ms, fires on the system tick, and comes after every other
   // message, so a frame due in 5 ms came a tick or two late. A high-resolution waitable timer,
@@ -330,12 +364,7 @@ private:
   // made (before Windows 10 1803 the timer is an ordinary one, on the tick).
   void open_modal_clock()
   {
-#if !defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
-#endif
-    _modal_clock = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (!_modal_clock)
-      _modal_clock = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    _modal_clock = make_clock();
     if (!_modal_clock)
       return;
     _modal_wait = CreateThreadpoolWait([](PTP_CALLBACK_INSTANCE, void *context, PTP_WAIT, TP_WAIT_RESULT) { PostMessageW(static_cast<HWND>(context), wake_message, 0, 0); },
@@ -411,6 +440,7 @@ private:
 
   HANDLE _modal_clock = nullptr;
   PTP_WAIT _modal_wait = nullptr;
+  HANDLE _wait_clock = nullptr;
   HANDLE _port = nullptr;
   HANDLE _arm = nullptr;
   HANDLE _finished = nullptr;
@@ -651,6 +681,8 @@ private:
   [[nodiscard]] float scale() const;
   [[nodiscard]] RECT outer_rect(extent_t client) const;
   void report_size();
+  // Paces frames at the refresh of the monitor the window is now on.
+  void follow_monitor(bool mode_changed = false);
   void turn_until_drawn();
   void button(button_t which, bool pressed, LPARAM lparam);
   void run_drag();
@@ -658,6 +690,7 @@ private:
   win32_display_t &_display;
   window_impl_t &_window;
   frame_clock_t _clock;
+  HMONITOR _monitor = nullptr;
   extent_t _min_size;
   extent_t _max_size;
   DWORD _style = 0;
@@ -1587,6 +1620,7 @@ int win32_window_t::create(const window_config_t &config)
       _drop_target = nullptr;
     }
   }
+  follow_monitor();
   const float factor = scale();
   if (factor != 1.0f)
   {
@@ -1622,6 +1656,15 @@ void win32_window_t::apply_frame_theme()
   if (FAILED(DwmSetWindowAttribute(handle, 20, &dark, sizeof dark)))
     DwmSetWindowAttribute(handle, 19, &dark, sizeof dark);
   SetWindowPos(handle, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void win32_window_t::follow_monitor(bool mode_changed)
+{
+  const HMONITOR now = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+  if (now == _monitor && !mode_changed)
+    return;
+  _monitor = now;
+  _clock.set_interval(refresh_interval(_window.display.config.frame_interval_ns, now));
 }
 
 void win32_window_t::report_size()
@@ -1712,6 +1755,12 @@ LRESULT win32_window_t::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
   case WM_EXITSIZEMOVE:
   case WM_EXITMENULOOP:
     thread.leave_modal();
+    break;
+  case WM_WINDOWPOSCHANGED:
+    follow_monitor();
+    break;
+  case WM_DISPLAYCHANGE:
+    follow_monitor(true);
     break;
   case WM_DPICHANGED:
   {

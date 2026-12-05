@@ -103,7 +103,8 @@ PFN_vkGetInstanceProcAddr load_loader()
   X(vkDestroySurfaceKHR)                                                                                                                                                                                                   \
   X(vkGetPhysicalDeviceSurfaceSupportKHR)                                                                                                                                                                                  \
   X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)                                                                                                                                                                             \
-  X(vkGetPhysicalDeviceSurfaceFormatsKHR)
+  X(vkGetPhysicalDeviceSurfaceFormatsKHR)                                                                                                                                                                                  \
+  X(vkGetPhysicalDeviceSurfacePresentModesKHR)
 
 #define VIO_VK_DEVICE_FUNCTIONS(X)                                                                                                                                                                                         \
   X(vkDestroyDevice)                                                                                                                                                                                                       \
@@ -252,6 +253,21 @@ bool env_flag(const char *name)
   return value && value[0] == '1';
 #endif
 }
+
+#if defined(_WIN32)
+// VUI_VULKAN_PRESENT=fifo|mailbox|immediate picks the present mode, for comparing them by eye.
+VkPresentModeKHR present_mode_asked(VkPresentModeKHR otherwise)
+{
+  char *value = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&value, &size, "VUI_VULKAN_PRESENT") != 0 || !value)
+    return otherwise;
+  const std::string_view asked(value);
+  const VkPresentModeKHR mode = asked == "fifo" ? VK_PRESENT_MODE_FIFO_KHR : asked == "mailbox" ? VK_PRESENT_MODE_MAILBOX_KHR : asked == "immediate" ? VK_PRESENT_MODE_IMMEDIATE_KHR : otherwise;
+  std::free(value);
+  return mode;
+}
+#endif
 
 // Create an instance of our own. `surface_extensions` is empty for an offscreen device.
 bool create_instance(device_t &d, std::span<const char *const> surface_extensions, std::string &why)
@@ -1279,8 +1295,24 @@ private:
         break;
       }
     }
-    // FIFO is the one mode every implementation has, and frames are paced by the window layer anyway.
+    // FIFO is the one mode every implementation has. It is also a queue: of two frames presented
+    // between the same two refreshes the newer waits a refresh behind the older, and every frame
+    // after it stays that refresh late until drawing pauses. Frames are paced by the window layer,
+    // so nothing needs the queue to hold them back; with a mailbox the newest frame replaces the
+    // one waiting instead (G96). On Windows only so far, the one place it has been tried.
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+#if defined(_WIN32)
+    {
+      std::uint32_t mode_count = 0;
+      _d.vkGetPhysicalDeviceSurfacePresentModesKHR(_d.physical, _surface, &mode_count, nullptr);
+      std::vector<VkPresentModeKHR> modes(mode_count);
+      _d.vkGetPhysicalDeviceSurfacePresentModesKHR(_d.physical, _surface, &mode_count, modes.data());
+      modes.resize(mode_count);
+      const VkPresentModeKHR wanted = present_mode_asked(VK_PRESENT_MODE_MAILBOX_KHR);
+      if (std::find(modes.begin(), modes.end(), wanted) != modes.end())
+        info.presentMode = wanted;
+    }
+#endif
     info.clipped = VK_TRUE;
     info.oldSwapchain = _swapchain;
     VkSwapchainKHR made = VK_NULL_HANDLE;

@@ -196,6 +196,34 @@ TEST_CASE("the first frame is immediate and the next waits for the clock")
   }(loop));
 }
 
+// The clock keeps frames an interval apart; it does not hold the first one after a pause for a
+// tick of its own, which only made everything the user did half a refresh later (G96).
+TEST_CASE("a frame after a pause comes at once, and the next an interval after it")
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop) -> vio::task_t<void> {
+    auto display = open_null(loop, {.frame_interval_ns = std::chrono::nanoseconds(100ms).count()});
+    {
+      auto window = vui::window_t::create(display);
+      (void)co_await window->frame();
+      // Four times: on a grid one pause in four would land this close to a tick by chance.
+      for (int i = 0; i < 4; ++i)
+      {
+        (void)co_await vio::sleep(loop, 150ms);
+        const auto asked = std::chrono::steady_clock::now();
+        auto frame = co_await window->frame();
+        REQUIRE(frame.has_value());
+        CHECK(std::chrono::steady_clock::now() - asked < 25ms);
+        const auto again = std::chrono::steady_clock::now();
+        frame = co_await window->frame();
+        REQUIRE(frame.has_value());
+        CHECK(std::chrono::steady_clock::now() - again > 70ms);
+      }
+    }
+    loop.stop();
+  }(loop));
+}
+
 TEST_CASE("a hidden window gets no frames until it is shown")
 {
   vio::event_loop_t loop;

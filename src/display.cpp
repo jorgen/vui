@@ -68,8 +68,12 @@ void frame_clock_t::request() noexcept
 {
   if (vio::timer_is_armed(_timer))
     return;
+  // A frame is due one interval after the last, and at once when the last is further back than
+  // that: after a pause nothing is gained by waiting, and a grid on the loop's clock, which is not
+  // the display's, only added half a refresh on average to everything the user did (G96).
   const auto now = vio::loop_now(_loop).since_origin().count();
-  (void)vio::timer_rearm(_timer, std::chrono::nanoseconds(_interval - now % _interval));
+  _due = std::max(now, _due + _interval);
+  (void)vio::timer_rearm(_timer, std::chrono::nanoseconds(_due - now));
 }
 
 window_impl_t::window_impl_t(display_impl_t &display) noexcept

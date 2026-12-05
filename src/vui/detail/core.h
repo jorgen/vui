@@ -414,6 +414,8 @@ private:
   vio::event_loop_t &_loop;
   vio::timer_t _timer;
   std::int64_t _interval;
+  // When the last tick was due, on the loop's clock; far in the past before the first.
+  std::int64_t _due = -(std::int64_t(1) << 62);
   void (*_fire)(void *);
   void *_context;
 };

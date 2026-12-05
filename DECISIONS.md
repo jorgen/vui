@@ -83,7 +83,8 @@ compositor hides gets no callbacks and so no frames, which is the point.
 ## G14. A loop timer paces frames on X11, Windows and macOS
 
 Only Wayland tells a client when to draw. Elsewhere a timer on the loop fires at the display's
-refresh rate, aligned to the clock, so windows that share a rate tick together. A display link
+refresh rate, aligned to the clock, so windows that share a rate tick together (the alignment went
+with G96: the first frame after a pause is due at once). A display link
 thread (`CVDisplayLink`, `DwmFlush`, the X Present extension) would be closer to vertical blank but
 would add a thread per display and a post per frame. The swap interval still holds the picture to
 vertical blank where the driver supports it.
@@ -1502,3 +1503,42 @@ that still spoke of the edge. The drag image is fetched from the shell once, not
 Not tested: a real drag, which follows the real pointer (G70), so the source's reading of the
 performed effect and the closed-window guard are checked only by reading. The target's answers are
 tested by calling the registered drop target with shell data objects, for files and for text.
+
+## G96. Frames on time on Windows: the host wait, the first frame after a pause, the present queue
+
+A repaint on Windows came late, and in a run of frames an older frame could be on screen where the
+new one belonged. Measured from a click to the frame that shows it, on a real window with drawing
+off: 15.8 ms at the median and 31.9 ms at worst. Three things made it so, and it is 1.0 ms and
+1.7 ms without them.
+
+**The host wait slept on the system tick.** Outside a modal loop the loop waits in
+`MsgWaitForMultipleObjectsEx` with its timeout in milliseconds, and Windows ends such a wait on its
+timer tick, 15.6 ms apart unless the process raises the resolution. A timer due in 4 ms fired
+11.4 ms late at the median. The frame clock's ticks, a refresh apart on paper, so came 15.6 or
+31.2 ms apart: one refresh got two frames and the next none. The wait now ends on a
+high-resolution waitable timer, as the modal loop's does (G90), and the same timer is 0.5 ms late.
+Raising the process's timer resolution instead would cost power for as long as it ran.
+
+**The first frame after a pause waited for a grid.** The clock fired on multiples of the interval
+on the loop's own clock so that windows tick together (G14). That grid is not the display's, so the
+wait bought nothing and cost half a refresh on average on everything the user did. A frame is now
+due at once when the last one is more than an interval back, and an interval after the last
+otherwise. Windows that start in the same turn still tick together; the rest of G14's alignment is
+given up. This is the clock X11, macOS and the null backend share, so they gain the same.
+
+**FIFO is a queue.** Of two frames presented between the same two refreshes the newer waits a
+refresh behind the older, and every frame after it stays that refresh late until drawing pauses:
+the old frame shows, then the new. Frames are paced by the window layer, so nothing needs the queue
+to hold them back. The Vulkan renderer asks for a mailbox where there is one, in which the newest
+frame replaces the one waiting. On Windows only so far, the one place it has been tried;
+`VUI_VULKAN_PRESENT=fifo|mailbox|immediate` picks the mode, for comparing them by eye.
+
+**The interval is the window's monitor's.** It was the primary monitor's refresh, read once. A
+window on a slower monitor drew frames nobody saw and one on a faster monitor too few. It follows
+the monitor the window is on, and a change of display mode.
+
+Not measured: what is on screen. Every number here is from the loop: when a timer fired, when the
+frame was laid out. What the compositor adds after the present is not in them, and no present mode
+has been compared by eye. Not done: timing frames to the compositor's own clock
+(`DCompositionWaitForCompositorClock`, or `DwmFlush` on a thread). A frame is still presented at
+whatever phase of the refresh its first one began at, so up to a refresh of that is left.
