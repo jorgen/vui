@@ -588,7 +588,9 @@ TEST_CASE("d3d12: every scene matches the Vulkan renderer, on hardware")
 TEST_CASE("d3d12: every scene matches the Vulkan renderer, on WARP")
 {
   warp_t warp;
-  const auto list = shapes_scene().list();
+  // The scene owns what the list points into, so it must outlive the list.
+  const auto scene = shapes_scene();
+  const auto list = scene.list();
   auto image = render_d3d12(list);
   if (!image)
     return;
