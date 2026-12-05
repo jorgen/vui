@@ -167,6 +167,11 @@ if(VUI_SLANGC)
         COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_dir}/ui.wgsl -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_wgsl.h
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_wgsl.cmake
         ${dxbc_commands}
+        # Metal Shading Language for the Metal renderer, compiled at run time (G94).
+        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target metal
+                -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${shader_dir}/ui.metal
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_dir}/ui.metal -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_msl.h
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_msl.cmake
         COMMENT "Compiling the UI shaders with slangc"
         VERBATIM)
 endif()
