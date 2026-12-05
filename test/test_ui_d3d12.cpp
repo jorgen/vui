@@ -546,7 +546,8 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
 TEST_CASE("d3d12: text from the glyph atlas matches Vulkan")
 {
   auto font = ui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/perf/fonts/Roboto-Regular.ttf");
-  REQUIRE_MESSAGE(font.has_value(), font.error());
+  // The message is asked for even when the check holds (doctest -s), and there is no error then.
+  REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
   ui::detail::text_engine_t engine;
   engine.set_scale(1.5f);
   std::vector<ui::prim_t> prims;

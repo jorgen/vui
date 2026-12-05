@@ -52,7 +52,8 @@ namespace
 ui::font_t load(const char *relative)
 {
   auto font = ui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/" + relative);
-  REQUIRE_MESSAGE(font.has_value(), font.error());
+  // The message is asked for even when the check holds (doctest -s), and there is no error then.
+  REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
   return *font;
 }
 

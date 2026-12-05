@@ -29,6 +29,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -58,8 +59,23 @@ std::string font_path(const char *relative)
 ui::font_t load(const char *relative)
 {
   auto font = ui::font_t::from_file(font_path(relative));
-  REQUIRE_MESSAGE(font.has_value(), font.error());
+  // The message is asked for even when the check holds (doctest -s), and there is no error then.
+  REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
   return *font;
+}
+
+// GitHub's runners set CI.
+bool on_ci()
+{
+#if defined(_MSC_VER)
+  char *value = nullptr;
+  std::size_t size = 0;
+  const bool set = _dupenv_s(&value, &size, "CI") == 0 && value;
+  std::free(value);
+  return set;
+#else
+  return std::getenv("CI") != nullptr;
+#endif
 }
 
 ui::font_t roboto()
@@ -630,7 +646,9 @@ TEST_CASE("ui fallback: Japanese and Korean cells resolve once, quickly, and are
   engine.add_canvas({{120, 40}, paint}, 0, 0, prims);
   const auto took = std::chrono::steady_clock::now() - started;
   MESSAGE("seven CJK cells, regular and bold, resolved and drawn in " << std::chrono::duration<double, std::milli>(took).count() << " ms");
-  CHECK(took < std::chrono::seconds(3));
+  // A tenth of a second on a desk. GitHub's Windows runner reads the fallback fonts from a cold,
+  // scanned disk in a debug build and took 13 s; what this guards against took far longer there.
+  CHECK(took < (on_ci() ? std::chrono::seconds(60) : std::chrono::seconds(3)));
   bool any = false;
   for (const auto cp : cells)
   {

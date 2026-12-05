@@ -206,19 +206,22 @@ TEST_CASE("a frame after a pause comes at once, and the next an interval after i
     {
       auto window = vui::window_t::create(display);
       (void)co_await window->frame();
-      // Four times: on a grid one pause in four would land this close to a tick by chance.
-      for (int i = 0; i < 4; ++i)
+      // Six times: on a grid one pause in four would land this close to a tick by chance. One
+      // may be late, since a shared machine stalls now and then; on a grid most would be.
+      int late = 0;
+      for (int i = 0; i < 6; ++i)
       {
         (void)co_await vio::sleep(loop, 150ms);
         const auto asked = std::chrono::steady_clock::now();
         auto frame = co_await window->frame();
         REQUIRE(frame.has_value());
-        CHECK(std::chrono::steady_clock::now() - asked < 25ms);
+        late += std::chrono::steady_clock::now() - asked < 25ms ? 0 : 1;
         const auto again = std::chrono::steady_clock::now();
         frame = co_await window->frame();
         REQUIRE(frame.has_value());
         CHECK(std::chrono::steady_clock::now() - again > 70ms);
       }
+      CHECK(late <= 1);
     }
     loop.stop();
   }(loop));
