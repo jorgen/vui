@@ -127,6 +127,10 @@ endif()
 if(NOT WIN32)
     target_link_libraries(vui_ui PRIVATE ${CMAKE_DL_LIBS})
 endif()
+# Direct3D 12 through the SDK's headers only: d3d12.dll and dxgi.dll are opened at run time (G93).
+if(WIN32)
+    target_sources(vui_ui PRIVATE src/ui_d3d12.cpp)
+endif()
 
 # Regenerates src/shaders/ui_spirv.h from ui.slang (G25). Not part of any build: the header is
 # committed, and only someone changing a shader needs slangc. -DVUI_FETCH_SLANG=ON uses the

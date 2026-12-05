@@ -65,6 +65,8 @@ vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, 
 #if defined(_WIN32)
 // Direct3D 11 through a flip-model DXGI swap chain, on hardware or else WARP (G92).
 std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, std::string &why);
+// Direct3D 12 the same way, with one frame queued (G93).
+std::unique_ptr<renderer_t> make_d3d12_renderer(window_t &window, std::string &why);
 #endif
 
 // For tests: draw display lists in order into an image with no window, through one pipeline as a
@@ -88,6 +90,8 @@ inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_lis
 {
   return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why);
 }
+// The same through Direct3D 12, on a hardware adapter or else WARP.
+std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why);
 #endif
 #if defined(__APPLE__)
 // The same through the Metal renderer's pipeline, on the system's default Metal device.

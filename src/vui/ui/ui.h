@@ -2307,6 +2307,8 @@ enum class render_api_t : std::uint8_t
   webgpu,
   // Direct3D 11, on Windows only: the GPU's driver, or else WARP, Windows' own software device (G92).
   d3d11,
+  // Direct3D 12, on Windows only: a hardware adapter, else WARP (G93).
+  d3d12,
   // Metal, on Apple platforms only (G94); elsewhere it reports that there is none.
   metal,
 };

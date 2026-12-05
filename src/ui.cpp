@@ -2431,13 +2431,14 @@ const char *api_name(render_api_t api)
   case render_api_t::gl: return "gl";
   case render_api_t::webgpu: return "webgpu";
   case render_api_t::d3d11: return "d3d11";
+  case render_api_t::d3d12: return "d3d12";
   case render_api_t::metal: return "metal";
   case render_api_t::automatic: break;
   }
   return "automatic";
 }
 
-// VUI_RENDER_API=vulkan|gl|d3d11|metal|webgpu picks the API for a program that left the choice
+// VUI_RENDER_API=vulkan|gl|d3d11|d3d12|metal|webgpu picks the API for a program that left the choice
 // open, so the renderers can be compared in any program without building it again.
 render_api_t api_asked()
 {
@@ -2452,7 +2453,7 @@ render_api_t api_asked()
   const char *value = std::getenv("VUI_RENDER_API");
   const std::string asked(value ? value : "");
 #endif
-  for (auto api : {render_api_t::vulkan, render_api_t::gl, render_api_t::webgpu, render_api_t::d3d11, render_api_t::metal})
+  for (auto api : {render_api_t::vulkan, render_api_t::gl, render_api_t::webgpu, render_api_t::d3d11, render_api_t::d3d12, render_api_t::metal})
   {
     if (asked == api_name(api))
       return api;
@@ -2471,6 +2472,12 @@ vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_
   case render_api_t::d3d11:
 #if defined(_WIN32)
     co_return make_d3d11_renderer(window, why);
+#else
+    break;
+#endif
+  case render_api_t::d3d12:
+#if defined(_WIN32)
+    co_return make_d3d12_renderer(window, why);
 #else
     break;
 #endif
