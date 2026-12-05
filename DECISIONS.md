@@ -1619,9 +1619,11 @@ from another program is answered the same way, which holding our own drag's drop
 fix tried, could not do. The toolkit also reports an answer when the behaviour gives it, not at
 the next frame. The turns run only when OLE's call came through the message pump, as a drag's
 calls do; made from inside a turn of the loop (a coroutine that pumps messages itself, or a test)
-the call answers as before, an event late, since a nested turn there cannot run the program. If a
-drag from another program should prove to be an input-synchronous call, the program cannot call
-out of its process over COM during those turns; drawing does not.
+the call answers as before, an event late, since a nested turn there cannot run the program. Run
+between two processes with the real pointer, text and then a file from one `vui_drop_echo` onto
+another, let go 10 ms after jumping onto the target: five drops of five taken, the source told
+copy each time. Should a drag from some other program arrive as an input-synchronous call, the
+program could not call out of its process over COM during those turns; drawing does not.
 
 **The cursor says what a drop would do.** In a drag of our own the cursor was an arrow, or a
 barred circle where nothing took the drop, so a drag of text, which has no picture, never said
