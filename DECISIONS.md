@@ -1562,8 +1562,7 @@ the new size presented before `render` returns (G47). A removed device makes `re
 (G88).
 
 Not done: a translucent window, as for Direct3D 11, and a device the program shares, which G31
-allows for Vulkan. Once, in seven runs under the debug layer, a draw was reported as reaching past
-its vertex buffer; it has not been seen again.
+allows for Vulkan.
 
 ## G94. A Metal renderer on Apple platforms
 
