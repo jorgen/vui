@@ -58,6 +58,10 @@ std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why)
 // Awaited: a WebGPU adapter and device arrive through callbacks, and in a browser nothing may wait
 // for them (WEB_PLAN.md, G85). `why` is filled in when it returns nullptr.
 vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, std::string *why);
+#if defined(_WIN32)
+// Direct3D 11 through a flip-model DXGI swap chain, on hardware or else WARP (G92).
+std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, std::string &why);
+#endif
 
 // For tests: draw display lists in order into an image with no window, through one pipeline as a
 // window would, and read back the last, sRGB-encoded RGBA8, rows top to bottom. Runs wherever a
@@ -73,4 +77,12 @@ inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_li
 {
   return render_offscreen_vulkan(std::span<const display_list_t>(&list, 1), why);
 }
+#if defined(_WIN32)
+// The same through Direct3D 11, the window's pipeline drawing into a texture (G92).
+std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why);
+inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_list_t &list, std::string &why)
+{
+  return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why);
+}
+#endif
 } // namespace vui::ui::detail

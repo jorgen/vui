@@ -106,6 +106,9 @@ else()
     add_library(vui_ui STATIC src/ui.cpp src/ui_text.cpp src/ui_vulkan.cpp src/ui_webgpu.cpp src/ui_widgets.cpp src/ui_file_dialog.cpp)
 endif()
 add_library(vui::ui ALIAS vui_ui)
+if(WIN32)
+    target_sources(vui_ui PRIVATE src/ui_d3d11.cpp)
+endif()
 # FreeType and HarfBuzz stay private: nothing in ui.h names them (G27).
 target_link_libraries(vui_ui PUBLIC vui PRIVATE vui::freetype vui::harfbuzz)
 # Vulkan declarations only: the loader is opened at run time (G6, G31), so nothing is linked.

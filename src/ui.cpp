@@ -2468,6 +2468,21 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
     report("none: webgpu: " + why);
     co_return nullptr;
   }
+  if (config.api == render_api_t::d3d11)
+  {
+#if defined(_WIN32)
+    std::string why;
+    if (auto renderer = make_d3d11_renderer(window, why))
+    {
+      report(renderer->describe());
+      co_return renderer;
+    }
+    report("none: d3d11: " + why);
+#else
+    report("none: d3d11: not on this platform");
+#endif
+    co_return nullptr;
+  }
   if (config.api == render_api_t::automatic || config.api == render_api_t::vulkan)
   {
     std::string why;
