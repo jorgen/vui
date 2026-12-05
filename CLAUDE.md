@@ -2,7 +2,8 @@
 
 Windows, input and a declarative UI toolkit on the vio event loop (github.com/jorgen/vio). It used
 to live in vio as `gui/` and moved out with its history in November 2026. `PLAN.md` is the design
-and the roadmap; `DECISIONS.md` records every choice, numbered G1 onwards, with its reason.
+and the roadmap; `DECISIONS.md` records every choice, numbered G1 onwards, with its reason. `NEXT.md`
+is what is left to check and to build on Linux and macOS after the Windows work of December 2026.
 
 ## Build
 
