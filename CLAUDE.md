@@ -82,11 +82,20 @@ readme.
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;
   `test/test_portal.cpp` needs `dbus-daemon`, which the CI image has, and skips without it.
 - Images (G55) live in a second, RGBA atlas next to the glyph atlas; the shader's prim kind 5
-  samples it. A change to `src/shaders/ui.slang` needs `ui_spirv.h` regenerated:
+  samples it. A change to `src/shaders/ui.slang` needs every generated header regenerated
+  (`ui_spirv.h`, `ui_wgsl.h`, `ui_msl.h`, and `ui_dxbc.h`, which only a Windows host can make):
   `-DVUI_FETCH_SLANG=ON` then `cmake --build build --target vui_shaders`.
-- No graphics library is linked. GL, EGL and Vulkan are loaded at run time (G6, G31). The UI
-  renderer prefers Vulkan and falls back to GL (G32). Its SPIR-V is committed in
+- No graphics library is linked. GL, EGL, Vulkan and Direct3D are loaded at run time (G6, G31). The
+  UI renderer prefers Vulkan and falls back to GL (G32). Its SPIR-V is committed in
   `src/shaders/ui_spirv.h`, and only the `vui_shaders` target (slangc) regenerates it.
+- Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
+  `ui_metal.mm`) are asked for by name: `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
+  in the environment for a program that left it at `automatic`. The Metal one has never been
+  compiled outside CI. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
+- Frames (G96): the first frame after a pause is due at once and the next an interval later. On
+  Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
+  15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`
+  picks the Vulkan present mode there.
 
 ## Gotchas
 

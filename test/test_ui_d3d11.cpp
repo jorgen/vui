@@ -624,11 +624,11 @@ vio::task_t<void> wait_for(vio::event_loop_t &loop, std::function<bool()> done)
     (void)co_await vio::sleep(loop, 10ms);
 }
 
-void run_window(window_seen_t &seen, bool resize)
+void run_window(window_seen_t &seen, bool resize, ui::render_api_t api = ui::render_api_t::d3d11)
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, window_seen_t &seen, bool resize) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, window_seen_t &seen, bool resize, ui::render_api_t api) -> vio::task_t<void>
                {
                  auto display = vui::display_t::open(loop);
                  REQUIRE(display.has_value());
@@ -638,7 +638,7 @@ void run_window(window_seen_t &seen, bool resize)
                    boxes_t root;
                    vui::extent_t latest;
                    ui::run_config_t config;
-                   config.api = ui::render_api_t::d3d11;
+                   config.api = api;
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
                    config.on_display_list = [&latest](const ui::display_list_t &list) { latest = list.framebuffer; };
                    config.on_stats = [&seen, &latest](const ui::frame_stats_t &stats)
@@ -664,7 +664,7 @@ void run_window(window_seen_t &seen, bool resize)
                    co_await std::move(running);
                  }
                  loop.stop();
-               }(loop, seen, resize));
+               }(loop, seen, resize, api));
 }
 } // namespace
 
@@ -684,6 +684,29 @@ TEST_CASE("d3d11: a window draws through it and presents")
   CHECK(seen.reports.size() == 1);
   REQUIRE(!seen.drawn.empty());
   CHECK(seen.drawn.front().width > 0);
+}
+
+// A program that leaves the API open takes the one the environment names, so any program can be
+// tried on any renderer without building it again.
+TEST_CASE("d3d11: VUI_RENDER_API picks the renderer for a program that left the choice open")
+{
+  REQUIRE(_putenv_s("VUI_RENDER_API", "d3d11") == 0);
+  window_seen_t seen;
+  run_window(seen, false, ui::render_api_t::automatic);
+  REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
+  REQUIRE(!seen.reports.empty());
+  // Named, it is tried alone: no other renderer stands in when it is not there.
+  const bool chosen = seen.reports.front().starts_with("d3d11: ") || seen.reports.front().starts_with("none: d3d11:");
+  CHECK_MESSAGE(chosen, seen.reports.front());
+
+  // A program that names an API keeps it, whatever the environment says.
+  REQUIRE(_putenv_s("VUI_RENDER_API", "gl") == 0);
+  window_seen_t named;
+  run_window(named, false);
+  REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
+  REQUIRE(!named.reports.empty());
+  const bool kept = named.reports.front().starts_with("d3d11: ") || named.reports.front().starts_with("none: d3d11:");
+  CHECK_MESSAGE(kept, named.reports.front());
 }
 
 TEST_CASE("d3d11: a window resized while it runs draws at each new size")

@@ -1504,6 +1504,92 @@ Not tested: a real drag, which follows the real pointer (G70), so the source's r
 performed effect and the closed-window guard are checked only by reading. The target's answers are
 tested by calling the registered drop target with shell data objects, for files and for text.
 
+## G92. Direct3D: the shader as DXBC, and a Direct3D 11 renderer
+
+Windows had Vulkan and the GL stopgap. A machine with no Vulkan driver (a VM, a remote session,
+CI, some laptops) fell back to GL or drew nothing.
+
+**One shader.** slangc compiles `ui.slang` to DXBC, shader model 5.0, into `ui_dxbc.h`, beside the
+SPIR-V and the WGSL from the same `vui_shaders` target; fxc does the work, so only a Windows host
+regenerates it. Direct3D's clip-space y points up while its framebuffer origin, which scissors and
+`SV_Position` use, stays at the top left as in Vulkan. With `-DVUI_CLIP_Y_UP` the vertex entry turns
+y over around a body left exactly as Vulkan compiles it; without the define not a token changes,
+so the SPIR-V and the WGSL are byte for byte what they were. Turning y over reverses the winding,
+so nothing culls. Metal uses the same define (G94).
+
+**Direct3D 11** (`ui_d3d11.cpp`, `render_api_t::d3d11`) draws what the Vulkan renderer draws with
+the same constants and state: one instanced quad per prim, one draw per run choosing its prims by
+start instance, the run's push block in a dynamic constant buffer rewritten before each draw, the
+R8 glyph atlas read with Load, the sRGB RGBA image atlas through a bilinear clamping sampler. A
+flip-model swap chain cannot have sRGB buffers, so the two buffers are B8G8R8A8_UNORM drawn through
+an `_SRGB` view: blending is in linear light and the shader does not encode, as with Vulkan's sRGB
+swapchain. Nothing is linked (G6, G31): d3d11.dll is opened at run time and DXGI reached through
+the device's adapter. The device is hardware at feature level 11_0, else WARP, which `describe()`
+names. On the same GPU (an RX 5700 XT) the offscreen image is Vulkan's pixel for pixel in every
+test scene; WARP is within 2 of 255.
+
+**Presenting.** One frame of latency (`SetMaximumFrameLatency(1)`) and `Present(1, 0)`: under
+0.5 ms when frames come at most once a refresh, and it blocks for the rest of the refresh when
+they come faster. A resize is `ResizeBuffers`, 1 to 3 ms where `vkCreateSwapchainKHR` took 8, and
+the new size is presented before `render` returns, so before WM_SIZE does (G47). A failed Present
+or ResizeBuffers is a lost device (G88).
+
+**Asked for by name.** `automatic` is still Vulkan, then GL. The renderers of G92 to G94 are new,
+and a renderer every Windows or macOS program draws through should have been lived with first;
+putting one ahead of Vulkan is one line in `choose_renderer`, which is now an ordered list. Until
+then `run_config_t::api` names one, or `VUI_RENDER_API=d3d11|d3d12|metal|vulkan|gl` in the
+environment does for a program that left the choice open, so any program can be tried on any of
+them without building it again. One named is tried alone.
+
+Not done: a translucent window, which on DXGI needs a composition swap chain and DirectComposition
+(and would draw in the same composition as the window's border); a lost device was not tested on a
+real one.
+
+## G93. A Direct3D 12 renderer
+
+`render_api_t::d3d12`, `ui_d3d12.cpp`: the same pipeline again, from the same DXBC (G92). The push
+block is eight root constants at b0 and the sampler is static; the atlases are uploaded through a
+staging buffer per back buffer, the texture's change of state ordering the copy after the last
+frame's reads. d3d12.dll and dxgi.dll are opened at run time. The device is a hardware adapter,
+the fastest first where DXGI can say, else WARP. Offscreen it is Vulkan's image pixel for pixel on
+the same GPU and within 2 of 255 on WARP.
+
+**One frame queued.** DXGI queues up to three frames by default, three refreshes of latency for a
+UI. The swap chain has a frame-latency waitable object with a maximum latency of one; `render`
+waits on it before drawing, for 100 ms at most so that a hidden window cannot hold the loop, and
+Present itself does not block. On a resize the GPU is idled, the buffers resized, and the frame at
+the new size presented before `render` returns (G47). A removed device makes `render` return false
+(G88).
+
+Not done: a translucent window, as for Direct3D 11, and a device the program shares, which G31
+allows for Vulkan. Once, in seven runs under the debug layer, a draw was reported as reaching past
+its vertex buffer; it has not been seen again.
+
+## G94. A Metal renderer on Apple platforms
+
+`render_api_t::metal`, `ui_metal.mm`. On macOS the toolkit drew through MoltenVK, which has to be
+installed, or else through GL, which Apple has deprecated.
+
+**Uncompiled.** It was written on Windows, where there is no macOS SDK. It was read through twice,
+the second time by a reviewer who had not written it, with the selectors and enums checked against
+Apple's documentation; the first macOS build may still find what reading did not. Its tests ask
+for it by name, so CI says whether it works before `automatic` depends on it (G92).
+
+The shader is `ui.slang` again: slangc compiles it to MSL with `-DVUI_CLIP_Y_UP` (G92),
+`cmake/embed_msl.cmake` commits the text as `ui_msl.h`, and Metal compiles it at run time. The
+script checks the bindings the renderer relies on (the push block at buffer 0 in both stages, the
+glyph atlas at texture 0, the image atlas at texture 1, the sampler at 0) and fails when slangc
+moves them. slangc drops `precise` for Metal, so the header turns contraction off and the library
+is compiled with safe math: the join planes (G44) depend on that arithmetic.
+
+It draws what Vulkan draws, the same way: sRGB targets, premultiplied blending, the same atlas
+formats and sampler, one instanced draw per run with the run's constants set inline. The atlases
+are private textures written by a blit at the start of each frame's command buffer, which is
+committed even when no drawable comes, so a dirty rectangle is never lost. Up to three frames are
+in flight, each with its own buffers. A command buffer that fails with DeviceRemoved makes
+`render` return false (G88). `render_offscreen_metal` draws through the same pipeline for the
+pixel tests, which compare it with Vulkan's image where MoltenVK is there too.
+
 ## G96. Frames on time on Windows: the host wait, the first frame after a pause, the present queue
 
 A repaint on Windows came late, and in a run of frames an older frame could be on screen where the
