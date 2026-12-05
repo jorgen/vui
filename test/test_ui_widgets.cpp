@@ -315,12 +315,13 @@ TEST_CASE("ui raw input: every mouse button is pressed and released on the press
 // What a popup covers cannot be seen, so a drag over the popup is not over what lies under it.
 TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
 {
+  // Most of the popup is no pressable: the drag below is over its plain part.
   struct menu_t
   {
     ui::pressable_t item;
     ui::node_t view() const
     {
-      return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .events = item};
+      return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .align_x = ui::align_t::end, .align_y = ui::align_t::end, .children = {ui::box_t{.size = {20, 20}, .events = item}}};
     }
   };
   struct root_t

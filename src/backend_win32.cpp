@@ -289,6 +289,7 @@ public:
 
   void dispatch()
   {
+    ++dispatching;
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
     {
@@ -297,6 +298,7 @@ public:
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }
+    --dispatching;
   }
 
   void enter_modal()
@@ -341,6 +343,8 @@ public:
   HWND helper = nullptr;
   bool ole = false;
   int modal = 0;
+  // Above zero while dispatch() is on the stack: only then can a nested turn run the program.
+  int dispatching = 0;
   std::size_t displays = 0;
   std::deque<pending_dialog_t> dialogs;
   bool showing_dialog = false;
@@ -1437,8 +1441,12 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     // the one to the event before, and a drop let go just after arriving on a target was refused
     // (G95). So the loop turns here, inside OLE's call, until the program has had its say; the
     // frame that shows the drag is often drawn in the same turns.
+    // Only when OLE's call came through the message pump, as a drag's calls do. Made from inside a
+    // turn of the loop (a coroutine that pumps messages itself, or a test), a nested turn cannot
+    // run the program and would pump messages again inside OLE's call: the answer is then the one
+    // to the event before, as it was.
     _window.on_input(drop_event_t{phase, position, modifiers, drop_action_t(allowed & 7), _dragged_in, drop_action_t::none});
-    if (!turn_until_idle())
+    if (_display.thread->dispatching > 0 && !turn_until_idle())
       return DROPEFFECT_NONE;
   }
   // The program's answer, within what the dragging side allows. A drop is the answer to the event

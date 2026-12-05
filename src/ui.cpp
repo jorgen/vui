@@ -462,6 +462,7 @@ public:
     build(*_root);
     _items.clear();
     _popup_items.clear();
+    _popup_rects.clear();
     _stats.views = clock::now() - started;
 
     std::vector<slot_t *> leaving;
@@ -515,6 +516,7 @@ public:
 
     _items.clear();
     _popup_items.clear();
+    _popup_rects.clear();
     collect_items(*_root, 0, 0, 1);
     for (auto &popup : _popups)
     {
@@ -527,6 +529,11 @@ public:
       const auto first = _items.size();
       collect_items(*popup.slot, popup.x, popup.y, popup.s);
       _popup_items.emplace_back(first, _items.size());
+      const float right = popup.x + float(popup.slot->size.width) * popup.s;
+      const float bottom = popup.y + float(popup.slot->size.height) * popup.s;
+      const int x = int(std::floor(popup.x));
+      const int y = int(std::floor(popup.y));
+      _popup_rects.push_back(rect_t{x, y, int(std::ceil(right)) - x, int(std::ceil(bottom)) - y});
     }
     update_bounds();
     take_focus_request();
@@ -634,29 +641,26 @@ public:
     return false;
   }
 
-  // The topmost pressable under the drag that listens for drops. Kept inside a popup the drag is
-  // over, as a press is: what a popup covers cannot be seen, so nothing is dropped on it.
+  // The topmost pressable under the drag that listens for drops. A popup the drag is over is a
+  // floor: what it covers cannot be seen, so nothing is dropped there. By the popup's rectangle,
+  // not by its pressables, since most of a popup is not one.
   [[nodiscard]] const pressable_t *drop_target_at(point_t position) const noexcept
   {
     std::size_t floor = 0;
-    bool landed = false;
+    for (std::size_t popup = _popup_rects.size(); popup-- > 0;)
+    {
+      if (_popup_rects[popup].contains(position))
+      {
+        floor = _popup_items[popup].first;
+        break;
+      }
+    }
     for (std::size_t i = _items.size(); i-- > floor;)
     {
       const auto &item = _items[i];
       const auto *source = item.box->events.source;
-      if (!source || !item.rect.contains(position))
-        continue;
-      if (static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
+      if (source && item.rect.contains(position) && static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
         return source;
-      if (!landed)
-      {
-        landed = true;
-        for (const auto &[first, last] : _popup_items)
-        {
-          if (i >= first && i < last)
-            floor = first;
-        }
-      }
     }
     return nullptr;
   }
@@ -1156,6 +1160,7 @@ public:
     _root = nullptr;
     _items.clear();
     _popup_items.clear();
+    _popup_rects.clear();
     _popups.clear();
     _prims.clear();
     _runs.clear();
@@ -2324,6 +2329,8 @@ private:
   std::vector<popup_t> _popups;
   // Where each popup's own boxes are in _items, its backdrop not included.
   std::vector<std::pair<std::size_t, std::size_t>> _popup_items;
+  // Where each popup of _popup_items is, in the same order.
+  std::vector<rect_t> _popup_rects;
 };
 
 // ---- the GL stopgap (G23): every primitive is a scissored clear. Corners stay square; borders,

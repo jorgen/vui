@@ -1208,7 +1208,12 @@ void real_drags(real_shared_t &shared, model_t &model)
     }
     mouse_button(false);
     if (c.hold)
+    {
+      // Held past the drop, as a hand that means the key holds it: let go with the button, OLE may
+      // hear of the key first and ask once more without it, and the answer to that is the drop's.
+      std::this_thread::sleep_for(60ms);
       key(c.hold, false);
+    }
     // The drag's end, in the log, or the watchdog's verdict.
     const auto deadline = std::chrono::steady_clock::now() + 3s;
     while (!logged_since(model, before, "source", "end") && std::chrono::steady_clock::now() < deadline)
