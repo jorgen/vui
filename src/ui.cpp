@@ -395,6 +395,10 @@ public:
       }
       break;
     }
+    // A behaviour that just heard a drag may have answered it: told now, not at the next frame,
+    // since the window system asks again only every so often and a drop takes the last answer (G95).
+    if (_drop_target)
+      report_drop_answer();
   }
 
   // ---- invalidation
