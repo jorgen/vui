@@ -77,6 +77,12 @@ readme.
   file only compiles in CI; `vui_task_manager --probe` checks the layer there and on Linux.
 - The window keeps only the latest pointer move queued in one turn: a test that sends several must
   let each through (settle) before the next.
+- Drag and drop (G72, G91, G95) is OLE on Windows and carried by the runtime inside one window
+  everywhere else. OLE wants the answer to a drag event from the call that reports it, so the
+  Win32 drop target turns the loop inside `DragEnter`/`DragOver` until the program has answered.
+  `examples/ui_dragdrop.cpp` shows every case; `vui_ui_dragdrop --ui-test` is in ctest, and
+  `--real-drag-test` moves the real pointer between its two windows and is run by hand, with the
+  desktop left alone while it runs. `vui_drop_echo` prints the window layer's drop events.
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
   is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;

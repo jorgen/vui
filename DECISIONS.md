@@ -1523,8 +1523,9 @@ start instance, the run's push block in a dynamic constant buffer rewritten befo
 R8 glyph atlas read with Load, the sRGB RGBA image atlas through a bilinear clamping sampler. A
 flip-model swap chain cannot have sRGB buffers, so the two buffers are B8G8R8A8_UNORM drawn through
 an `_SRGB` view: blending is in linear light and the shader does not encode, as with Vulkan's sRGB
-swapchain. Nothing is linked (G6, G31): d3d11.dll is opened at run time and DXGI reached through
-the device's adapter. The device is hardware at feature level 11_0, else WARP, which `describe()`
+swapchain. Nothing is linked (G6, G31): d3d11.dll is opened at run time, once, and never closed,
+as the Vulkan loader is, and DXGI is reached through the device's adapter. A window larger than a
+texture can be (16384) is drawn at that size and stretched. The device is hardware at feature level 11_0, else WARP, which `describe()`
 names. On the same GPU (an RX 5700 XT) the offscreen image is Vulkan's pixel for pixel in every
 test scene; WARP is within 2 of 255.
 
@@ -1562,7 +1563,9 @@ the new size presented before `render` returns (G47). A removed device makes `re
 (G88).
 
 Not done: a translucent window, as for Direct3D 11, and a device the program shares, which G31
-allows for Vulkan.
+allows for Vulkan. Direct3D 12 has one device for an adapter, so of two windows that lose it the
+first to make a renderer again finds the adapter still held by the other and draws through WARP
+from then on.
 
 ## G94. A Metal renderer on Apple platforms
 
@@ -1588,6 +1591,59 @@ committed even when no drawable comes, so a dirty rectangle is never lost. Up to
 in flight, each with its own buffers. A command buffer that fails with DeviceRemoved makes
 `render` return false (G88). `render_offscreen_metal` draws through the same pipeline for the
 pixel tests, which compare it with Vulkan's image where MoltenVK is there too.
+
+## G95. Drag and drop: samples, a real drag, and an answer given inside OLE's call
+
+Two samples show what drag and drop does. `vui_ui_dragdrop` is the toolkit's: chips and zones for
+copy, move and link, a zone that goes by the keys, one nested in another, one that refuses on its
+right half, a list reordered by dragging, files out and in, text out and in, a scrolled tray, and
+a log of every event with a marker drawn under the drag. `vui_drop_echo` is the window layer's and
+prints each event. `vui_ui_dragdrop --ui-test` drives the sample through the window's input with
+the runtime carrying the drag, and ctest runs it. `--real-drag-test` is not in ctest: it moves the
+real pointer with SendInput between the sample's two windows, through OLE, which G91 could not
+do. It found what reading had not.
+
+**The answer was one event late.** OLE takes the answer to a drag event from the call that reports
+it, and drops with the last answer it got. The window layer returned the answer as it stood and
+told the program afterwards, and the program answers a turn or two after it is told: the event
+wakes the pointer loop, the toolkit finds the view, the view's behaviour answers. So every answer
+was the one to the event before, the cursor was an event behind, and a drop let go just after
+arriving on a target was refused: 3 of 4 real drags let go 5 ms after arriving. `DragEnter` and
+`DragOver` now tell the program first and turn the loop, inside OLE's call, until it has nothing
+ready, eight turns at most, and return the answer to this event. The program's code so runs
+inside OLE's call, as it already ran inside the drag's modal loop and inside a size loop (G47).
+G89 would not have it there and posted a wake instead; a real drag showed what that cost. A drag
+from another program is answered the same way, which holding our own drag's drop back, the first
+fix tried, could not do. The toolkit also reports an answer when the behaviour gives it, not at
+the next frame.
+
+**A drop is the action the dragging side was told.** OLE's Drop is answered from the answer given
+before it. The toolkit reported `over` with the drop's own keys and then looked the answer up
+again, so a key let go with the button made the target move what the source had been told was a
+copy. `drop_event_t` carries `action`, the one action the source was told, and the toolkit
+delivers the drop to the target that answered, as that action.
+
+**The start of a drag.** A drag of a file began 124 ms after it was asked for: 54 ms for the
+shell's data object and 69 ms for the picture. The picture is now a thumbnail the shell already
+has or else the icon, about 30 ms; making a thumbnail could take a second. OLE takes another 30
+to 60 ms before it first asks, and the first drag in a process waits about 0.7 s for the shell to
+load. A drag let go before OLE's loop begins is lost; that is still so.
+
+**A popup.** A drag over a popup no longer reaches a drop target the popup covers
+(`drop_target_at` stops where `mouse_target_at` does).
+
+Not done, and found by the samples:
+- X11, Wayland, macOS and the web have no drag and drop with other programs at all: nothing can be
+  dropped in from a file manager. The runtime carries a drag inside one window there.
+- `drag_data_t` is paths and text. A program's own object cannot be dragged (the sample keeps it
+  to one side), there are no formats of the program's own, and no drag picture can be given: files
+  get the shell's, text none.
+- Nothing tells the views that a drag has begun, so possible targets cannot be marked before the
+  drag is over them.
+- Windows' convention for the keys (Ctrl copies, Shift moves) is left to each target; an answer of
+  copy and move is a move.
+- The real drag test needs the desktop to itself: a key it presses goes to whatever has the
+  keyboard, and once in seven runs Ctrl did not reach the drag.
 
 ## G96. Frames on time on Windows: the host wait, the first frame after a pause, the present queue
 
