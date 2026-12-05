@@ -68,7 +68,9 @@ types.
   `leave` and `drop`, and `window_backend_t::drop_answer_changed()` is called when it changes.
 - `drag_data_t` has `paths`, `text`, `object` (a `std::any` that never leaves the process, G100)
   and `formats` (bytes under names, MIME types by convention, G101).
-  `window_impl_t::drop_formats` names the formats to read from another program's drag.
+  `window_impl_t::drop_formats` names the formats to read from another program's drag; the
+  toolkit fills it from the views' `pressable_t::take_formats` (G102). Fill `drag_data_t::offered`
+  with every name the drag offers, read or not, so a view can answer by name.
 - A drag this program started and drops on itself should hand over the data it was started with,
   object included, not what can be read back from the window system (see `win32_thread_t::dragging`
   in `src/backend_win32.cpp`).
@@ -129,8 +131,6 @@ types.
 ## 3. Smaller things left open
 
 - A drag's own picture (`drag_data_t` has none; on Windows the shell's picture of the first file).
-- Telling a drop target every name a drag offers, and a toolkit call for `drop_formats` (a view
-  reaches the window today).
 - The names other programs use for common kinds: on Windows HTML is `HTML Format` with a header
   and rich text `Rich Text Format`; vui passes names through as given.
 - **A view that shows a texture of the program's own.** A program can now lend its Direct3D 11,

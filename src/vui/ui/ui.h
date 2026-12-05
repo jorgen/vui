@@ -613,6 +613,11 @@ public:
   {
     return _drop_answer;
   }
+  // The names of the formats (drag_format_t) this view takes from a drag another program brings
+  // (G102). The window reads, of what such a drag offers, the formats named by the views that are
+  // shown and listen for drops, so each view finds its own in drop_event_t::data and answers by
+  // them. Said once, where the behaviour starts. A drag of this program's own needs no naming.
+  void take_formats(std::vector<std::string> names);
 
 private:
   friend class detail::runtime_t;
@@ -624,6 +629,7 @@ private:
   bool _focused = false;
   bool _focus_visible = false;
   drop_action_t _drop_answer = drop_action_t::none;
+  std::vector<std::string> _drop_formats;
   rect_t _bounds;
   rect_t _laid_out;
   std::uint64_t _bounds_frame = 0;

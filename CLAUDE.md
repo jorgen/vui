@@ -83,7 +83,9 @@ readme.
   Win32 drop target turns the loop inside `DragEnter`/`DragOver` until the program has answered.
   `examples/ui_dragdrop.cpp` shows every case; `vui_ui_dragdrop --ui-test` is in ctest, and
   `--real-drag-test` moves the real pointer between its two windows and is run by hand, with the
-  desktop left alone while it runs. `vui_drop_echo` prints the window layer's drop events.
+  desktop left alone while it runs. `vui_drop_echo` prints the window layer's drop events. A drag
+  carries the program's object (in the process only) and named formats (G100, G101); a view names
+  the formats it takes with `take_formats` and answers by `drop.data->offers(name)` (G102).
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
   is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;

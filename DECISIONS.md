@@ -1804,8 +1804,31 @@ On Windows a name is a registered clipboard format and the bytes a global block,
 the block's. Run between two processes with the real pointer: `vui_drop_echo` offers
 `application/x-vui-drop-echo` and another `vui_drop_echo` reads back its five bytes.
 
-Not done: telling the target every name a drag offers, so it can answer by them without asking
-for each; the names other programs use for the common kinds (Windows calls HTML `HTML Format`
-and wraps it in a header), which a program must write itself for now; the toolkit has no call of
-its own for `drop_formats`, a view reaches the window for it; and no other window system has drag
-and drop with other programs yet (G95), where these names are MIME types as they stand.
+Not done: the names other programs use for the common kinds (Windows calls HTML `HTML Format`
+and wraps it in a header), which a program must write itself for now; and no other window system
+has drag and drop with other programs yet (G95), where these names are MIME types as they stand.
+What a drag offers, and a view's own say in what is read, came with G102.
+
+## G102. A view names the formats it takes, and a drag says what it offers
+
+Different views in one window take different things: one a clip of the program's own, the next
+only files, a third HTML. Two things were missing for that (G101): the names were asked for by the
+window, which a view had to reach, and a view could not see what a drag offered beyond what had
+been read.
+
+**`pressable_t::take_formats(names)`.** A view says once which formats it takes. The window
+reads, from a drag another program brings, the formats named by the views that are shown and
+listen for drops, each name once; the runtime keeps the window's list after every layout, and no
+frame looks for names until some view has given some. The window's list is then the toolkit's:
+a program that also calls `window_t::drop_formats` itself is overwritten.
+
+**`drag_data_t::offered` and `offers(name)`.** A drag from another program lists every name it
+offers, read or not: a registered format's own name on Windows, and `text/plain` and
+`text/uri-list` for text and files, which is what they are called where names are MIME types. A
+drag of the program's own offers what it carries. A view answers by them, so it can refuse
+without the bytes: `accept_drop(drop.data->offers("text/html") ? copy : none)`.
+
+Every view still gets the whole of what was read, not only its own formats, and the bytes are
+read on `enter` for the window, not when a view asks. Tested with a shell data object carrying a
+registered format: the view's answer is what `DragEnter` returns, copy with the format and none
+without it.

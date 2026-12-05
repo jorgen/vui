@@ -990,6 +990,33 @@ std::shared_ptr<const drag_data_t> read_drag_data(IDataObject *data, const std::
     }
     ReleaseStgMedium(&medium);
   }
+  // Every name the drag offers, for a target that answers by them (G102): a registered format's
+  // own name, and the names text and files go by elsewhere.
+  IEnumFORMATETC *offers = nullptr;
+  if (SUCCEEDED(data->EnumFormatEtc(DATADIR_GET, &offers)) && offers)
+  {
+    FORMATETC each{};
+    while (offers->Next(1, &each, nullptr) == S_OK)
+    {
+      if (each.ptd)
+        CoTaskMemFree(each.ptd);
+      std::string name;
+      if (each.cfFormat == CF_UNICODETEXT)
+        name = "text/plain";
+      else if (each.cfFormat == CF_HDROP)
+        name = "text/uri-list";
+      else if (each.cfFormat >= 0xC000)
+      {
+        wchar_t registered[256];
+        const int length = GetClipboardFormatNameW(each.cfFormat, registered, 256);
+        if (length > 0)
+          name = narrow(registered, length);
+      }
+      if (!name.empty() && std::find(out->offered.begin(), out->offered.end(), name) == out->offered.end())
+        out->offered.push_back(std::move(name));
+    }
+    offers->Release();
+  }
   // Each name is a registered clipboard format; the length is the block's (G101).
   for (const auto &name : wanted)
   {

@@ -984,6 +984,57 @@ TEST_CASE("ui drag and drop: a drag carries the program's own object to a drop i
         });
 }
 
+// Views name the formats they take, and the window reads those of the views that are shown and
+// listen for drops, each name once.
+TEST_CASE("ui drag and drop: the window reads the formats its views name")
+{
+  struct takers_t
+  {
+    ui::pressable_t clips, notes, deaf;
+    ui::node_t view() const
+    {
+      return ui::row_t{.children = {ui::box_t{.size = {50, 50}, .events = clips}, ui::box_t{.size = {50, 50}, .events = notes}, ui::box_t{.size = {50, 50}, .events = deaf}}};
+    }
+    ui::behaviour_t behave(ui::scope_t &scope)
+    {
+      clips.take_formats({"application/x-clip", "text/html"});
+      notes.take_formats({"text/html", "application/x-note"});
+      // Named, but it does not listen for drops, so the window does not read for it.
+      deaf.take_formats({"application/x-unheard"});
+      auto drops = ui::subscribe<ui::drop_event_t>(clips, notes);
+      while (co_await drops)
+      {
+      }
+      (void)scope;
+    }
+  } root;
+  frame_t frame;
+  drive(root, frame,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          window.request_frame();
+          co_await settle(loop);
+          CHECK(window.impl()->drop_formats == std::vector<std::string>{"application/x-clip", "application/x-note", "text/html"});
+        });
+}
+
+TEST_CASE("drag data says what it offers by name")
+{
+  vui::drag_data_t own{{"/x/a.txt"}, "words", {}, {{"application/x-clip", {std::byte{1}, std::byte{2}}}}};
+  CHECK(own.offers("text/plain"));
+  CHECK(own.offers("text/uri-list"));
+  CHECK(own.offers("application/x-clip"));
+  CHECK_FALSE(own.offers("text/html"));
+  REQUIRE(own.format("application/x-clip") != nullptr);
+  CHECK(own.format("application/x-clip")->size() == 2);
+  // From another program the list is the drag's, whatever was read of it.
+  vui::drag_data_t brought;
+  brought.offered = {"text/html", "application/x-clip"};
+  CHECK(brought.offers("text/html"));
+  CHECK_FALSE(brought.offers("text/plain"));
+  CHECK(brought.format("text/html") == nullptr);
+}
+
 TEST_CASE("ui drag and drop: an answer of several actions drops as one, and text can be dragged")
 {
   drag_root_t root;

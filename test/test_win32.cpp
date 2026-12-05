@@ -709,6 +709,137 @@ TEST_CASE("win32: a drop target answers the event it is asked about")
   CHECK(answered == DROPEFFECT_COPY);
 }
 
+namespace
+{
+// A view that takes one format of its own, and answers a drag by whether it offers that name.
+struct format_taker_t
+{
+  vui::ui::pressable_t zone;
+  std::vector<std::byte> got;
+  bool offers_ours = false;
+  bool offers_text = false;
+  bool offers_html = true;
+
+  vui::ui::node_t view() const
+  {
+    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
+  }
+
+  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  {
+    zone.take_formats({"application/x-vui-test"});
+    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    while (auto drop = co_await drops)
+    {
+      if (drop->phase != vui::drop_phase_t::enter || !drop->data)
+        continue;
+      got.clear();
+      if (const auto *bytes = drop->data->format("application/x-vui-test"))
+        got = *bytes;
+      offers_ours = drop->data->offers("application/x-vui-test");
+      offers_text = drop->data->offers("text/plain");
+      offers_html = drop->data->offers("text/html");
+      zone.accept_drop(offers_ours ? vui::drop_action_t::copy : vui::drop_action_t::none);
+    }
+  }
+};
+
+// A block of memory OLE takes over, holding `bytes`.
+bool set_bytes(IDataObject *data, CLIPFORMAT format, const void *bytes, std::size_t size)
+{
+  HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, size);
+  if (!block)
+    return false;
+  std::memcpy(GlobalLock(block), bytes, size);
+  GlobalUnlock(block);
+  FORMATETC f{format, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM medium{};
+  medium.tymed = TYMED_HGLOBAL;
+  medium.hGlobal = block;
+  if (SUCCEEDED(data->SetData(&f, &medium, TRUE)))
+    return true;
+  GlobalFree(block);
+  return false;
+}
+} // namespace
+
+// A view names the format it takes (G102). A drag from another program that offers it is read,
+// the view finds its bytes and the names the drag offers, and answers by them; a drag without it
+// is refused. Different views in one window so take and refuse different kinds.
+TEST_CASE("win32: a view takes a drag that offers the format it names, and refuses one that does not")
+{
+  WNDCLASSW type{};
+  type.lpfnWndProc = enter_call_procedure;
+  type.hInstance = GetModuleHandleW(nullptr);
+  type.lpszClassName = L"vui_test_enter_call";
+  RegisterClassW(&type);
+  const HWND poster = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, type.hInstance, nullptr);
+  REQUIRE(poster);
+
+  vio::event_loop_t loop;
+  format_taker_t root;
+  DWORD with = 0xff;
+  DWORD without = 0xff;
+  std::vector<std::string> read_by_window;
+  run_gui_test(loop, [](vio::event_loop_t &loop, HWND poster, format_taker_t &root, DWORD &with, DWORD &without, std::vector<std::string> &read_by_window) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.title = "drop formats", .size = {320, 200}});
+      REQUIRE(window.has_value());
+      const HWND hwnd = hwnd_of(*window);
+      auto *target = static_cast<IDropTarget *>(GetPropW(hwnd, L"OleDropTargetInterface"));
+      REQUIRE(target != nullptr);
+      const auto ours = CLIPFORMAT(RegisterClipboardFormatW(L"application/x-vui-test"));
+      IDataObject *carrying = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&carrying))));
+      REQUIRE(set_bytes(carrying, ours, "abc", 3));
+      REQUIRE(set_bytes(carrying, CF_UNICODETEXT, L"hi", 3 * sizeof(wchar_t)));
+      IDataObject *plain = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&plain))));
+      REQUIRE(set_bytes(plain, CF_UNICODETEXT, L"hi", 3 * sizeof(wchar_t)));
+
+      vui::ui::run_config_t config;
+      config.draw = false;
+      auto running = vui::ui::run(*window, root, std::move(config));
+      (void)co_await vio::sleep(loop, 100ms);
+      read_by_window = window->impl()->drop_formats;
+
+      enter_call_t first{.window = hwnd, .target = target, .data = carrying};
+      PostMessageW(poster, WM_APP, 0, LPARAM(&first));
+      for (int i = 0; i < 400 && !first.done; ++i)
+        (void)co_await vio::sleep(loop, 5ms);
+      REQUIRE(first.done);
+      with = first.effect;
+      CHECK(root.got.size() == 3);
+      CHECK(root.offers_ours);
+      CHECK(root.offers_text);
+      CHECK_FALSE(root.offers_html);
+      target->DragLeave();
+
+      enter_call_t second{.window = hwnd, .target = target, .data = plain};
+      PostMessageW(poster, WM_APP, 0, LPARAM(&second));
+      for (int i = 0; i < 400 && !second.done; ++i)
+        (void)co_await vio::sleep(loop, 5ms);
+      REQUIRE(second.done);
+      without = second.effect;
+      CHECK(root.got.empty());
+      CHECK_FALSE(root.offers_ours);
+      target->DragLeave();
+
+      window->close();
+      co_await std::move(running);
+      carrying->Release();
+      plain->Release();
+    }
+    loop.stop();
+  }(loop, poster, root, with, without, read_by_window));
+  DestroyWindow(poster);
+  // The window reads what its view named, and no more.
+  CHECK(read_by_window == std::vector<std::string>{"application/x-vui-test"});
+  CHECK(with == DROPEFFECT_COPY);
+  CHECK(without == DROPEFFECT_NONE);
+}
+
 TEST_CASE("win32: there is no primary selection, and asking for it says so")
 {
   vio::event_loop_t loop;

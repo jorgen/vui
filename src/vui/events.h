@@ -242,6 +242,27 @@ struct drag_data_t
   // The program's own formats. Dragged in from another program, those the window asked for with
   // window_t::drop_formats() and the drag offers.
   std::vector<drag_format_t> formats;
+  // Every name a drag from another program offers, read or not: its own formats' names, and
+  // "text/plain" and "text/uri-list" for text and files. Empty for a drag of this program's own,
+  // whose names are what it carries.
+  std::vector<std::string> offered;
+
+  // Whether the drag offers `name`, so a drop target can answer by it without having the bytes.
+  [[nodiscard]] bool offers(std::string_view name) const noexcept
+  {
+    for (const auto &each : offered)
+    {
+      if (each == name)
+        return true;
+    }
+    if (!offered.empty())
+      return false;
+    if (name == "text/plain")
+      return !text.empty();
+    if (name == "text/uri-list")
+      return !paths.empty();
+    return format(name) != nullptr;
+  }
 
   // The bytes under `name`, or nullptr.
   [[nodiscard]] const std::vector<std::byte> *format(std::string_view name) const noexcept

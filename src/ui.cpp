@@ -41,6 +41,13 @@ namespace vui::ui
 {
 namespace detail
 {
+// Whether any view has named formats it takes from a drag (G102): until one has, no frame looks
+// for them.
+bool &formats_named() noexcept
+{
+  static bool named = false;
+  return named;
+}
 
 // One laid-out piece of a component's own output: a primitive in the component's coordinates, or a
 // mounted child placed at an offset. `box` is set on the primitive that draws a box, which is what
@@ -547,6 +554,8 @@ public:
     // An answer to a drag given since the last event: told now rather than at the next move.
     if (_drop_target)
       report_drop_answer();
+    if (formats_named())
+      report_drop_formats();
     if (_config.on_layout)
       _config.on_layout(_items);
     if (_config.on_display_list)
@@ -710,6 +719,26 @@ public:
     if (!_drop_target || !shown(_drop_target))
       return drop_action_t::none;
     return _drop_target->_drop_answer & _drop_allowed;
+  }
+
+  // The formats the window reads from another program's drag: those named by the views that are
+  // shown and listen for drops (G102). The window's own list is the toolkit's from then on.
+  void report_drop_formats()
+  {
+    std::vector<std::string> names;
+    for (const auto &item : _items)
+    {
+      const auto *source = item.box->events.source;
+      if (!source || source->_drop_formats.empty() || !static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
+        continue;
+      names.insert(names.end(), source->_drop_formats.begin(), source->_drop_formats.end());
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    if (names == _reported_formats)
+      return;
+    _reported_formats = names;
+    _window.drop_formats(std::move(names));
   }
 
   // The answer to the window system, and while the drag is the runtime's own, to the pointer.
@@ -2318,6 +2347,7 @@ private:
   modifier_t _drop_modifiers = modifier_t::none;
   bool _drop_from_here = false;
   drop_action_t _reported_answer = drop_action_t::none;
+  std::vector<std::string> _reported_formats;
 
   // This frame's popups, where they are drawn, in drawing order. `backdrop` is the box a dismissing
   // popup's whole-window hit-test entry points at.
@@ -2811,6 +2841,12 @@ extent_t scope_t::viewport() const noexcept
 float scope_t::scale() const noexcept
 {
   return _runtime->scale();
+}
+
+void pressable_t::take_formats(std::vector<std::string> names)
+{
+  _drop_formats = std::move(names);
+  detail::formats_named() = true;
 }
 
 void scope_t::cancel()
