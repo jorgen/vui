@@ -341,10 +341,6 @@ public:
   HWND helper = nullptr;
   bool ole = false;
   int modal = 0;
-  // The drop target of one of this thread's windows last told OLE `none` for a drag over it. The
-  // program answers on its next turn, after OLE asked, so a drag let go just then would be
-  // refused although the program takes it; our own drag source waits a moment for it (G95).
-  bool drop_unanswered = false;
   std::size_t displays = 0;
   std::deque<pending_dialog_t> dialogs;
   bool showing_dialog = false;
@@ -688,6 +684,7 @@ private:
   // Paces frames at the refresh of the monitor the window is now on.
   void follow_monitor(bool mode_changed = false);
   void turn_until_drawn();
+  [[nodiscard]] bool turn_until_idle();
   void button(button_t which, bool pressed, LPARAM lparam);
   void run_drag();
 
@@ -1116,9 +1113,8 @@ LRESULT CALLBACK drag_image_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 class drag_source_t final : public IDropSource
 {
 public:
-  drag_source_t(IDataObject *data, HWND owner, pixels_t image, POINT offset, const win32_thread_t &thread)
+  drag_source_t(IDataObject *data, HWND owner, pixels_t image, POINT offset)
     : _data(data)
-    , _thread(thread)
     , _dpi(GetDpiForWindow(owner))
     , _image(std::move(image))
     , _offset(offset)
@@ -1151,21 +1147,7 @@ public:
   {
     if (escape)
       return DRAGDROP_S_CANCEL;
-    if (!(keys & MK_LBUTTON))
-    {
-      // Let go over one of our own windows before its answer reached OLE: OLE would drop with the
-      // `none` it was told last, as a refusal. A little longer, and OLE asks again (G95).
-      if (_thread.drop_unanswered)
-      {
-        const auto now = GetTickCount64();
-        if (_let_go == 0)
-          _let_go = now;
-        if (now - _let_go < 150)
-          return S_OK;
-      }
-      return DRAGDROP_S_DROP;
-    }
-    return S_OK;
+    return keys & MK_LBUTTON ? S_OK : DRAGDROP_S_DROP;
   }
 
   HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override
@@ -1331,8 +1313,6 @@ private:
   }
 
   IDataObject *_data;
-  const win32_thread_t &_thread;
-  ULONGLONG _let_go = 0;
   UINT _dpi;
   ULONG _refs = 1;
   pixels_t _image;
@@ -1444,9 +1424,22 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     modifiers = modifiers | modifier_t::alt;
   if (phase == drop_phase_t::enter || (phase == drop_phase_t::drop && data))
     _dragged_in = read_drag_data(data);
-  // The answer the program has given so far, within what the dragging side allows.
+  const point_t position{double(client.x), double(client.y)};
+  if (phase == drop_phase_t::enter || phase == drop_phase_t::over)
+  {
+    // OLE takes the answer to this event from this call, and drops with the last answer it got.
+    // The program answers a turn or two after it is told: the event wakes the pointer loop, the
+    // toolkit finds the view, the view's behaviour answers. Returned as it stood, the answer was
+    // the one to the event before, and a drop let go just after arriving on a target was refused
+    // (G95). So the loop turns here, inside OLE's call, until the program has had its say; the
+    // frame that shows the drag is often drawn in the same turns.
+    _window.on_input(drop_event_t{phase, position, modifiers, drop_action_t(allowed & 7), _dragged_in, drop_action_t::none});
+    if (!turn_until_idle())
+      return DROPEFFECT_NONE;
+  }
+  // The program's answer, within what the dragging side allows. A drop is the answer to the event
+  // before it: OLE has already told the dragging side that one.
   const DWORD effect = phase == drop_phase_t::leave ? DROPEFFECT_NONE : one_effect(DWORD(_window.drop_answer) & allowed);
-  _display.thread->drop_unanswered = (phase == drop_phase_t::enter || phase == drop_phase_t::over) && effect == DROPEFFECT_NONE;
   // The shell draws the dragged items' image over windows that tell it where the drag is.
   if (!_drop_helper && phase == drop_phase_t::enter)
     CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&_drop_helper));
@@ -1479,12 +1472,14 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
     if (effect == DROPEFFECT_MOVE && _dragged_in && !_dragged_in->paths.empty())
       answer = DROPEFFECT_NONE;
   }
-  _window.on_input(drop_event_t{phase, {double(client.x), double(client.y)}, modifiers, drop_action_t(allowed & 7), _dragged_in, phase == drop_phase_t::drop ? drop_action_t(effect) : drop_action_t::none});
   if (phase == drop_phase_t::leave || phase == drop_phase_t::drop)
+  {
+    _window.on_input(drop_event_t{phase, position, modifiers, drop_action_t(allowed & 7), _dragged_in, phase == drop_phase_t::drop ? drop_action_t(effect) : drop_action_t::none});
     _dragged_in.reset();
+  }
   // Inside our own drag's modal loop the loop turns only when the helper is woken, so ask for a turn
-  // now (G89) rather than at the next timeout (G90); a turn run from here would run the program's
-  // code inside OLE's call.
+  // now (G89) rather than at the next timeout (G90), for what a leave or a drop set going and for
+  // whatever the turns above left.
   if (_display.thread->modal > 0)
     PostMessageW(_display.thread->helper, wake_message, 0, 0);
   return answer;
@@ -1540,7 +1535,7 @@ void win32_window_t::run_drag()
     HRESULT done = DRAGDROP_S_CANCEL;
     bool gone = false;
     {
-      drag_source_t source(data, handle, std::move(pixels), offset, *thread);
+      drag_source_t source(data, handle, std::move(pixels), offset);
       destroyed_watch_t watch(*this);
       thread->enter_modal();
       done = SHDoDragDrop(handle, data, &source, DWORD(_drag_allowed), &effect);
@@ -1713,6 +1708,24 @@ void win32_window_t::turn_until_drawn()
     if (watch.gone || _window.frames != before || !_window.frame_ready_now())
       break;
   }
+}
+
+// Turns the loop until it has nothing ready, so that the program has answered what it was just
+// told. A few turns at most: a program that always has something ready must not hold OLE's call.
+// False when a turn destroyed the window.
+bool win32_window_t::turn_until_idle()
+{
+  const auto thread = _display.thread;
+  destroyed_watch_t watch(*this);
+  for (int turn = 0; turn < 8; ++turn)
+  {
+    thread->nested_turn();
+    if (watch.gone)
+      return false;
+    if (detail::timeout_ns(vio::loop_next_timeout(thread->loop)) != 0)
+      break;
+  }
+  return true;
 }
 
 void win32_window_t::button(button_t which, bool pressed, LPARAM lparam)

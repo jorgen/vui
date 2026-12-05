@@ -618,6 +618,97 @@ TEST_CASE("win32: a drag event inside a modal loop has its frame at once")
   CHECK(took_ms[took_ms.size() / 2] < 5.0);
 }
 
+namespace
+{
+// OLE's DragEnter made from the message pump, as it arrives from another program's drag: not from
+// a turn of the event loop, and not inside a modal loop of ours.
+struct enter_call_t
+{
+  HWND window = nullptr;
+  IDropTarget *target = nullptr;
+  IDataObject *data = nullptr;
+  DWORD effect = 0;
+  bool done = false;
+};
+
+LRESULT CALLBACK enter_call_procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+  if (message != WM_APP)
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  auto &call = *reinterpret_cast<enter_call_t *>(lparam);
+  POINT at{40, 40};
+  ClientToScreen(call.window, &at);
+  call.effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+  call.target->DragEnter(call.data, MK_LBUTTON, POINTL{at.x, at.y}, &call.effect);
+  call.done = true;
+  return 0;
+}
+} // namespace
+
+// OLE drops with the last answer it was given, so the answer to a drag event has to be the one
+// returned from the call that reports it. It was the answer to the event before: the view's
+// behaviour hears of the drag a turn or two later. A drop let go just after arriving was refused
+// (G95).
+TEST_CASE("win32: a drop target answers the event it is asked about")
+{
+  WNDCLASSW type{};
+  type.lpfnWndProc = enter_call_procedure;
+  type.hInstance = GetModuleHandleW(nullptr);
+  type.lpszClassName = L"vui_test_enter_call";
+  RegisterClassW(&type);
+  const HWND poster = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, type.hInstance, nullptr);
+  REQUIRE(poster);
+
+  vio::event_loop_t loop;
+  DWORD answered = 0;
+  int heard = 0;
+  run_gui_test(loop, [](vio::event_loop_t &loop, HWND poster, DWORD &answered, int &heard) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.title = "drop answer", .size = {320, 200}});
+      REQUIRE(window.has_value());
+      const HWND hwnd = hwnd_of(*window);
+      auto *target = static_cast<IDropTarget *>(GetPropW(hwnd, L"OleDropTargetInterface"));
+      REQUIRE(target != nullptr);
+      wchar_t self[MAX_PATH] = {};
+      GetModuleFileNameW(nullptr, self, MAX_PATH);
+      PIDLIST_ABSOLUTE item = nullptr;
+      REQUIRE(SUCCEEDED(SHParseDisplayName(self, nullptr, &item, 0, nullptr)));
+      PIDLIST_ABSOLUTE parent = ILClone(item);
+      ILRemoveLastID(parent);
+      PCUITEMID_CHILD child = ILFindLastID(item);
+      IDataObject *data = nullptr;
+      REQUIRE(SUCCEEDED(SHCreateDataObject(parent, 1, &child, nullptr, IID_PPV_ARGS(&data))));
+
+      dropped_on_t root;
+      vui::ui::run_config_t config;
+      config.draw = false;
+      auto running = vui::ui::run(*window, root, std::move(config));
+      (void)co_await vio::sleep(loop, 100ms);
+
+      enter_call_t call{.window = hwnd, .target = target, .data = data};
+      PostMessageW(poster, WM_APP, 0, LPARAM(&call));
+      for (int i = 0; i < 400 && !call.done; ++i)
+        (void)co_await vio::sleep(loop, 5ms);
+      REQUIRE(call.done);
+      answered = call.effect;
+      heard = root.heard;
+      target->DragLeave();
+
+      window->close();
+      co_await std::move(running);
+      data->Release();
+      ILFree(parent);
+      ILFree(item);
+    }
+    loop.stop();
+  }(loop, poster, answered, heard));
+  DestroyWindow(poster);
+  // The zone takes copies, and said so before DragEnter returned.
+  CHECK(heard >= 1);
+  CHECK(answered == DROPEFFECT_COPY);
+}
+
 TEST_CASE("win32: there is no primary selection, and asking for it says so")
 {
   vio::event_loop_t loop;
