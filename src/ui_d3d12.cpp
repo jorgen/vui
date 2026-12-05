@@ -331,9 +331,17 @@ public:
     _event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     return _event && SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), _fence.put_void()));
   }
+  // False until create() has succeeded: a renderer whose open() failed early has no fence.
+  explicit operator bool() const
+  {
+    return bool(_fence);
+  }
   // The value the queue reaches once everything submitted so far is done; 0 if it cannot say.
   UINT64 signal(ID3D12CommandQueue *queue)
   {
+    // Signal with no fence is an access violation, not an error code.
+    if (!_fence)
+      return 0;
     const UINT64 value = ++_next;
     return SUCCEEDED(queue->Signal(_fence.get(), value)) ? value : 0;
   }
@@ -780,6 +788,14 @@ std::string describe_device(const device_t &d)
   return d.name + (d.warp ? " (WARP)" : "");
 }
 
+// A swap chain larger than any texture cannot be made, and a window across several large monitors
+// asks for one: draw at the largest size and let the swap chain stretch it, as Vulkan does.
+extent_t clamp_extent(extent_t size)
+{
+  constexpr int largest = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+  return {std::clamp(size.width, 1, largest), std::clamp(size.height, 1, largest)};
+}
+
 // ---- the window renderer: a flip-model swap chain of two buffers, one frame queued.
 class d3d12_renderer_t final : public renderer_t
 {
@@ -789,7 +805,7 @@ public:
   d3d12_renderer_t &operator=(const d3d12_renderer_t &) = delete;
   ~d3d12_renderer_t() override
   {
-    if (_d.queue)
+    if (_d.queue && _fence)
       _fence.idle(_d.queue.get(), _d.device.get());
     if (_latency)
       CloseHandle(_latency);
@@ -814,10 +830,10 @@ public:
 
     // The swap chain's buffers are UNORM and drawn through _SRGB views, so blending is in linear
     // light, as with Vulkan's sRGB swap chain; flip model cannot have _SRGB buffers themselves.
-    const auto size = window.framebuffer_size();
+    const auto size = clamp_extent(window.framebuffer_size());
     DXGI_SWAP_CHAIN_DESC1 description{};
-    description.Width = UINT(std::max(1, size.width));
-    description.Height = UINT(std::max(1, size.height));
+    description.Width = UINT(size.width);
+    description.Height = UINT(size.height);
     description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     description.SampleDesc.Count = 1;
     description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -901,7 +917,7 @@ public:
     // A minimised or zero-sized window: nothing to draw into.
     if (list.framebuffer.width <= 0 || list.framebuffer.height <= 0)
       return true;
-    if (list.framebuffer != _extent && !resize(list.framebuffer))
+    if (const extent_t size = clamp_extent(list.framebuffer); size != _extent && !resize(size))
       return false;
     // Until the one queued frame has been shown. Bounded, so a window that is never shown (hidden,
     // occluded, on a display that went to sleep) cannot hold the loop; the fence below still keeps
@@ -1022,6 +1038,12 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
       why = "the lists differ in size";
       return std::nullopt;
     }
+  }
+  // Refused rather than clamped: the caller compares the image against the size it asked for.
+  if (list.framebuffer.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || list.framebuffer.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+  {
+    why = "the framebuffer is larger than a texture can be";
+    return std::nullopt;
   }
   device_t d;
   if (!create_device(d, why))
