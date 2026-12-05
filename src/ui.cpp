@@ -641,20 +641,23 @@ public:
     return false;
   }
 
-  // The topmost pressable under the drag that listens for drops. A popup the drag is over is a
-  // floor: what it covers cannot be seen, so nothing is dropped there. By the popup's rectangle,
-  // not by its pressables, since most of a popup is not one.
-  [[nodiscard]] const pressable_t *drop_target_at(point_t position) const noexcept
+  // The first item of the topmost popup `position` is inside, or 0. A popup is a floor: what it
+  // covers cannot be seen, so nothing under it is pressed, pointed at or dropped on through it.
+  // By the popup's rectangle, not by its pressables, since most of a popup is not one.
+  [[nodiscard]] std::size_t popup_floor(point_t position) const noexcept
   {
-    std::size_t floor = 0;
     for (std::size_t popup = _popup_rects.size(); popup-- > 0;)
     {
       if (_popup_rects[popup].contains(position))
-      {
-        floor = _popup_items[popup].first;
-        break;
-      }
+        return _popup_items[popup].first;
     }
+    return 0;
+  }
+
+  // The topmost pressable under the drag that listens for drops.
+  [[nodiscard]] const pressable_t *drop_target_at(point_t position) const noexcept
+  {
+    const std::size_t floor = popup_floor(position);
     for (std::size_t i = _items.size(); i-- > floor;)
     {
       const auto &item = _items[i];
@@ -862,7 +865,7 @@ public:
     _pointer = position;
     _has_pointer = true;
     hover(position);
-    std::size_t floor = 0;
+    std::size_t floor = popup_floor(position);
     bool landed = false;
     for (std::size_t i = _items.size(); i-- > floor;)
     {
@@ -985,7 +988,7 @@ public:
   // go to it wherever the pointer is, as an X11 grab does. Kept inside a popup, as presses are.
   [[nodiscard]] const pressable_t *mouse_target_at(point_t position) const noexcept
   {
-    std::size_t floor = 0;
+    std::size_t floor = popup_floor(position);
     bool landed = false;
     for (std::size_t i = _items.size(); i-- > floor;)
     {
@@ -2108,7 +2111,7 @@ private:
   // never to the backdrop that dismisses it or to anything under it.
   [[nodiscard]] const draw_item_t *press_hit(point_t position) const noexcept
   {
-    std::size_t floor = 0;
+    std::size_t floor = popup_floor(position);
     bool landed = false;
     for (std::size_t i = _items.size(); i-- > floor;)
     {

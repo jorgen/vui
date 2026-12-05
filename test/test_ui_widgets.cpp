@@ -373,6 +373,12 @@ TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
           drag(vui::drop_phase_t::leave);
           co_await settle(loop);
 
+          // A press on the popup's plain part is on the popup: it does not dismiss it.
+          window.impl()->on_input(vui::pointer_move_event_t{on});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, on});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, on});
+          co_await settle(loop);
+          CHECK(root.open);
           // A press outside the popup dismisses it, and then the same drag is over `under`.
           window.impl()->on_input(vui::pointer_move_event_t{{10, 200}});
           window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {10, 200}});

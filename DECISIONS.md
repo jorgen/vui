@@ -1646,9 +1646,11 @@ has or else the icon, about 30 ms; making a thumbnail could take a second. OLE t
 to 60 ms before it first asks, and the first drag in a process waits about 0.7 s for the shell to
 load. A drag let go before OLE's loop begins is lost; that is still so.
 
-**A popup.** A drag over a popup no longer reaches a drop target the popup covers. The floor is
-the popup's rectangle; `mouse_target_at` still sets its floor only where a pressable of the popup
-is under the pointer, which most of a popup is not.
+**A popup.** A drag over a popup no longer reaches a drop target the popup covers, and a press
+or a mouse button on a popup's plain part no longer goes through it: it used to dismiss the popup
+or land on what lay under. The floor is the popup's rectangle (`popup_floor`) for every hit test;
+it was set only where a pressable of the popup was under the pointer, which most of a popup is
+not.
 
 Not done, and found by the samples:
 - X11, Wayland, macOS and the web have no drag and drop with other programs at all: nothing can be
