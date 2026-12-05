@@ -2473,8 +2473,9 @@ const char *api_name(render_api_t api)
 }
 
 // VUI_RENDER_API=vulkan|gl|d3d11|d3d12|metal|webgpu picks the API for a program that left the choice
-// open, so the renderers can be compared in any program without building it again.
-render_api_t api_asked()
+// open, so the renderers can be compared in any program without building it again. A browser has
+// only WebGPU and does not ask.
+[[maybe_unused]] render_api_t api_asked()
 {
 #if defined(_MSC_VER)
   char *value = nullptr;

@@ -1699,7 +1699,9 @@ Not measured: what is on screen. Every number here is from the loop: when a time
 frame was laid out. What the compositor adds after the present is not in them, and no present mode
 has been compared by eye. Not done: timing frames to the compositor's own clock
 (`DCompositionWaitForCompositorClock`, or `DwmFlush` on a thread). A frame is still presented at
-whatever phase of the refresh its first one began at, so up to a refresh of that is left.
+whatever phase of the refresh its first one began at, so up to a refresh of that is left. The
+interval is the display mode's rate in whole hertz, so a 59.94 Hz mode is paced at 59 and about
+one refresh a second gets no new frame; `QueryDisplayConfig` has the exact rate.
 
 ## G97. On macOS a thread watches the loop's kqueue while the run loop waits
 
