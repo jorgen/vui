@@ -23,9 +23,11 @@ Copyright (c) 2026 Jørgen Lind
 #pragma once
 
 #include <any>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -220,6 +222,15 @@ constexpr drop_action_t by_keys(drop_action_t allowed, modifier_t modifiers) noe
   return one_of(allowed);
 }
 
+// Bytes under a name of the program's choosing, a MIME type by convention
+// ("application/x-workprint-clip"). The dragging program offers them beside the files and the
+// text, and any program that knows the name can take them (G101). Empty bytes are not offered.
+struct drag_format_t
+{
+  std::string name;
+  std::vector<std::byte> bytes;
+};
+
 // What is being dragged: files and folders by path, UTF-8, and text.
 struct drag_data_t
 {
@@ -228,6 +239,20 @@ struct drag_data_t
   // The program's own object, for a drop in this program (G100): std::any_cast gets it back. It
   // does not leave the process, so another program sees only the paths and the text.
   std::any object;
+  // The program's own formats. Dragged in from another program, those the window asked for with
+  // window_t::drop_formats() and the drag offers.
+  std::vector<drag_format_t> formats;
+
+  // The bytes under `name`, or nullptr.
+  [[nodiscard]] const std::vector<std::byte> *format(std::string_view name) const noexcept
+  {
+    for (const auto &each : formats)
+    {
+      if (each.name == name)
+        return &each.bytes;
+    }
+    return nullptr;
+  }
 };
 
 enum class drop_phase_t : std::uint8_t

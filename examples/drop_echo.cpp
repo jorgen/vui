@@ -158,6 +158,11 @@ vio::task_t<void> drops(vui::window_t &window, const options_t &options, std::ch
     }
     std::println("{:8.3f} drop {:5} at {:.0f},{:.0f} mods={} allowed={} answer={} data={}", seconds(start), phase_name(drop.phase), drop.position.x, drop.position.y, modifiers(drop.modifiers), actions(drop.allowed),
                  drop.phase == vui::drop_phase_t::enter || drop.phase == vui::drop_phase_t::over ? actions(given) : drop.phase == vui::drop_phase_t::drop ? "dropped as " + actions(drop.action) : "-", data);
+    if (drop.data)
+    {
+      for (const auto &format : drop.data->formats)
+        std::println("         format {} = \"{}\" ({} bytes)", format.name, std::string(reinterpret_cast<const char *>(format.bytes.data()), format.bytes.size()), format.bytes.size());
+    }
     std::fflush(stdout);
   }
 }
@@ -175,6 +180,9 @@ vio::task_t<void> presses(vui::window_t &window, const options_t &options, const
       data.paths.push_back(file);
     else
       data.text = "Dragged from vui_drop_echo";
+    // And a format of our own, which only a program that asks for it by name reads.
+    const std::string_view own = "five!";
+    data.formats.push_back({"application/x-vui-drop-echo", std::vector<std::byte>(reinterpret_cast<const std::byte *>(own.data()), reinterpret_cast<const std::byte *>(own.data()) + own.size())});
     const auto allowed = vui::drop_action_t::copy | vui::drop_action_t::move | vui::drop_action_t::link;
     const bool started = window.start_drag(data, allowed);
     std::println("{:8.3f} start_drag {} allowed={} -> {}", seconds(start), options.drag, actions(allowed), started ? "started" : "refused (no system drag here)");
@@ -237,6 +245,8 @@ int main(int argc, char **argv)
     }
     std::println("Drag something onto the window{}. Close it to quit.", options.drag.empty() ? "" : ", or press in it to drag from it");
     auto window = vui::window_t::create(*display, {.title = "drop echo", .size = {480, 320}});
+    if (window)
+      window->drop_formats({"application/x-vui-drop-echo"});
     if (!window)
       co_return 1;
     const auto start = std::chrono::steady_clock::now();

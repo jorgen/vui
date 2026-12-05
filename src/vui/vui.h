@@ -320,6 +320,10 @@ public:
     return start_drag(drag_data_t{std::move(paths), {}}, allowed);
   }
   void accept_drop(drop_action_t action) noexcept;
+  // The names of the formats (drag_format_t) to read from what another program drags over this
+  // window: only these are read, so a drag's other formats cost nothing. A drag from this program
+  // arrives with everything it was started with.
+  void drop_formats(std::vector<std::string> names);
   void request_frame();
 
   [[nodiscard]] extent_t size() const noexcept

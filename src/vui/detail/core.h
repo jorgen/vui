@@ -459,6 +459,8 @@ public:
   // The answer to a drag over the window, which the backend tells the dragging program (G70). Back
   // to `none` when the drag leaves or is dropped.
   drop_action_t drop_answer = drop_action_t::none;
+  // The names of the formats to read from a drag another program brings (G101).
+  std::vector<std::string> drop_formats;
   bool visible = false;
   bool damaged = true;
   bool frame_tick = false;

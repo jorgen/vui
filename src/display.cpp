@@ -759,9 +759,15 @@ cursor_t window_t::cursor() const noexcept
 
 bool window_t::start_drag(drag_data_t data, drop_action_t allowed)
 {
-  if (!*this || (data.paths.empty() && data.text.empty() && !data.object.has_value()))
+  if (!*this || (data.paths.empty() && data.text.empty() && !data.object.has_value() && data.formats.empty()))
     return false;
   return _impl->backend->start_drag(std::move(data), allowed);
+}
+
+void window_t::drop_formats(std::vector<std::string> names)
+{
+  if (*this)
+    _impl->drop_formats = std::move(names);
 }
 
 void window_t::accept_drop(drop_action_t action) noexcept

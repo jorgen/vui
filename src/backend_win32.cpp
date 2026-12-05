@@ -958,7 +958,9 @@ private:
 };
 
 // Paths and text, as far as the data object has them.
-std::shared_ptr<const drag_data_t> read_drag_data(IDataObject *data)
+// Paths and text, and of the program's own formats those `wanted` names, as far as the data
+// object has them.
+std::shared_ptr<const drag_data_t> read_drag_data(IDataObject *data, const std::vector<std::string> &wanted)
 {
   auto out = std::make_shared<drag_data_t>();
   FORMATETC files{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -985,6 +987,22 @@ std::shared_ptr<const drag_data_t> read_drag_data(IDataObject *data)
     {
       out->text = narrow(wide, int(wcslen(wide)));
       GlobalUnlock(medium.hGlobal);
+    }
+    ReleaseStgMedium(&medium);
+  }
+  // Each name is a registered clipboard format; the length is the block's (G101).
+  for (const auto &name : wanted)
+  {
+    FORMATETC named{CLIPFORMAT(RegisterClipboardFormatW(widen(name).c_str())), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    if (FAILED(data->GetData(&named, &medium)))
+      continue;
+    if (medium.tymed == TYMED_HGLOBAL)
+    {
+      if (const auto *bytes = static_cast<const std::byte *>(GlobalLock(medium.hGlobal)))
+      {
+        out->formats.push_back({name, std::vector<std::byte>(bytes, bytes + GlobalSize(medium.hGlobal))});
+        GlobalUnlock(medium.hGlobal);
+      }
     }
     ReleaseStgMedium(&medium);
   }
@@ -1423,6 +1441,26 @@ IDataObject *make_data_object(const drag_data_t &dragged)
     object = make_paths_object(dragged.paths);
   else
     SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&object));
+  // The program's own formats, each offered under its name as a registered clipboard format (G101).
+  for (const auto &format : dragged.formats)
+  {
+    if (!object || format.bytes.empty())
+      continue;
+    HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, format.bytes.size());
+    if (!block)
+      continue;
+    if (auto *p = static_cast<std::byte *>(GlobalLock(block)))
+    {
+      std::copy(format.bytes.begin(), format.bytes.end(), p);
+      GlobalUnlock(block);
+    }
+    FORMATETC named{CLIPFORMAT(RegisterClipboardFormatW(widen(format.name).c_str())), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM carried{};
+    carried.tymed = TYMED_HGLOBAL;
+    carried.hGlobal = block;
+    if (FAILED(object->SetData(&named, &carried, TRUE)))
+      GlobalFree(block);
+  }
   if (!object || dragged.text.empty())
     return object;
   const std::wstring text = widen(dragged.text);
@@ -1470,7 +1508,7 @@ DWORD win32_window_t::drop(drop_phase_t phase, IDataObject *data, DWORD keys, PO
   if (keys & MK_ALT)
     modifiers = modifiers | modifier_t::alt;
   if (phase == drop_phase_t::enter || (phase == drop_phase_t::drop && data))
-    _dragged_in = _display.thread->dragging ? _display.thread->dragging : read_drag_data(data);
+    _dragged_in = _display.thread->dragging ? _display.thread->dragging : read_drag_data(data, _window.drop_formats);
   const point_t position{double(client.x), double(client.y)};
   if (phase == drop_phase_t::enter || phase == drop_phase_t::over)
   {

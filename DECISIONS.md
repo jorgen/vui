@@ -1785,3 +1785,27 @@ started with.
 Tested for a drag the runtime carries. The OLE path was run only for what it must not break: the
 real drag test passes, and no test of it reads the object back yet. Not done: a picture of the
 program's own for the drag.
+
+## G101. A drag offers formats of the program's own, by name
+
+A drag between two programs could carry files and text and nothing else, though every window
+system lets a drag offer any data under a name. `drag_data_t::formats` is that: bytes under names
+the program chooses, MIME types by convention, offered beside the files and the text. A program
+that knows a name takes the bytes; the others never see them. Text of other kinds, HTML or rich
+text, is such a format beside the plain `text`.
+
+A window says which names it wants read from a drag another program brings
+(`window_t::drop_formats`), and only those are read, from the first `enter`: a drag from the file
+manager offers a dozen formats of the shell's, some large, and reading them all on every drag
+would cost what nobody asked for. A drag from this program arrives with everything it was started
+with (G100).
+
+On Windows a name is a registered clipboard format and the bytes a global block, whose length is
+the block's. Run between two processes with the real pointer: `vui_drop_echo` offers
+`application/x-vui-drop-echo` and another `vui_drop_echo` reads back its five bytes.
+
+Not done: telling the target every name a drag offers, so it can answer by them without asking
+for each; the names other programs use for the common kinds (Windows calls HTML `HTML Format`
+and wraps it in a header), which a program must write itself for now; the toolkit has no call of
+its own for `drop_formats`, a view reaches the window for it; and no other window system has drag
+and drop with other programs yet (G95), where these names are MIME types as they stand.
