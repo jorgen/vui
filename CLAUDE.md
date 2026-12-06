@@ -118,11 +118,20 @@ readme.
   its first prim. It draws into an sRGB texture and blits that to the window.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
   `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows and Metal on macOS;
-  Direct3D 12 is asked for by name, and a program can lend its Direct3D 11 or Metal device (G98):
-  `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal` in the environment for a program that
-  left it at `automatic`. The Metal tests read the window back from the window server, which a
-  process may do for its own windows without the screen recording permission.
-  `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
+  Direct3D 12 is asked for by name: `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
+  in the environment for a program that left it at `automatic`. The Metal tests read the window
+  back from the window server, which a process may do for its own windows without the screen
+  recording permission. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
+- A program can lend the renderer its own device (`run_config_t::vulkan_device`, `d3d11_device`,
+  `metal_device`, `d3d12_device` with its queue: G31, G98, G108), which selects that API, and then
+  show textures it made on it: `ui::texture_t` with a `native_texture_t` from `ui::d3d11_texture`,
+  `d3d12_texture`, `metal_texture` or `vulkan_texture` (G107). In the display list a texture is a
+  run of one prim (kind 7) whose `run_t::texture` names an entry of `display_list_t::textures`;
+  each renderer binds it where the image atlas is for that one draw. A renderer draws nothing for
+  a texture that is not its own. `native_texture_t::keep` holds the object while it is shown.
+  `examples/ui_texture.cpp` (Windows, Direct3D 11) is the sample, and `test/test_ui_texture.cpp`
+  covers the toolkit's side with no renderer. `ui::bounds_event_t` tells a behaviour its box
+  changed, to draw a texture at the size it is shown.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

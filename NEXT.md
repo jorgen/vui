@@ -1,8 +1,9 @@
 # What to take up next, on a Linux box and on a Mac
 
-Written at the end of a Windows session (5 and 6 December 2026) that added G92 to G101 in
-`DECISIONS.md`: three renderers, the frame timing fix, the drag and drop samples and fixes. Read
-`CLAUDE.md` first for how to build and test, then the entries named below for the why.
+Written at the end of a Windows session (5 and 6 December 2026) that added G92 to G102, and then
+G107 and G108, in `DECISIONS.md`: three renderers, the frame timing fix, the drag and drop samples
+and fixes, and a view that shows a texture of the program's own. Read `CLAUDE.md` first for how to
+build and test, then the entries named below for the why.
 
 Everything here was built and run on Windows. A Mac session (6 December 2026, G103) built and
 tested on an M3 and did the macOS items below; what it left is marked. A Linux session the same
@@ -53,6 +54,20 @@ stutter or doubled frames. Two things were done for Windows only and are open qu
   so work posted from another thread is drawn. Check a window changed 30 times a second from
   another thread really redraws.
 - The frame clock items above (stutter, the timer test) were not looked at on the Mac.
+- **A program's texture on Metal (G107) was written without a compiler.** `src/ui_metal.mm`
+  (`program_texture`, the run loop in `draw`, `metal_texture` at the end) and the `metal: *texture*`
+  cases at the end of `test/test_ui_metal.mm` have never been built: make them build and pass
+  first. Then write the Metal twin of `examples/ui_texture.cpp`, which is Direct3D 11 only: a
+  device of the program's own, lent, a shader that draws into an `MTLTexture` with
+  `MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead`, shown by `ui::texture_t`.
+
+**Linux only:**
+
+- **A program's texture on Vulkan (G107)** was run on Windows on a Radeon, without the validation
+  layers, which were not installed there. With them installed run
+  `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation ./build/vui_tests -tc="*vulkan*"` and read what
+  they say about the descriptor sets written per frame slot (`texture_set` in `src/ui_vulkan.cpp`).
+  The tests make their own instance and device, so lavapipe runs them in CI.
 
 ## 2. Drag and drop with other programs: what is left to check
 
@@ -144,9 +159,10 @@ per window system below.
   activation. CI has none, so it passes there.
 - The names other programs use for common kinds: on Windows HTML is `HTML Format` with a header
   and rich text `Rich Text Format`; vui passes names through as given.
-- **A view that shows a texture of the program's own.** A program can now lend its Direct3D 11,
-  Metal or Vulkan device (G98, G31) but cannot yet put its picture in the UI, which is what a video
-  program needs. Direct3D 12 cannot be lent yet.
+- **What a program's texture cannot do yet (G107):** no example for Metal or Vulkan
+  (`examples/ui_texture.cpp` is Direct3D 11); no nearest filter and no mip levels; a float
+  texture's values above 1 are cut, so no high dynamic range; and a texture drawn on another
+  thread or queue is the program's to order against the frame that reads it.
 - The exact refresh rate is read on Windows only (G99); X11 (RandR) and macOS use what they had.
 - Frames are not timed to the compositor's own clock anywhere (G96).
 

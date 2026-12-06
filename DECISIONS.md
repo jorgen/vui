@@ -1744,10 +1744,9 @@ Tested on Windows: a window draws on a device the test made, the device's refere
 above the test's own while it draws and back when the window is gone, and the device still makes
 a texture afterwards. Metal's test runs only in macOS CI.
 
-Not done: Direct3D 12, which would lend a device and its queue as Vulkan does. A lent device that
-is lost cannot be made again by the renderer (G88). And the part that makes lending useful for
-video: a view that shows a texture of the program's. The renderers draw only the toolkit's own
-atlases so far, so a program can share the device but not yet put its picture in the UI.
+Not done then: Direct3D 12, which lends a device and its queue (G108), and the part that makes
+lending useful for video, a view that shows a texture of the program's (G107). A lent device that
+is lost cannot be made again by the renderer (G88).
 
 ## G99. Direct3D 11 first on Windows, the keys' convention, and the display's exact refresh
 
@@ -2012,3 +2011,144 @@ coverage with a dirty rectangle, images) is Metal's to the byte, a GL window sho
 on the screen read back from the window server, and a test beside the Vulkan pipeline test
 compares GL with Vulkan where both are (Linux CI) and skips where there is no GL 4.1. Not run on
 Linux or Windows by hand.
+
+## G107. A view shows a texture of the program's own
+
+A program could lend its device (G31, G98) and still not put its picture in the UI, which is
+what Workprint needs for the frame it composites. `ui::texture_t` is that view: a node, sized in
+layout like an image, that shows a texture the program made on the device it lent.
+
+**What the program hands over.** A `native_texture_t`: which renderer can read it, and the
+graphics API's own object as a pointer, so the header needs none of their headers. One function
+per API makes it and looks at the object once:
+
+| | the object | made by |
+|---|---|---|
+| Direct3D 11 | `ID3D11ShaderResourceView *` of a 2D texture | `d3d11_texture` |
+| Direct3D 12 | `ID3D12Resource *`, a 2D texture | `d3d12_texture` |
+| Metal | `id<MTLTexture>` | `metal_texture` |
+| Vulkan | `VkImageView` and its `VkFormat` | `vulkan_texture` |
+
+It is tagged with its API because a renderer can be replaced by another API's (G88, the
+environment's `VUI_RENDER_API`), and a pointer read as the wrong API's object would be a crash.
+A renderer draws only its own API's textures, only on the lent device where it can tell (Direct3D
+and Metal ask the object for its device; Vulkan cannot, so there it is any view while the device
+is lent), and nothing where it cannot. A view of the wrong kind (a texture array, a multisampled
+one, one a shader may not read) is refused when the `native_texture_t` is made: it is empty and
+shows nothing.
+
+**How it is read.** Two things a texture does not say for itself:
+
+- *Alpha* (`texture_alpha_t`): `opaque`, the default, ignores it, which is right for a video
+  frame whose alpha holds nothing; `premultiplied` is what a compositor's own target holds;
+  `straight` is what an `image_t` has.
+- *Encoding* (`encoded`): whether a sample is still sRGB-encoded. The toolkit blends in linear
+  light (G27), so a plain UNORM texture holding a picture for the screen, which is what nearly
+  every video target is, must be decoded after sampling, while an sRGB format is decoded by the
+  sampler and a float one is taken to hold linear light. The functions above set it from the
+  format, so the common cases are right without the program saying anything, and it is a plain
+  member the program can change. Vulkan cannot ask a view its format, which is why
+  `vulkan_texture` takes it.
+
+`source` shows a part of the texture, in texture coordinates so the program need not say how
+large it is; a negative height turns it over, for a target drawn bottom up. `radius` and
+`opacity` are an image's. Filtering is bilinear from the first level: a program that shows a
+picture much smaller than it is draws it smaller.
+
+**In the display list.** A texture is bound for a draw, so it cannot be one prim among others
+in a run. A texture prim (kind 7) is a segment of its own in its chunk and so a run of its own,
+and the run names an entry of `display_list_t::textures`. Painter's order holds: what was before
+it is in the run before. A clipping box, a scaled mount and a popup over it work as for anything
+else, since they are the run's. The shader samples it where the image atlas is bound (binding
+1), so no renderer got a second pipeline: kind 7 is kind 5's vertex code, and a fragment branch
+that reads in texture coordinates, kept half a texel inside the part shown. Each renderer swaps
+that one binding for the run's draw and puts the atlas back: a slot on Direct3D 11 and Metal, a
+descriptor set per distinct view on Vulkan, a two-descriptor table on Direct3D 12.
+
+**Who keeps it alive.** `native_texture_t::keep`, a shared pointer. The functions put a counted
+reference to the object there (a COM reference, a Metal retain), the node holds it while a view
+shows the texture, the display list for the frame after, and a renderer whose API does not hold
+what a queued frame uses (Direct3D 12, Vulkan) until that frame's fence. So a program that
+replaces its texture, at a resize say, lets go of the old one at once and need not ask what is
+still shown. Vulkan counts nothing: the program destroys the view itself once nothing shows it,
+or puts an owner in `keep` whose end does.
+
+**When it is drawn.** The texture is read when a frame is drawn, and a frame is drawn when the
+component is woken. A program draws into its texture from a behaviour, on the loop thread, and
+the resume shows it: no new node is needed for a new picture in the same texture. Drawing from
+another thread is the program's to arrange with its API (Direct3D 11's immediate context is not
+shared between threads, G98).
+
+**At the size it is shown.** `pressable_t::bounds()` times `scope_t::scale()` is the box's size
+in pixels. A behaviour could read it but not hear of a change, so a paused picture stayed at
+its old size, stretched, until something else woke it. `bounds_event_t` is sent to a pressable's
+subscribers when the box that shows it moved or changed size, after the layout that placed it.
+
+**Per renderer.**
+
+- *Direct3D 11.* The view is bound at slot 1 for its draw and the atlas put back straight
+  after, so the program's view is bound nowhere when the frame is done and the program can bind
+  the texture as a target again without Direct3D first taking it out of a slot.
+- *Metal.* `setFragmentTexture:atIndex:1` for the draw. The command buffer retains it.
+- *Vulkan.* A group of descriptor sets per frame in flight, touched only while that slot is
+  recorded, which is after its fence: each frame writes the sets it uses afresh, glyph atlas
+  included, so they follow the atlas when it is made again. One set per distinct view in a frame;
+  the pools double when a frame shows more than there are sets. The image is in
+  `SHADER_READ_ONLY_OPTIMAL` and what the program drew was submitted to the lent queue first:
+  the program's to see to.
+- *Direct3D 12.* After the two atlas descriptors, each frame slot has a region of tables in the
+  shader-visible heap, written only while that slot is recorded. The heap doubles, the GPU idled
+  first, when a frame shows more textures than it has tables. The resource is in a state that
+  includes `PIXEL_SHADER_RESOURCE`; the renderer adds no barrier. Typeless 8- and 10-bit formats
+  are read as UNORM.
+- *GL and WebGPU* draw nothing for a texture: no device can be lent to either.
+
+**The example.** `vui_ui_texture` (Windows) makes a Direct3D 11 device, lends it, and draws a
+moving picture with its own shader into a texture, at the size its box has in pixels, playing or
+paused; widgets sit around it and a caption over it.
+
+Tested with a device the test owns, offscreen, on Direct3D 11, Direct3D 12 and Vulkan: each
+texel where it alone reaches, in a UNORM format and in an sRGB one; the three alpha modes
+against values worked out in linear light; a part, turned over, rounded, faded, clipped and
+scaled; in order among other runs, with the atlas back after; nothing for another API's
+texture, another device's, or a device of the renderer's own. Direct3D 11 runs with the debug
+layer where it is installed and the layer says nothing. On Direct3D 11 a window on a lent device
+shows a node through the whole path, its texture swapped part way, the same list read back
+through the offscreen pipeline, and the first texture's reference count is the test's own again
+two frames later; on Direct3D 12 a window shows one for some frames and gives it back. The toolkit's side (the run
+of its own, clip, scale, an inlined child, `keep`, `bounds_event_t`) is tested with no renderer,
+on every platform. Metal's code and tests were written without a compiler at hand: macOS CI is
+their first build.
+
+Not done: a callback that lets the program draw straight into the window's frame, which would
+save the copy but hand the program the renderer's state, target and render pass to respect; a
+nearest filter and mip levels; high dynamic range (a float texture's values above 1 are cut); a
+texture drawn on another queue or thread with the renderer waiting for it, where the APIs give
+no ordering for free; and an example for Metal and for Vulkan.
+
+## G108. A program lends its Direct3D 12 device
+
+Direct3D 12 was the one renderer a program's device could not be lent to (G98), and so the one
+on which G107's view had nothing to show. `run_config_t::d3d12_device` lends an `ID3D12Device`
+and a direct `ID3D12CommandQueue` on it, and with `api` left at automatic the renderer is then
+Direct3D 12.
+
+The queue is lent with the device because ordering in Direct3D 12 is a queue's: the renderer
+makes its swap chain on the program's queue and submits its frames to it, so whatever the
+program submitted before a frame, a draw into a texture the frame shows and the barrier after
+it, runs before it. Work on another queue has no such order, and nothing is offered for it yet.
+
+The renderer makes its own fence, allocators, command list, heaps and buffers and releases only
+those. It waits for the queue on a resize and at its end, which waits for the program's work on
+it too. A null device or queue, a queue that is not direct or is not the device's, and a device
+below feature level 11_0 are refused with the reason. The debug layer is the program's to turn
+on, before it makes its device: turned on afterwards it removes the device. With
+`VUI_D3D12_DEBUG=1` the renderer prints what the program's layer says.
+
+One thing Direct3D 12 does that the others do not: it hands a process the same device for the
+same adapter. A program that lends nothing but makes a texture on the adapter the renderer
+picked has made it on the renderer's device, and it is drawn, on the renderer's own queue and
+so in no order with the program's. Lend the device.
+
+Tested: a window draws on a device and queue the test made and gives them back, their
+reference counts where they were; a null queue and a copy queue are refused.
