@@ -439,7 +439,8 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        if (x1 <= x0 || y1 <= y0 || run.count == 0)
+        // A texture of the program's own is not drawn: no GL context can be lent (G107).
+        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.texture != 0)
           continue;
         gl.Scissor(GLint(x0), extent.height - GLint(y1), GLsizei(x1 - x0), GLsizei(y1 - y0));
         gl.BindBufferRange(gl_uniform_buffer, 0, _pushes, GLintptr(i * stride), GLsizeiptr(sizeof(push_t)));

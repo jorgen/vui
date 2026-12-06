@@ -151,6 +151,8 @@ Varyings_0 vertex_of_0(Prim_0 prim_0, uint vertex_0)
         return out_0;
     }
 
+    vec2 along_0;
+
     float end0_0;
 
     float end1_0;
@@ -168,8 +170,6 @@ Varyings_0 vertex_of_0(Prim_0 prim_0, uint vertex_0)
         float half_width_0 = 0.5 * prim_0.params_1.x * push_0.zoom_0 * scale_1.x;
         vec2 d_0 = b_0 - a_0;
         float len_0 = length(d_0);
-
-        vec2 along_0;
         if(len_0 > 9.9999997473787516e-05)
         {
 
@@ -299,6 +299,21 @@ Varyings_0 vertex_of_0(Prim_0 prim_0, uint vertex_0)
     if((prim_0.kind_0) == 5U)
     {
 
+        _S5 = true;
+
+    }
+    else
+    {
+
+        _S5 = (prim_0.kind_0) == 7U;
+
+    }
+
+    if(_S5)
+    {
+
+
+
         vec2 low_0 = at_0(prim_0.rect_0.xy);
         vec2 size_0 = prim_0.rect_0.zw * push_0.zoom_0 * scale_1;
 
@@ -308,8 +323,21 @@ Varyings_0 vertex_of_0(Prim_0 prim_0, uint vertex_0)
         out_0.radii_0 = vec4(min(prim_0.params_1.x * push_0.zoom_0 * scale_1.x, min(half_size_0.x, half_size_0.y)));
         out_0.fill_0 = vec4(1.0, 1.0, 1.0, prim_0.fill_1.w);
         out_0.border_0 = prim_0.radii_1;
-        out_0.params_0 = vec2(0.0);
-        out_0.glyph_0 = vec4(0.0, 0.0, 5.0, 0.0);
+        if((prim_0.kind_0) == 7U)
+        {
+
+            along_0 = prim_0.border_color_0.xy;
+
+        }
+        else
+        {
+
+            along_0 = vec2(0.0);
+
+        }
+
+        out_0.params_0 = along_0;
+        out_0.glyph_0 = vec4(0.0, 0.0, float(prim_0.kind_0), 0.0);
         return out_0;
     }
     if((prim_0.kind_0) == 4U)
@@ -468,6 +496,12 @@ float saturate_1(float x_1)
 }
 
 
+vec3 to_linear_0(vec3 c_0)
+{
+    return mix(pow((c_0 + 0.054999999701976776) / 1.0549999475479126, vec3(2.4000000953674316)), c_0 / 12.920000076293945, lessThanEqual(c_0,vec3(0.040449999272823334)));
+}
+
+
 float rounded_box_0(vec2 p_0, vec2 half_size_0, vec4 radii_0)
 {
 
@@ -516,12 +550,6 @@ vec3 viridis_0(float t_0)
 {
 
     return vec3(0.27772733569145203, 0.0054073445498943329, 0.33409979939460754) + t_0 * (vec3(0.10509303957223892, 1.4046134948730469, 1.3845901489257812) + t_0 * (vec3(-0.33086183667182922, 0.21484756469726562, 0.095095165073871613) + t_0 * (vec3(-4.6342306137084961, -5.7991008758544922, -19.332441329956055) + t_0 * (vec3(6.2282700538635254, 14.179933547973633, 56.6905517578125) + t_0 * (vec3(4.7763848304748535, -13.745145797729492, -65.353034973144531) + t_0 * vec3(-5.4354557991027832, 4.6458525657653809, 26.312435150146484))))));
-}
-
-
-vec3 to_linear_0(vec3 c_0)
-{
-    return mix(pow((c_0 + 0.054999999701976776) / 1.0549999475479126, vec3(2.4000000953674316)), c_0 / 12.920000076293945, lessThanEqual(c_0,vec3(0.040449999272823334)));
 }
 
 
@@ -582,106 +610,172 @@ void main()
 {
     vec4 color_0;
 
+    float alpha_0;
+
+    float mask_0;
+
     bool has_start_0;
-    if((v_glyph_0.z) > 5.5)
+    if((v_glyph_0.z) > 6.5)
     {
 
-        color_0 = v_fill_0;
 
-    }
-    else
-    {
 
-        float mask_0;
+        vec2 p_1 = gl_FragCoord.xy;
+        vec2 uv_0 = (p_1 - (v_box_0.xy - v_box_0.zw)) / (2.0 * v_box_0.zw);
+        uint width_0;
 
-        if((v_glyph_0.z) > 4.5)
+        uint height_0;
+        ((width_0) = textureSize((images_0), 0).x), ((height_0) = textureSize((images_0), 0).y);
+        vec2 half_texel_0 = 0.5 / vec2(float(width_0), float(height_0));
+        vec2 first_0 = v_border_0.xy;
+        vec2 last_0 = v_border_0.xy + v_border_0.zw;
+
+        vec2 middle_0 = 0.5 * (first_0 + last_0);
+
+
+        vec4 c_2 = (textureLod(images_0, (clamp(first_0 + uv_0 * v_border_0.zw, min(min(first_0, last_0) + half_texel_0, middle_0), max(max(first_0, last_0) - half_texel_0, middle_0))), (0.0)));
+
+
+        float alpha_1 = c_2.w;
+        vec3 rgb_0 = c_2.xyz;
+
+        vec3 rgb_1;
+        if((v_params_0.x) < 0.5)
         {
 
+            rgb_1 = rgb_0;
 
-            vec2 p_1 = gl_FragCoord.xy;
-
-            vec2 texel_0 = clamp(v_border_0.xy + (p_1 - (v_box_0.xy - v_box_0.zw)) / (2.0 * v_box_0.zw) * v_border_0.zw, v_border_0.xy + 0.5, v_border_0.xy + v_border_0.zw - 0.5);
-            uint width_0;
-
-            uint height_0;
-            ((width_0) = textureSize((images_0), 0).x), ((height_0) = textureSize((images_0), 0).y);
-            vec4 c_2 = (textureLod(images_0, (texel_0 / vec2(float(width_0), float(height_0))), (0.0)));
-
-            if((v_radii_0.x) > 0.0)
-            {
-
-                mask_0 = saturate_1(0.5 - rounded_box_0(p_1 - v_box_0.xy, v_box_0.zw, v_radii_0));
-
-            }
-            else
-            {
-
-                mask_0 = 1.0;
-
-            }
-
-            float _S1 = c_2.w;
-
-            color_0 = vec4(c_2.xyz * _S1, _S1) * (v_fill_0.w * mask_0);
+            alpha_0 = 1.0;
 
         }
         else
         {
 
-            if((v_glyph_0.z) > 3.5)
+            if((v_params_0.x) < 1.5)
             {
 
-
-
-                ivec3 _S2 = ivec3(ivec2(v_radii_0.xy + clamp(floor(((gl_FragCoord.xy / push_0.scale_0 - push_0.origin_0) / push_0.zoom_0 - v_border_0.xy) / v_border_0.zw * v_radii_0.zw), vec2(0.0), v_radii_0.zw - 1.0)), 0);
-                color_0 = vec4(to_linear_0(saturate_0(viridis_0((texelFetch((atlas_0), ((_S2)).xy, ((_S2)).z).x)))), 1.0) * v_fill_0.w;
-
-            }
-            else
-            {
-
-                if((v_glyph_0.z) > 2.5)
+                if(alpha_1 > 0.0)
                 {
 
-                    vec2 p_2 = gl_FragCoord.xy;
-                    float _S3 = p_2.x;
-
-                    float across_0 = (_S3 / push_0.scale_0.x - push_0.origin_0.x) / push_0.zoom_0;
-                    if(across_0 < (v_radii_0.y))
-                    {
-
-                        has_start_0 = true;
-
-                    }
-                    else
-                    {
-
-                        has_start_0 = across_0 >= (v_radii_0.z);
-
-                    }
-
-                    if(has_start_0)
-                    {
-
-                        discard;
-
-                    }
-
-
-                    float slope_0 = (v_box_0.w - v_box_0.y) / (v_box_0.z - v_box_0.x);
-
-                    float _S4 = p_2.y;
-                    color_0 = v_fill_0 * saturate_1((_S4 - (v_box_0.y + slope_0 * (_S3 - v_box_0.x))) * (inversesqrt((1.0 + slope_0 * slope_0))) + 0.5) * saturate_1(v_radii_0.x - _S4 + 0.5);
+                    rgb_1 = rgb_0 / alpha_1;
 
                 }
                 else
                 {
 
-                    if((v_glyph_0.z) > 1.5)
+                    rgb_1 = vec3(0.0);
+
+                }
+
+            }
+            else
+            {
+
+                rgb_1 = rgb_0;
+
+            }
+
+            alpha_0 = alpha_1;
+
+        }
+
+
+
+        if((v_params_0.y) > 0.5)
+        {
+
+            rgb_1 = to_linear_0(rgb_1);
+
+        }
+        else
+        {
+
+        }
+
+
+        if((v_radii_0.x) > 0.0)
+        {
+
+            mask_0 = saturate_1(0.5 - rounded_box_0(p_1 - v_box_0.xy, v_box_0.zw, v_radii_0));
+
+        }
+        else
+        {
+
+            mask_0 = 1.0;
+
+        }
+
+        color_0 = vec4(rgb_1 * alpha_0, alpha_0) * (v_fill_0.w * mask_0);
+
+    }
+    else
+    {
+
+        if((v_glyph_0.z) > 5.5)
+        {
+
+            color_0 = v_fill_0;
+
+        }
+        else
+        {
+
+
+            if((v_glyph_0.z) > 4.5)
+            {
+
+
+                vec2 p_2 = gl_FragCoord.xy;
+
+                vec2 texel_0 = clamp(v_border_0.xy + (p_2 - (v_box_0.xy - v_box_0.zw)) / (2.0 * v_box_0.zw) * v_border_0.zw, v_border_0.xy + 0.5, v_border_0.xy + v_border_0.zw - 0.5);
+                uint width_1;
+
+                uint height_1;
+                ((width_1) = textureSize((images_0), 0).x), ((height_1) = textureSize((images_0), 0).y);
+                vec4 c_3 = (textureLod(images_0, (texel_0 / vec2(float(width_1), float(height_1))), (0.0)));
+
+                if((v_radii_0.x) > 0.0)
+                {
+
+                    alpha_0 = saturate_1(0.5 - rounded_box_0(p_2 - v_box_0.xy, v_box_0.zw, v_radii_0));
+
+                }
+                else
+                {
+
+                    alpha_0 = 1.0;
+
+                }
+
+                float _S1 = c_3.w;
+
+                color_0 = vec4(c_3.xyz * _S1, _S1) * (v_fill_0.w * alpha_0);
+
+            }
+            else
+            {
+
+                if((v_glyph_0.z) > 3.5)
+                {
+
+
+
+                    ivec3 _S2 = ivec3(ivec2(v_radii_0.xy + clamp(floor(((gl_FragCoord.xy / push_0.scale_0 - push_0.origin_0) / push_0.zoom_0 - v_border_0.xy) / v_border_0.zw * v_radii_0.zw), vec2(0.0), v_radii_0.zw - 1.0)), 0);
+                    color_0 = vec4(to_linear_0(saturate_0(viridis_0((texelFetch((atlas_0), ((_S2)).xy, ((_S2)).z).x)))), 1.0) * v_fill_0.w;
+
+                }
+                else
+                {
+
+                    if((v_glyph_0.z) > 2.5)
                     {
 
                         vec2 p_3 = gl_FragCoord.xy;
-                        if((v_radii_0.x) != 0.0)
+                        float _S3 = p_3.x;
+
+                        float across_0 = (_S3 / push_0.scale_0.x - push_0.origin_0.x) / push_0.zoom_0;
+                        if(across_0 < (v_radii_0.y))
                         {
 
                             has_start_0 = true;
@@ -690,210 +784,245 @@ void main()
                         else
                         {
 
-                            has_start_0 = (v_radii_0.y) != 0.0;
+                            has_start_0 = across_0 >= (v_radii_0.z);
 
                         }
-
-                        bool has_end_0;
-                        if((v_radii_0.z) != 0.0)
-                        {
-
-                            has_end_0 = true;
-
-                        }
-                        else
-                        {
-
-                            has_end_0 = (v_radii_0.w) != 0.0;
-
-                        }
-
-                        bool _S5;
-                        if(has_start_0)
-                        {
-
-                            _S5 = true;
-
-                        }
-                        else
-                        {
-
-                            _S5 = has_end_0;
-
-                        }
-
-                        if(_S5)
-                        {
-                            precise float qx_0 = (p_3.x / push_0.scale_0.x - push_0.origin_0.x) / push_0.zoom_0;
-                            precise float qy_0 = (p_3.y / push_0.scale_0.y - push_0.origin_0.y) / push_0.zoom_0;
-                            vec2 q_2 = vec2(qx_0, qy_0);
-                            if(has_start_0)
-                            {
-
-                                _S5 = (plane_side_0(q_2, v_border_0.xy, v_radii_0.xy)) < 0.0;
-
-                            }
-                            else
-                            {
-
-                                _S5 = false;
-
-                            }
-
-                            if(_S5)
-                            {
-
-                                discard;
-
-                            }
-
-                            if(has_end_0)
-                            {
-
-                                _S5 = (plane_side_0(q_2, v_border_0.zw, v_radii_0.zw)) >= 0.0;
-
-                            }
-                            else
-                            {
-
-                                _S5 = false;
-
-                            }
-
-                            if(_S5)
-                            {
-
-                                discard;
-
-                            }
-
-                        }
-
-                        vec2 pa_0 = p_3 - v_box_0.xy;
-                        vec2 ba_0 = v_box_0.zw - v_box_0.xy;
-                        float length2_0 = dot(ba_0, ba_0);
-                        if(length2_0 > 9.99999997475242708e-07)
-                        {
-
-                            mask_0 = dot(pa_0, ba_0) / length2_0;
-
-                        }
-                        else
-                        {
-
-                            mask_0 = 0.0;
-
-                        }
-
-                        if(length2_0 <= 9.99999997475242708e-07)
-                        {
-
-                            has_start_0 = true;
-
-                        }
-                        else
-                        {
-
-                            if(mask_0 < 0.0)
-                            {
-
-                                has_start_0 = !has_start_0;
-
-                            }
-                            else
-                            {
-
-                                has_start_0 = false;
-
-                            }
-
-                        }
-
-                        float distance_0;
 
                         if(has_start_0)
                         {
 
-                            distance_0 = length(pa_0);
-
-                        }
-                        else
-                        {
-
-                            if(mask_0 > 1.0)
-                            {
-
-                                has_start_0 = !has_end_0;
-
-                            }
-                            else
-                            {
-
-                                has_start_0 = false;
-
-                            }
-
-                            if(has_start_0)
-                            {
-
-                                distance_0 = length(p_3 - v_box_0.zw);
-
-                            }
-                            else
-                            {
-
-                                distance_0 = abs(pa_0.x * ba_0.y - pa_0.y * ba_0.x) * (inversesqrt((length2_0)));
-
-                            }
+                            discard;
 
                         }
 
-                        float _S6 = max(v_params_0.x, 0.5);
-                        color_0 = v_fill_0 * (saturate_1(_S6 + 0.5 - distance_0) * (v_params_0.x / _S6));
+
+                        float slope_0 = (v_box_0.w - v_box_0.y) / (v_box_0.z - v_box_0.x);
+
+                        float _S4 = p_3.y;
+                        color_0 = v_fill_0 * saturate_1((_S4 - (v_box_0.y + slope_0 * (_S3 - v_box_0.x))) * (inversesqrt((1.0 + slope_0 * slope_0))) + 0.5) * saturate_1(v_radii_0.x - _S4 + 0.5);
 
                     }
                     else
                     {
 
-                        if((v_glyph_0.z) > 0.5)
+                        if((v_glyph_0.z) > 1.5)
                         {
 
-
-                            ivec3 _S7 = ivec3(ivec2(floor(gl_FragCoord.xy) + v_glyph_0.xy), 0);
-
-                            color_0 = v_fill_0 * (texelFetch((atlas_0), ((_S7)).xy, ((_S7)).z).x);
-
-                        }
-                        else
-                        {
-
-
-
-                            if((v_params_0.y) > 0.0)
+                            vec2 p_4 = gl_FragCoord.xy;
+                            if((v_radii_0.x) != 0.0)
                             {
 
-
-                                color_0 = v_fill_0 * (0.5 - 0.5 * erf_approx_0(rounded_box_0(gl_FragCoord.xy - v_box_0.xy, v_box_0.zw, v_radii_0) / (1.4142135381698608 * v_params_0.y)));
+                                has_start_0 = true;
 
                             }
                             else
                             {
 
-                                float d_0 = rounded_box_0(gl_FragCoord.xy - v_box_0.xy, v_box_0.zw, v_radii_0);
-                                float outer_0 = saturate_1(0.5 - d_0);
-                                if((v_params_0.x) > 0.0)
+                                has_start_0 = (v_radii_0.y) != 0.0;
+
+                            }
+
+                            bool has_end_0;
+                            if((v_radii_0.z) != 0.0)
+                            {
+
+                                has_end_0 = true;
+
+                            }
+                            else
+                            {
+
+                                has_end_0 = (v_radii_0.w) != 0.0;
+
+                            }
+
+                            bool _S5;
+                            if(has_start_0)
+                            {
+
+                                _S5 = true;
+
+                            }
+                            else
+                            {
+
+                                _S5 = has_end_0;
+
+                            }
+
+                            if(_S5)
+                            {
+                                precise float qx_0 = (p_4.x / push_0.scale_0.x - push_0.origin_0.x) / push_0.zoom_0;
+                                precise float qy_0 = (p_4.y / push_0.scale_0.y - push_0.origin_0.y) / push_0.zoom_0;
+                                vec2 q_2 = vec2(qx_0, qy_0);
+                                if(has_start_0)
                                 {
 
-                                    mask_0 = saturate_1(0.5 - (d_0 + v_params_0.x));
+                                    _S5 = (plane_side_0(q_2, v_border_0.xy, v_radii_0.xy)) < 0.0;
 
                                 }
                                 else
                                 {
 
-                                    mask_0 = 1.0;
+                                    _S5 = false;
 
                                 }
-                                color_0 = mix(v_border_0, v_fill_0, vec4(mask_0)) * outer_0;
+
+                                if(_S5)
+                                {
+
+                                    discard;
+
+                                }
+
+                                if(has_end_0)
+                                {
+
+                                    _S5 = (plane_side_0(q_2, v_border_0.zw, v_radii_0.zw)) >= 0.0;
+
+                                }
+                                else
+                                {
+
+                                    _S5 = false;
+
+                                }
+
+                                if(_S5)
+                                {
+
+                                    discard;
+
+                                }
+
+                            }
+
+                            vec2 pa_0 = p_4 - v_box_0.xy;
+                            vec2 ba_0 = v_box_0.zw - v_box_0.xy;
+                            float length2_0 = dot(ba_0, ba_0);
+                            if(length2_0 > 9.99999997475242708e-07)
+                            {
+
+                                alpha_0 = dot(pa_0, ba_0) / length2_0;
+
+                            }
+                            else
+                            {
+
+                                alpha_0 = 0.0;
+
+                            }
+
+                            if(length2_0 <= 9.99999997475242708e-07)
+                            {
+
+                                has_start_0 = true;
+
+                            }
+                            else
+                            {
+
+                                if(alpha_0 < 0.0)
+                                {
+
+                                    has_start_0 = !has_start_0;
+
+                                }
+                                else
+                                {
+
+                                    has_start_0 = false;
+
+                                }
+
+                            }
+
+                            if(has_start_0)
+                            {
+
+                                mask_0 = length(pa_0);
+
+                            }
+                            else
+                            {
+
+                                if(alpha_0 > 1.0)
+                                {
+
+                                    has_start_0 = !has_end_0;
+
+                                }
+                                else
+                                {
+
+                                    has_start_0 = false;
+
+                                }
+
+                                if(has_start_0)
+                                {
+
+                                    mask_0 = length(p_4 - v_box_0.zw);
+
+                                }
+)glsl"
+  R"glsl(                                else
+                                {
+
+                                    mask_0 = abs(pa_0.x * ba_0.y - pa_0.y * ba_0.x) * (inversesqrt((length2_0)));
+
+                                }
+
+                            }
+
+                            float _S6 = max(v_params_0.x, 0.5);
+                            color_0 = v_fill_0 * (saturate_1(_S6 + 0.5 - mask_0) * (v_params_0.x / _S6));
+
+                        }
+                        else
+                        {
+
+                            if((v_glyph_0.z) > 0.5)
+                            {
+
+
+                                ivec3 _S7 = ivec3(ivec2(floor(gl_FragCoord.xy) + v_glyph_0.xy), 0);
+
+                                color_0 = v_fill_0 * (texelFetch((atlas_0), ((_S7)).xy, ((_S7)).z).x);
+
+                            }
+                            else
+                            {
+
+
+
+                                if((v_params_0.y) > 0.0)
+                                {
+
+
+                                    color_0 = v_fill_0 * (0.5 - 0.5 * erf_approx_0(rounded_box_0(gl_FragCoord.xy - v_box_0.xy, v_box_0.zw, v_radii_0) / (1.4142135381698608 * v_params_0.y)));
+
+                                }
+                                else
+                                {
+
+                                    float d_0 = rounded_box_0(gl_FragCoord.xy - v_box_0.xy, v_box_0.zw, v_radii_0);
+                                    float outer_0 = saturate_1(0.5 - d_0);
+                                    if((v_params_0.x) > 0.0)
+                                    {
+
+                                        alpha_0 = saturate_1(0.5 - (d_0 + v_params_0.x));
+
+                                    }
+                                    else
+                                    {
+
+                                        alpha_0 = 1.0;
+
+                                    }
+                                    color_0 = mix(v_border_0, v_fill_0, vec4(alpha_0)) * outer_0;
+
+                                }
 
                             }
 
