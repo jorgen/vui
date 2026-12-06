@@ -3867,6 +3867,10 @@ struct explorer_t
       }
       }
     }
+    // The workers are joined when this returns. A folder being listed or measured stops at its
+    // next batch once the generation moves on; left as it was, measuring a home folder ran to the
+    // end, half a minute after the window closed.
+    ++*generation;
     ui_test_hook = {};
     sizer = nullptr;
     pipe = nullptr;
