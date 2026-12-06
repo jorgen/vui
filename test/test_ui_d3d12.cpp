@@ -20,8 +20,9 @@ Copyright (c) 2026 Jørgen Lind
   THE SOFTWARE.
 */
 
-// The Direct3D 12 renderer (G93): its pixels, against the Vulkan renderer's where there is one, and
-// a real window drawn through it. Skipped, with the reason printed, where no D3D12 device is.
+// The Direct3D 12 renderer (G93): its pixels, against the Vulkan renderer's where there is one, a
+// real window drawn through it, a device and queue the program lends (G108) and textures of the
+// program's own drawn on them (G107). Skipped, with the reason printed, where no D3D12 device is.
 
 #include <doctest/doctest.h>
 
@@ -30,7 +31,12 @@ Copyright (c) 2026 Jørgen Lind
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <vio/event_loop.h>
@@ -42,6 +48,17 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 #include "ui_renderer.h"
 #include "ui_text.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <d3d12.h>
+#include <dxgi1_6.h>
 
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
@@ -91,6 +108,8 @@ struct scene_t
   ui::color_t background = white;
   vui::extent_t logical{60, 40};
   float scale = 2;
+  // The program's textures that texture runs name (G107).
+  std::vector<ui::native_texture_t> textures;
 
   [[nodiscard]] ui::display_list_t list() const
   {
@@ -105,6 +124,7 @@ struct scene_t
       list.atlas = {coverage, coverage_extent, coverage_dirty.width > 0 ? coverage_dirty : ui::rect_t{0, 0, coverage_extent.width, coverage_extent.height}, coverage_generation, 1};
     if (!images.empty())
       list.images = {images, images_extent, {0, 0, images_extent.width, images_extent.height}, 1, 4};
+    list.textures = textures;
     return list;
   }
 };
@@ -687,4 +707,691 @@ TEST_CASE("d3d12: a window draws and presents through Direct3D 12, and keeps doi
     MESSAGE("render ms: median " << seen.render_ms[seen.render_ms.size() / 2] << ", worst " << seen.render_ms.back());
   CHECK(seen.sizes.size() >= 3);
   CHECK(seen.frames > seen.before_restore);
+}
+
+// ---- a device the program lends (G108), and textures of the program's own on it (G107).
+
+namespace
+{
+// A COM reference the test owns.
+template <typename Interface>
+class ref_t
+{
+public:
+  ref_t() = default;
+  ref_t(const ref_t &) = delete;
+  ref_t &operator=(const ref_t &) = delete;
+  ref_t(ref_t &&other) noexcept
+    : _p(std::exchange(other._p, nullptr))
+  {
+  }
+  ref_t &operator=(ref_t &&other) noexcept
+  {
+    std::swap(_p, other._p);
+    return *this;
+  }
+  ~ref_t()
+  {
+    if (_p)
+      _p->Release();
+  }
+  void **put()
+  {
+    return reinterpret_cast<void **>(&_p);
+  }
+  Interface *get() const
+  {
+    return _p;
+  }
+  Interface *operator->() const
+  {
+    return _p;
+  }
+  explicit operator bool() const
+  {
+    return _p != nullptr;
+  }
+
+private:
+  Interface *_p = nullptr;
+};
+
+// How many references `object` has.
+template <typename Interface>
+ULONG references(Interface *object)
+{
+  object->AddRef();
+  return object->Release();
+}
+
+// A device and a direct queue the test makes, as a program would, and what it needs to upload.
+struct gpu_t
+{
+  ref_t<ID3D12Device> device;
+  ref_t<ID3D12CommandQueue> queue;
+  ref_t<ID3D12CommandAllocator> allocator;
+  ref_t<ID3D12GraphicsCommandList> list;
+  ref_t<ID3D12Fence> fence;
+  UINT64 value = 0;
+  HANDLE event = nullptr;
+  bool warp = false;
+
+  gpu_t() = default;
+  gpu_t(const gpu_t &) = delete;
+  gpu_t &operator=(const gpu_t &) = delete;
+  ~gpu_t()
+  {
+    if (queue && fence)
+      wait();
+    if (event)
+      CloseHandle(event);
+  }
+  [[nodiscard]] ui::d3d12_device_t lent() const
+  {
+    return {device.get(), queue.get()};
+  }
+  void wait()
+  {
+    queue->Signal(fence.get(), ++value);
+    if (fence->GetCompletedValue() < value)
+    {
+      fence->SetEventOnCompletion(value, event);
+      WaitForSingleObject(event, INFINITE);
+    }
+  }
+};
+
+// The hardware adapter the renderer would pick, or WARP. Null with `why` where there is none.
+std::unique_ptr<gpu_t> make_gpu(bool warp, std::string &why)
+{
+  const HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+  const HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+  if (!d3d12 || !dxgi)
+  {
+    why = "no d3d12.dll or dxgi.dll";
+    return nullptr;
+  }
+  const auto create_device = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(reinterpret_cast<void (*)()>(GetProcAddress(d3d12, "D3D12CreateDevice")));
+  const auto debug_interface = reinterpret_cast<PFN_D3D12_GET_DEBUG_INTERFACE>(reinterpret_cast<void (*)()>(GetProcAddress(d3d12, "D3D12GetDebugInterface")));
+  using create_factory_t = HRESULT(WINAPI *)(UINT, REFIID, void **);
+  const auto create_factory = reinterpret_cast<create_factory_t>(reinterpret_cast<void (*)()>(GetProcAddress(dxgi, "CreateDXGIFactory2")));
+  if (!create_device || !create_factory)
+  {
+    why = "no D3D12CreateDevice or CreateDXGIFactory2";
+    return nullptr;
+  }
+  // A program turns the debug layer on before its first device, as the renderer does for its own.
+  const char *debug = std::getenv("VUI_D3D12_DEBUG");
+  if (debug && debug[0] == '1' && debug_interface)
+  {
+    ref_t<ID3D12Debug> layer;
+    if (SUCCEEDED(debug_interface(__uuidof(ID3D12Debug), layer.put())))
+      layer->EnableDebugLayer();
+  }
+  ref_t<IDXGIFactory6> factory;
+  if (FAILED(create_factory(0, __uuidof(IDXGIFactory6), factory.put())))
+  {
+    why = "no DXGI 1.6 factory";
+    return nullptr;
+  }
+  auto gpu = std::make_unique<gpu_t>();
+  if (warp)
+  {
+    ref_t<IDXGIAdapter1> adapter;
+    if (SUCCEEDED(factory->EnumWarpAdapter(__uuidof(IDXGIAdapter1), adapter.put())))
+      create_device(adapter.get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), gpu->device.put());
+    gpu->warp = true;
+  }
+  else
+  {
+    for (UINT i = 0; !gpu->device; ++i)
+    {
+      ref_t<IDXGIAdapter1> adapter;
+      if (FAILED(factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), adapter.put())))
+        break;
+      DXGI_ADAPTER_DESC1 description{};
+      adapter->GetDesc1(&description);
+      if (!(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+        create_device(adapter.get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), gpu->device.put());
+    }
+  }
+  if (!gpu->device)
+  {
+    why = warp ? "WARP makes no Direct3D 12 device" : "no hardware adapter makes a Direct3D 12 device";
+    return nullptr;
+  }
+  D3D12_COMMAND_QUEUE_DESC queue{};
+  queue.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  if (FAILED(gpu->device->CreateCommandQueue(&queue, __uuidof(ID3D12CommandQueue), gpu->queue.put())) ||
+      FAILED(gpu->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), gpu->allocator.put())) ||
+      FAILED(gpu->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu->allocator.get(), nullptr, __uuidof(ID3D12GraphicsCommandList), gpu->list.put())) ||
+      FAILED(gpu->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), gpu->fence.put())))
+  {
+    why = "the queue, command list or fence could not be made";
+    return nullptr;
+  }
+  gpu->list->Close();
+  gpu->event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  return gpu;
+}
+
+// The test's device, on hardware where there is any, else WARP; null with a message where neither is.
+std::unique_ptr<gpu_t> test_gpu()
+{
+  std::string why;
+  auto gpu = make_gpu(false, why);
+  if (!gpu)
+    gpu = make_gpu(true, why);
+  if (!gpu)
+    MESSAGE("no Direct3D 12 device here, skipped: " << why);
+  return gpu;
+}
+
+using texel_t = std::array<std::uint8_t, 4>;
+// Four distinct texels, top left, top right, bottom left, bottom right; the last half transparent
+// and valid as premultiplied colour too.
+constexpr std::array<texel_t, 4> texels{{{200, 40, 40, 255}, {40, 200, 90, 255}, {60, 90, 220, 255}, {100, 50, 120, 128}}};
+
+// A 2x2 texture holding `colours`, uploaded and left in PIXEL_SHADER_RESOURCE, as the renderer
+// expects a program to keep it.
+ref_t<ID3D12Resource> make_texture(gpu_t &gpu, DXGI_FORMAT format, const std::array<texel_t, 4> &colours = texels)
+{
+  ref_t<ID3D12Resource> texture;
+  D3D12_HEAP_PROPERTIES heap{};
+  heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  D3D12_RESOURCE_DESC desc{};
+  desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  desc.Width = 2;
+  desc.Height = 2;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = format;
+  desc.SampleDesc.Count = 1;
+  REQUIRE(SUCCEEDED(gpu.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), texture.put())));
+  constexpr UINT pitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+  ref_t<ID3D12Resource> upload;
+  heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC buffer{};
+  buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  buffer.Width = pitch * 2;
+  buffer.Height = 1;
+  buffer.DepthOrArraySize = 1;
+  buffer.MipLevels = 1;
+  buffer.SampleDesc.Count = 1;
+  buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  REQUIRE(SUCCEEDED(gpu.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), upload.put())));
+  std::uint8_t *mapped = nullptr;
+  REQUIRE(SUCCEEDED(upload->Map(0, nullptr, reinterpret_cast<void **>(&mapped))));
+  for (std::size_t i = 0; i < 4; ++i)
+    std::memcpy(mapped + (i / 2) * pitch + (i % 2) * 4, colours[i].data(), 4);
+  upload->Unmap(0, nullptr);
+  gpu.allocator->Reset();
+  gpu.list->Reset(gpu.allocator.get(), nullptr);
+  D3D12_TEXTURE_COPY_LOCATION to{};
+  to.pResource = texture.get();
+  to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  D3D12_TEXTURE_COPY_LOCATION from{};
+  from.pResource = upload.get();
+  from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  from.PlacedFootprint.Footprint = {format, 2, 2, 1, pitch};
+  gpu.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+  D3D12_RESOURCE_BARRIER barrier{};
+  barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barrier.Transition.pResource = texture.get();
+  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+  barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  gpu.list->ResourceBarrier(1, &barrier);
+  REQUIRE(SUCCEEDED(gpu.list->Close()));
+  ID3D12CommandList *lists[] = {gpu.list.get()};
+  gpu.queue->ExecuteCommandLists(1, lists);
+  gpu.wait();
+  return texture;
+}
+
+// A texture prim, as texture_prim in ui.cpp makes it.
+ui::prim_t texture_prim(float x, float y, float width, float height, const ui::native_texture_t &texture, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+{
+  ui::prim_t p;
+  p.kind = ui::prim_kind_t::texture;
+  p.x = x;
+  p.y = y;
+  p.width = width;
+  p.height = height;
+  p.radii[0] = source.x;
+  p.radii[1] = source.y;
+  p.radii[2] = source.width;
+  p.radii[3] = source.height;
+  p.border_width = radius;
+  p.fill = {1, 1, 1, opacity};
+  p.border_color = {float(texture.alpha), texture.encoded ? 1.0f : 0.0f, 0, 0};
+  return p;
+}
+
+// A run of the one prim `prim` that shows textures[`texture`].
+ui::run_t texture_run(std::uint32_t prim, std::uint32_t texture)
+{
+  ui::run_t run{prim, 1, 0, 0};
+  run.texture = texture + 1;
+  return run;
+}
+
+// Adds a 100x100 texture prim at (x, y) in its own run, showing `texture`.
+void add_texture(scene_t &s, float x, float y, const ui::native_texture_t &texture, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+{
+  s.textures.push_back(texture);
+  s.prims.push_back(texture_prim(x, y, 100, 100, texture, source, radius, opacity));
+  s.runs.push_back(texture_run(std::uint32_t(s.prims.size() - 1), std::uint32_t(s.textures.size() - 1)));
+}
+
+scene_t texture_scene(vui::extent_t logical, ui::color_t background)
+{
+  scene_t s;
+  s.name = "texture";
+  s.logical = logical;
+  s.scale = 1;
+  s.background = background;
+  return s;
+}
+
+float linear(std::uint8_t c)
+{
+  const float v = float(c) / 255.0f;
+  return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+std::array<int, 4> opaque(const texel_t &t)
+{
+  return {t[0], t[1], t[2], 255};
+}
+
+// A 100x100 prim at (x, y) of a 2x2 texture: points within a pixel of each quadrant's centre whose
+// samples are clamped to the texel's own centre, so they read it alone, unfiltered.
+std::array<std::array<int, 2>, 4> quadrants(int x, int y)
+{
+  return {{{x + 24, y + 24}, {x + 75, y + 24}, {x + 24, y + 75}, {x + 75, y + 75}}};
+}
+
+std::optional<ui::detail::offscreen_image_t> render_lent(const scene_t &s, gpu_t &gpu)
+{
+  std::string why;
+  const auto lent = gpu.lent();
+  auto image = ui::detail::render_offscreen_d3d12(s.list(), why, &lent);
+  if (!image)
+    FAIL_CHECK("the lent device did not draw: " << why);
+  return image;
+}
+} // namespace
+
+TEST_CASE("d3d12: a texture of the program's own is drawn texel for texel, encoded UNORM or sRGB")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto unorm = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  const auto srgb = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+  const auto as_unorm = ui::d3d12_texture(unorm.get());
+  const auto as_srgb = ui::d3d12_texture(srgb.get());
+  REQUIRE(as_unorm);
+  REQUIRE(as_srgb);
+  CHECK(as_unorm.api == ui::render_api_t::d3d12);
+  CHECK(as_unorm.encoded);
+  CHECK_FALSE(as_srgb.encoded);
+  auto s = texture_scene({200, 100}, black);
+  add_texture(s, 0, 0, as_unorm);
+  add_texture(s, 100, 0, as_srgb);
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  MESSAGE("rendered on " << image->device);
+  CHECK(image->device.ends_with("(the program's device)"));
+  for (int x : {0, 100})
+  {
+    const auto points = quadrants(x, 0);
+    for (std::size_t i = 0; i < 4; ++i)
+      CHECK_MESSAGE(matches(pixel(*image, points[i][0], points[i][1]), opaque(texels[i])), (x == 0 ? "UNORM" : "sRGB") << " texel " << i);
+  }
+}
+
+TEST_CASE("d3d12: a program's texture's alpha is read as opaque, straight or premultiplied")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  auto as_opaque = ui::d3d12_texture(texture.get());
+  auto as_straight = as_opaque;
+  as_straight.alpha = ui::texture_alpha_t::straight;
+  auto as_premultiplied = as_opaque;
+  as_premultiplied.alpha = ui::texture_alpha_t::premultiplied;
+  // The same texture three times in one frame, each in its own table.
+  auto s = texture_scene({300, 100}, white);
+  add_texture(s, 0, 0, as_opaque);
+  add_texture(s, 100, 0, as_straight);
+  add_texture(s, 200, 0, as_premultiplied);
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  // Over white, in linear light: straight is colour times alpha, premultiplied is the colour as
+  // stored, which already is; both decoded from sRGB first, premultiplied with alpha taken out.
+  const auto &t = texels[3];
+  const float a = float(t[3]) / 255.0f;
+  std::array<int, 4> straight{0, 0, 0, 255};
+  std::array<int, 4> premultiplied{0, 0, 0, 255};
+  for (std::size_t c = 0; c < 3; ++c)
+  {
+    straight[c] = srgb_byte(linear(t[c]) * a + (1 - a));
+    const float unmultiplied = float(t[c]) / 255.0f / a;
+    const float decoded = unmultiplied <= 0.04045f ? unmultiplied / 12.92f : std::pow((unmultiplied + 0.055f) / 1.055f, 2.4f);
+    premultiplied[c] = srgb_byte(decoded * a + (1 - a));
+  }
+  CHECK(matches(pixel(*image, 75, 75), opaque(t)));
+  CHECK(matches(pixel(*image, 175, 75), straight));
+  CHECK(matches(pixel(*image, 275, 75), premultiplied));
+  // An opaque texel is itself whichever way alpha is read.
+  CHECK(matches(pixel(*image, 124, 24), opaque(texels[0])));
+  CHECK(matches(pixel(*image, 224, 24), opaque(texels[0])));
+  MESSAGE("straight " << straight[0] << " " << straight[1] << " " << straight[2] << ", premultiplied " << premultiplied[0] << " " << premultiplied[1] << " " << premultiplied[2]);
+}
+
+TEST_CASE("d3d12: a part of a program's texture is shown, turned over for a negative height")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  const auto shown = ui::d3d12_texture(texture.get());
+  auto s = texture_scene({200, 100}, black);
+  add_texture(s, 0, 0, shown, {0.5f, 0, 0.5f, 1});
+  add_texture(s, 100, 0, shown, {0.5f, 1, 0.5f, -1});
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  // The right half only: the right texels across the whole width.
+  const auto right = quadrants(0, 0);
+  CHECK(matches(pixel(*image, right[0][0], right[0][1]), opaque(texels[1])));
+  CHECK(matches(pixel(*image, right[1][0], right[1][1]), opaque(texels[1])));
+  CHECK(matches(pixel(*image, right[2][0], right[2][1]), opaque(texels[3])));
+  CHECK(matches(pixel(*image, right[3][0], right[3][1]), opaque(texels[3])));
+  // Turned over: the bottom row on top.
+  const auto over = quadrants(100, 0);
+  CHECK(matches(pixel(*image, over[0][0], over[0][1]), opaque(texels[3])));
+  CHECK(matches(pixel(*image, over[1][0], over[1][1]), opaque(texels[3])));
+  CHECK(matches(pixel(*image, over[2][0], over[2][1]), opaque(texels[1])));
+  CHECK(matches(pixel(*image, over[3][0], over[3][1]), opaque(texels[1])));
+}
+
+TEST_CASE("d3d12: a program's texture is rounded and faded as asked")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  const auto shown = ui::d3d12_texture(texture.get());
+  auto s = texture_scene({200, 100}, black);
+  add_texture(s, 0, 0, shown, {}, 20);
+  add_texture(s, 100, 0, shown, {}, 0, 0.5f);
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  CHECK(matches(pixel(*image, 0, 0), {0, 0, 0, 255}));
+  CHECK(matches(pixel(*image, 99, 99), {0, 0, 0, 255}));
+  CHECK(matches(pixel(*image, 24, 24), opaque(texels[0])));
+  // Past the corner, the top edge is inside.
+  CHECK(matches(pixel(*image, 24, 1), opaque(texels[0])));
+  // Half of it over black, in linear light.
+  const auto &t = texels[0];
+  CHECK(matches(pixel(*image, 124, 24), {srgb_byte(linear(t[0]) * 0.5f), srgb_byte(linear(t[1]) * 0.5f), srgb_byte(linear(t[2]) * 0.5f), 255}));
+}
+
+TEST_CASE("d3d12: runs before and after a program's texture are drawn under and over it")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  auto s = texture_scene({100, 120}, white);
+  s.prims.push_back(shape(0, 90, 100, 30, green));
+  s.runs.push_back({0, 1, 0, 0});
+  add_texture(s, 0, 0, ui::d3d12_texture(texture.get()));
+  s.prims.push_back(shape(60, 60, 20, 20, blue));
+  s.runs.push_back({2, 1, 0, 0});
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  CHECK(matches(pixel(*image, 50, 110), {0, 255, 0, 255}));
+  CHECK(matches(pixel(*image, 24, 95), opaque(texels[2])));
+  CHECK(matches(pixel(*image, 70, 70), {0, 0, 255, 255}));
+  CHECK(matches(pixel(*image, 24, 24), opaque(texels[0])));
+}
+
+TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  // Tagged for Direct3D 11: the handle would do, but the tag says it is not ours.
+  auto tagged = ui::d3d12_texture(texture.get());
+  tagged.api = ui::render_api_t::d3d11;
+  {
+    auto s = texture_scene({100, 100}, black);
+    add_texture(s, 0, 0, tagged);
+    auto image = render_lent(s, *gpu);
+    if (!image)
+      return;
+    CHECK(matches(pixel(*image, 24, 24), {0, 0, 0, 255}));
+  }
+  CHECK(ui::d3d12_texture(nullptr).handle == nullptr);
+
+  // Another device. Direct3D 12 has one device for an adapter, so it is WARP's where the test's is
+  // the hardware's; with only WARP there is no other.
+  if (gpu->warp)
+  {
+    MESSAGE("only WARP here: no other device to make a texture on, skipped");
+    return;
+  }
+  std::string why;
+  auto other = make_gpu(true, why);
+  if (!other)
+  {
+    MESSAGE("no WARP device for another device's texture, skipped: " << why);
+    return;
+  }
+  const auto foreign = make_texture(*other, DXGI_FORMAT_R8G8B8A8_UNORM);
+  auto s = texture_scene({200, 100}, black);
+  add_texture(s, 0, 0, ui::d3d12_texture(foreign.get()));
+  add_texture(s, 100, 0, ui::d3d12_texture(texture.get()));
+  auto image = render_lent(s, *gpu);
+  if (!image)
+    return;
+  CHECK(matches(pixel(*image, 24, 24), {0, 0, 0, 255}));
+  CHECK(matches(pixel(*image, 124, 24), opaque(texels[0])));
+
+  // Drawn on the renderer's own device, which is the hardware's: WARP's texture is not drawn, and
+  // nothing fails.
+  auto own = texture_scene({100, 100}, black);
+  add_texture(own, 0, 0, ui::d3d12_texture(foreign.get()));
+  auto unlent = ui::detail::render_offscreen_d3d12(own.list(), why);
+  REQUIRE_MESSAGE(unlent, why);
+  CHECK_FALSE(unlent->device.ends_with("(the program's device)"));
+  CHECK(matches(pixel(*unlent, 24, 24), {0, 0, 0, 255}));
+}
+
+TEST_CASE("d3d12: frames show different textures, many in one frame, and let go of them after")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const std::array<texel_t, 4> reds{{{255, 0, 0, 255}, {255, 0, 0, 255}, {255, 0, 0, 255}, {255, 0, 0, 255}}};
+  const auto first = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM, reds);
+  const auto second = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  const ULONG first_before = references(first.get());
+  const ULONG second_before = references(second.get());
+  {
+    // One frame shows the first texture; the next the second, twelve times, more than the
+    // renderer has tables for at first.
+    auto one = texture_scene({400, 300}, black);
+    add_texture(one, 0, 0, ui::d3d12_texture(first.get()));
+    auto two = texture_scene({400, 300}, black);
+    const auto shown = ui::d3d12_texture(second.get());
+    for (int i = 0; i < 12; ++i)
+      add_texture(two, float(i % 4) * 100, float(i / 4) * 100, shown);
+    const std::vector<ui::display_list_t> lists{one.list(), two.list()};
+    std::string why;
+    const auto lent = gpu->lent();
+    auto image = ui::detail::render_offscreen_d3d12(lists, why, &lent);
+    REQUIRE_MESSAGE(image, why);
+    for (int i = 0; i < 12; ++i)
+    {
+      const auto points = quadrants((i % 4) * 100, (i / 4) * 100);
+      for (std::size_t q = 0; q < 4; ++q)
+        CHECK_MESSAGE(matches(pixel(*image, points[q][0], points[q][1]), opaque(texels[q])), "copy " << i << " texel " << q);
+    }
+  }
+  // The renderer and the views are gone: no reference of theirs is left.
+  CHECK(references(first.get()) == first_before);
+  CHECK(references(second.get()) == second_before);
+}
+
+namespace
+{
+vio::task_t<void> settle(vio::event_loop_t &loop, const std::function<bool()> &done)
+{
+  for (int i = 0; i < 200 && !done(); ++i)
+    (void)co_await vio::sleep(loop, 10ms);
+}
+
+struct lent_seen_t
+{
+  std::vector<std::string> reports;
+  int frames = 0;
+  ULONG device_references = 0;
+  std::size_t textures = 0;
+};
+
+// A window drawn on `gpu`'s device and queue, with `api` left at automatic, resized a few times so
+// that it draws a few frames.
+template <typename View>
+void run_lent_window(gpu_t &gpu, View &root, lent_seen_t &seen)
+{
+  REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, gpu_t &gpu, View &root, lent_seen_t &seen) -> vio::task_t<void>
+               {
+                 auto display = vui::display_t::open(loop);
+                 REQUIRE(display.has_value());
+                 {
+                   auto window = vui::window_t::create(*display, {.title = "d3d12, lent", .size = {240, 160}});
+                   REQUIRE(window.has_value());
+                   ui::run_config_t config;
+                   config.d3d12_device = gpu.lent();
+                   config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+                   config.on_display_list = [&seen](const ui::display_list_t &list) { seen.textures = std::max(seen.textures, list.textures.size()); };
+                   config.on_stats = [&seen, &gpu](const ui::frame_stats_t &stats)
+                   {
+                     if (stats.prims > 0)
+                     {
+                       ++seen.frames;
+                       seen.device_references = references(gpu.device.get());
+                     }
+                   };
+                   auto running = ui::run(*window, root, std::move(config));
+                   co_await settle(loop, [&] { return seen.frames >= 1; });
+                   for (int step = 1; step <= 3; ++step)
+                   {
+                     const int before = seen.frames;
+                     (void)window->set_size({240 + step * 30, 160 + step * 20});
+                     co_await settle(loop, [&] { return seen.frames > before; });
+                   }
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, gpu, root, seen));
+}
+
+struct texture_view_t
+{
+  ui::native_texture_t texture;
+  ui::node_t view() const
+  {
+    return ui::column_t{.gap = 4,
+                        .children = {
+                          ui::box_t{.size = {60, 20}, .color = red, .radius = 4},
+                          ui::texture_t{.size = {64, 64}, .texture = texture, .radius = 6},
+                        }};
+  }
+};
+} // namespace
+
+// A program that draws with Direct3D 12 lends its device and queue (G108) and leaves the API open:
+// the window draws on them, and they are the program's alone again afterwards.
+TEST_CASE("d3d12: a window draws on a device and queue the program lends, and gives them back")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const ULONG device_before = references(gpu->device.get());
+  const ULONG queue_before = references(gpu->queue.get());
+  boxes_t root;
+  lent_seen_t seen;
+  run_lent_window(*gpu, root, seen);
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front());
+  // Automatic with a lent Direct3D 12 device is Direct3D 12.
+  CHECK(seen.reports.front().starts_with("d3d12: "));
+  CHECK(seen.reports.front().ends_with("(the program's device)"));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.frames >= 1);
+  CHECK(seen.device_references > device_before);
+  // What the renderer made is released, and the device and queue still work for the program.
+  CHECK(references(gpu->device.get()) == device_before);
+  CHECK(references(gpu->queue.get()) == queue_before);
+  CHECK(gpu->device->GetDeviceRemovedReason() == S_OK);
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  CHECK(texture);
+}
+
+TEST_CASE("d3d12: a lent device and queue that will not do are refused with a reason")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  std::string why;
+  const ui::d3d12_device_t no_queue{gpu->device.get(), nullptr};
+  CHECK_FALSE(ui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &no_queue));
+  CHECK(why == "d3d12_device_t has no queue");
+  ref_t<ID3D12CommandQueue> copy;
+  D3D12_COMMAND_QUEUE_DESC desc{};
+  desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+  REQUIRE(SUCCEEDED(gpu->device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), copy.put())));
+  const ui::d3d12_device_t copy_queue{gpu->device.get(), copy.get()};
+  CHECK_FALSE(ui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &copy_queue));
+  CHECK(why == "the program's queue is not a direct queue");
+}
+
+// A texture_t in a real view on the lent device, drawn for a few frames. Run with VUI_D3D12_DEBUG=1
+// the debug layer says nothing about it.
+TEST_CASE("d3d12: a window shows a texture_t of the program's own on the lent device")
+{
+  auto gpu = test_gpu();
+  if (!gpu)
+    return;
+  const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
+  const ULONG before = references(texture.get());
+  {
+    texture_view_t root{ui::d3d12_texture(texture.get())};
+    lent_seen_t seen;
+    run_lent_window(*gpu, root, seen);
+    REQUIRE(!seen.reports.empty());
+    CHECK(seen.reports.front().starts_with("d3d12: "));
+    CHECK(seen.reports.size() == 1);
+    CHECK(seen.frames >= 4);
+    CHECK(seen.textures == 1);
+  }
+  // The renderer held it only while frames that drew it were in flight.
+  CHECK(references(texture.get()) == before);
+  CHECK(gpu->device->GetDeviceRemovedReason() == S_OK);
 }

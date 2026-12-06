@@ -65,8 +65,9 @@ vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, 
 #if defined(_WIN32)
 // Direct3D 11 through a flip-model DXGI swap chain, on hardware or else WARP (G92).
 std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, const std::optional<d3d11_device_t> &shared, std::string &why);
-// Direct3D 12 the same way, with one frame queued (G93).
-std::unique_ptr<renderer_t> make_d3d12_renderer(window_t &window, std::string &why);
+// Direct3D 12 the same way, with one frame queued (G93), on the program's device and queue when it
+// lends them (G108).
+std::unique_ptr<renderer_t> make_d3d12_renderer(window_t &window, const std::optional<d3d12_device_t> &shared, std::string &why);
 #endif
 
 // For tests: draw display lists in order into an image with no window, through one pipeline as a
@@ -96,8 +97,13 @@ inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_lis
 {
   return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why, shared);
 }
-// The same through Direct3D 12, on a hardware adapter or else WARP.
-std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why);
+// The same through Direct3D 12, on a hardware adapter or else WARP. With `shared` it draws on that
+// device and queue, as a program's lent ones, so a list can show textures made on it (G107, G108).
+std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why, const d3d12_device_t *shared = nullptr);
+inline std::optional<offscreen_image_t> render_offscreen_d3d12(const display_list_t &list, std::string &why, const d3d12_device_t *shared = nullptr)
+{
+  return render_offscreen_d3d12(std::span<const display_list_t>(&list, 1), why, shared);
+}
 #endif
 #if defined(__APPLE__)
 // The same through the Metal renderer's pipeline, on the system's default Metal device, or on

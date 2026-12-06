@@ -210,15 +210,28 @@ bool lost(HRESULT result)
   return result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET || result == DXGI_ERROR_DEVICE_HUNG || result == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
 }
 
-// ---- one device and its queue, on a hardware adapter or else WARP.
+// The object's identity, which is what two interface pointers are compared by.
+com_t<IUnknown> identity(IUnknown *object)
+{
+  com_t<IUnknown> out;
+  if (object)
+    object->QueryInterface(__uuidof(IUnknown), out.put_void());
+  return out;
+}
+
+// ---- one device and its queue, on a hardware adapter or else WARP, or the program's (G108).
 struct device_t
 {
   com_t<IDXGIFactory4> factory;
   com_t<ID3D12Device> device;
   com_t<ID3D12CommandQueue> queue;
   com_t<ID3D12InfoQueue> messages;
+  // What a texture's GetDevice is compared with (G107).
+  com_t<IUnknown> self;
   std::string name;
   bool warp = false;
+  // The program's device and queue: only what the renderer made on them is the renderer's to undo.
+  bool borrowed = false;
 
   // What the debug layer said since last asked, to stderr: there is nowhere else to show it.
   void report_messages() const
@@ -232,14 +245,16 @@ struct device_t
       messages->GetMessage(i, nullptr, &bytes);
       std::vector<std::byte> storage(bytes);
       auto *message = reinterpret_cast<D3D12_MESSAGE *>(storage.data());
-      if (SUCCEEDED(messages->GetMessage(i, message, &bytes)) && message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING)
+      // The program's device keeps the program's filter, so the clear value is passed over here.
+      if (SUCCEEDED(messages->GetMessage(i, message, &bytes)) && message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING &&
+          message->ID != D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE)
         std::fprintf(stderr, "d3d12 debug: %.*s\n", int(message->DescriptionByteLength), message->pDescription);
     }
     messages->ClearStoredMessages();
   }
 };
 
-bool create_device(device_t &d, std::string &why)
+bool create_factory(device_t &d, bool debug, std::string &why)
 {
   const auto &api = load_api();
   if (api.missing)
@@ -247,13 +262,80 @@ bool create_device(device_t &d, std::string &why)
     why = api.missing;
     return false;
   }
-  const bool debug = debug_layer();
   if (FAILED(api.create_factory(debug ? DXGI_CREATE_FACTORY_DEBUG : 0, __uuidof(IDXGIFactory4), d.factory.put_void())) &&
       FAILED(api.create_factory(0, __uuidof(IDXGIFactory4), d.factory.put_void())))
   {
     why = "CreateDXGIFactory2 failed";
     return false;
   }
+  return true;
+}
+
+// The program's device and its direct queue (G108), held for as long as the renderer lives. The
+// swap chain goes on that queue and frames are submitted to it, so they run after what the program
+// submitted before them.
+bool borrow_device(device_t &d, const d3d12_device_t &shared, std::string &why)
+{
+  auto *device = static_cast<ID3D12Device *>(shared.device);
+  auto *queue = static_cast<ID3D12CommandQueue *>(shared.queue);
+  if (!device || !queue)
+  {
+    why = !device ? "d3d12_device_t has no device" : "d3d12_device_t has no queue";
+    return false;
+  }
+  // Every Direct3D 12 device is at 11_0 or above today; asked anyway, as the shader needs it.
+  const D3D_FEATURE_LEVEL wanted[] = {D3D_FEATURE_LEVEL_11_0};
+  D3D12_FEATURE_DATA_FEATURE_LEVELS levels{};
+  levels.NumFeatureLevels = 1;
+  levels.pFeatureLevelsRequested = wanted;
+  if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &levels, sizeof(levels))) || levels.MaxSupportedFeatureLevel < D3D_FEATURE_LEVEL_11_0)
+  {
+    why = "the program's device is below feature level 11_0";
+    return false;
+  }
+  if (queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
+  {
+    why = "the program's queue is not a direct queue";
+    return false;
+  }
+  com_t<ID3D12Device> owner;
+  if (FAILED(queue->GetDevice(__uuidof(ID3D12Device), owner.put_void())) || identity(owner.get()).get() != identity(device).get())
+  {
+    why = "the program's queue is not on its device";
+    return false;
+  }
+  // The debug layer is not turned on here: turned on after a device exists, it removes that device.
+  // It is the program's to turn on; its messages are read when VUI_D3D12_DEBUG asks for them too.
+  com_t<ID3D12InfoQueue> messages;
+  device->QueryInterface(__uuidof(ID3D12InfoQueue), messages.put_void());
+  const bool debug = messages && env_flag("VUI_D3D12_DEBUG");
+  if (!create_factory(d, debug, why))
+    return false;
+  device->AddRef();
+  *d.device.put() = device;
+  queue->AddRef();
+  *d.queue.put() = queue;
+  d.self = identity(device);
+  d.borrowed = true;
+  com_t<IDXGIAdapter1> adapter;
+  if (SUCCEEDED(d.factory->EnumAdapterByLuid(device->GetAdapterLuid(), __uuidof(IDXGIAdapter1), adapter.put_void())))
+  {
+    DXGI_ADAPTER_DESC1 description{};
+    adapter->GetDesc1(&description);
+    d.name = narrow(description.Description);
+    d.warp = (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+  }
+  if (debug)
+    d.messages = std::move(messages);
+  return true;
+}
+
+bool create_device(device_t &d, std::string &why)
+{
+  const auto &api = load_api();
+  const bool debug = debug_layer();
+  if (!create_factory(d, debug, why))
+    return false;
   auto try_adapter = [&](IDXGIAdapter1 *adapter)
   {
     DXGI_ADAPTER_DESC1 description{};
@@ -299,6 +381,7 @@ bool create_device(device_t &d, std::string &why)
     why = "CreateCommandQueue failed";
     return false;
   }
+  d.self = identity(d.device.get());
   if (debug)
   {
     d.messages = d.device.as<ID3D12InfoQueue>();
@@ -444,9 +527,11 @@ public:
   pipeline_t(const pipeline_t &) = delete;
   pipeline_t &operator=(const pipeline_t &) = delete;
 
-  bool create(DXGI_FORMAT target_format, fence_t &fence, std::string &why)
+  // `frames` is how many frames can be in flight at once, each recorded with its own index.
+  bool create(DXGI_FORMAT target_format, fence_t &fence, UINT frames, std::string &why)
   {
     _fence = &fence;
+    _held.resize(frames);
     // The push block as root constants, which both stages read (b0); the two atlases (t0, t1) in
     // one table; the bilinear clamping sampler images are read with (s0), static, as Vulkan's is
     // fixed at creation.
@@ -532,21 +617,17 @@ public:
       return false;
     }
 
-    D3D12_DESCRIPTOR_HEAP_DESC heap{};
-    heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heap.NumDescriptors = 2;
-    heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    if (FAILED(_d.device->CreateDescriptorHeap(&heap, __uuidof(ID3D12DescriptorHeap), _descriptors.put_void())))
-    {
-      why = "the atlas descriptors could not be made";
-      return false;
-    }
     _descriptor_size = _d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     _coverage.format = DXGI_FORMAT_R8_UNORM;
     _coverage.slot = 0;
     _images.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     _images.slot = 1;
     _target_format = target_format;
+    if (!make_heap(initial_pairs))
+    {
+      why = "the atlas descriptors could not be made";
+      return false;
+    }
     return true;
   }
 
@@ -576,11 +657,14 @@ public:
   }
 
   // Record one frame into `target`, which is in RENDER_TARGET: the atlases' changes, a clear, then
-  // one instanced draw per run with the run's origin as root constants.
-  bool record(ID3D12GraphicsCommandList *cmd, D3D12_CPU_DESCRIPTOR_HANDLE target, extent_t extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list)
+  // one instanced draw per run with the run's origin as root constants. `frame` is the frame slot,
+  // whose last use the caller has waited for: its descriptors and what it held are free again.
+  bool record(ID3D12GraphicsCommandList *cmd, UINT frame, D3D12_CPU_DESCRIPTOR_HANDLE target, extent_t extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list)
   {
+    _held[frame].clear();
     if (!prepare_atlases(cmd, staging, list))
       return false;
+    const auto tables = texture_tables(frame, list);
     const bool encode_srgb = _target_format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB && _target_format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     const auto &bg = list.background;
     const float clear[4] = {encode_srgb ? bg.r : to_linear(bg.r), encode_srgb ? bg.g : to_linear(bg.g), encode_srgb ? bg.b : to_linear(bg.b), bg.a};
@@ -591,7 +675,9 @@ public:
     cmd->SetGraphicsRootSignature(_signature.get());
     ID3D12DescriptorHeap *heaps[] = {_descriptors.get()};
     cmd->SetDescriptorHeaps(1, heaps);
-    cmd->SetGraphicsRootDescriptorTable(1, _descriptors->GetGPUDescriptorHandleForHeapStart());
+    const D3D12_GPU_DESCRIPTOR_HANDLE atlases = _descriptors->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE table = atlases;
+    cmd->SetGraphicsRootDescriptorTable(1, table);
     cmd->SetPipelineState(_pipeline.get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     D3D12_VERTEX_BUFFER_VIEW vertices{};
@@ -610,16 +696,26 @@ public:
     push.target[1] = float(extent.height);
     push.encode_srgb = encode_srgb ? 1.0f : 0.0f;
     D3D12_RECT current = whole;
-    for (const auto &run : list.runs)
+    for (std::size_t i = 0; i < list.runs.size(); ++i)
     {
+      const auto &run = list.runs[i];
       // A clipping box's cut, in pixels and inside the framebuffer (G50), as Vulkan rounds it.
       const float x0 = std::clamp(std::floor(run.clip[0] * push.scale[0]), 0.0f, float(extent.width));
       const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
       const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
       const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-      // A texture of the program's own is not drawn yet (G107).
-      if (x1 <= x0 || y1 <= y0 || run.texture != 0)
+      if (x1 <= x0 || y1 <= y0 || run.count == 0)
         continue;
+      // A texture of the program's own is read through its own table, the glyph atlas and then the
+      // texture (G107); one that is not this renderer's to read has none and is not drawn.
+      const D3D12_GPU_DESCRIPTOR_HANDLE wanted = run.texture != 0 ? tables[i] : atlases;
+      if (wanted.ptr == 0)
+        continue;
+      if (wanted.ptr != table.ptr)
+      {
+        cmd->SetGraphicsRootDescriptorTable(1, wanted);
+        table = wanted;
+      }
       const D3D12_RECT cut{LONG(x0), LONG(y0), LONG(x1), LONG(y1)};
       if (cut.left != current.left || cut.top != current.top || cut.right != current.right || cut.bottom != current.bottom)
       {
@@ -636,6 +732,128 @@ public:
   }
 
 private:
+  // Descriptors (G107). The heap starts with the two atlases, which change only after the GPU is
+  // idled (plan). After them each frame slot has a region of `_pairs` tables, two descriptors each:
+  // the glyph atlas, then a texture of the program's. A slot's region is written only while
+  // recording that slot, after the caller waited on the fence for the slot's last frame, so no
+  // queued frame reads a descriptor that is being written. The heap grows when a frame shows more
+  // textures than it has tables for, the GPU idled first, as for an atlas that grows.
+  static constexpr UINT initial_pairs = 4;
+
+  bool make_heap(UINT pairs)
+  {
+    D3D12_DESCRIPTOR_HEAP_DESC heap{};
+    heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heap.NumDescriptors = 2 + UINT(_held.size()) * 2 * pairs;
+    heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    com_t<ID3D12DescriptorHeap> made;
+    if (FAILED(_d.device->CreateDescriptorHeap(&heap, __uuidof(ID3D12DescriptorHeap), made.put_void())))
+      return false;
+    _descriptors = std::move(made);
+    _pairs = pairs;
+    for (texture_t *t : {&_coverage, &_images})
+    {
+      if (t->resource)
+        write_view(t->resource.get(), t->format, t->slot);
+    }
+    return true;
+  }
+
+  void write_view(ID3D12Resource *resource, DXGI_FORMAT format, UINT index)
+  {
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    auto slot = _descriptors->GetCPUDescriptorHandleForHeapStart();
+    slot.ptr += SIZE_T(index) * _descriptor_size;
+    _d.device->CreateShaderResourceView(resource, &view, slot);
+  }
+
+  // A program's texture that this renderer can read, and the format to read it as.
+  struct shown_t
+  {
+    ID3D12Resource *resource = nullptr;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+  };
+
+  // The texture a run shows, or nothing when it is not this renderer's to draw: one made for
+  // another API, on another device, or that is not a plain 2D texture a shader can sample.
+  [[nodiscard]] shown_t program_texture(const display_list_t &list, const run_t &run) const
+  {
+    if (run.texture == 0 || run.texture > list.textures.size())
+      return {};
+    const auto &texture = list.textures[run.texture - 1];
+    if (texture.api != render_api_t::d3d12 || !texture.handle)
+      return {};
+    auto *resource = static_cast<ID3D12Resource *>(texture.handle);
+    com_t<ID3D12Device> owner;
+    if (FAILED(resource->GetDevice(__uuidof(ID3D12Device), owner.put_void())) || identity(owner.get()).get() != _d.self.get())
+      return {};
+    const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 || (desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
+      return {};
+    // A typeless picture is read as plain UNORM, which is what d3d12_texture took it for.
+    DXGI_FORMAT format = desc.Format;
+    switch (format)
+    {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS: format = DXGI_FORMAT_R8G8B8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS: format = DXGI_FORMAT_B8G8R8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8X8_TYPELESS: format = DXGI_FORMAT_B8G8R8X8_UNORM; break;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS: format = DXGI_FORMAT_R10G10B10A2_UNORM; break;
+    default: break;
+    }
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support{format, {}, {}};
+    D3D12_FEATURE_DATA_FORMAT_INFO info{format, 0};
+    if (FAILED(_d.device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) || !(support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) ||
+        FAILED(_d.device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &info, sizeof(info))) || info.PlaneCount != 1)
+      return {};
+    return {resource, format};
+  }
+
+  // For each run, the table its texture is read through, or a null handle when it shows none this
+  // renderer can draw. The textures shown are held until the slot is recorded again, which is after
+  // the fence said this frame is done.
+  std::vector<D3D12_GPU_DESCRIPTOR_HANDLE> texture_tables(UINT frame, const display_list_t &list)
+  {
+    std::vector<D3D12_GPU_DESCRIPTOR_HANDLE> out(list.runs.size());
+    std::vector<std::pair<std::size_t, shown_t>> shown;
+    for (std::size_t i = 0; i < list.runs.size(); ++i)
+    {
+      if (list.runs[i].texture == 0)
+        continue;
+      if (const auto texture = program_texture(list, list.runs[i]); texture.resource)
+        shown.emplace_back(i, texture);
+    }
+    if (shown.size() > _pairs)
+    {
+      // Up to the largest heap every device has; textures past that, a quarter of a million in a
+      // frame, are not drawn.
+      constexpr UINT largest = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
+      const UINT most = (largest - 2) / (2 * UINT(_held.size()));
+      UINT pairs = _pairs;
+      while (pairs < shown.size() && pairs < most)
+        pairs = std::min(pairs * 2, most);
+      if (pairs != _pairs && _fence->idle(_d.queue.get(), _d.device.get()))
+        make_heap(pairs);
+      if (shown.size() > _pairs)
+        shown.resize(_pairs);
+    }
+    const UINT region = 2 + frame * 2 * _pairs;
+    for (std::size_t k = 0; k < shown.size(); ++k)
+    {
+      const auto [run, texture] = shown[k];
+      const UINT index = region + UINT(2 * k);
+      write_view(_coverage.resource.get(), _coverage.format, index);
+      write_view(texture.resource, texture.format, index + 1);
+      out[run] = _descriptors->GetGPUDescriptorHandleForHeapStart();
+      out[run].ptr += UINT64(index) * _descriptor_size;
+      _held[frame].push_back(list.textures[list.runs[run].texture - 1].keep);
+    }
+    return out;
+  }
+
   // One of the two atlases on the GPU: the glyph atlas (one byte a texel) or the image atlas (four).
   struct texture_t
   {
@@ -761,14 +979,7 @@ private:
     if (FAILED(_d.device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &description, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), t.resource.put_void())))
       return false;
     t.state = D3D12_RESOURCE_STATE_COPY_DEST;
-    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-    view.Format = t.format;
-    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    view.Texture2D.MipLevels = 1;
-    auto slot = _descriptors->GetCPUDescriptorHandleForHeapStart();
-    slot.ptr += SIZE_T(t.slot) * _descriptor_size;
-    _d.device->CreateShaderResourceView(t.resource.get(), &view, slot);
+    write_view(t.resource.get(), t.format, t.slot);
     t.extent = extent;
     return true;
   }
@@ -779,6 +990,10 @@ private:
   com_t<ID3D12PipelineState> _pipeline;
   com_t<ID3D12DescriptorHeap> _descriptors;
   UINT _descriptor_size = 0;
+  // Tables for the program's textures in each frame slot's region of the heap.
+  UINT _pairs = 0;
+  // Per frame slot, the program's textures its last frame showed (native_texture_t::keep).
+  std::vector<std::vector<std::shared_ptr<const void>>> _held;
   DXGI_FORMAT _target_format = DXGI_FORMAT_UNKNOWN;
   texture_t _coverage;
   texture_t _images;
@@ -786,7 +1001,7 @@ private:
 
 std::string describe_device(const device_t &d)
 {
-  return d.name + (d.warp ? " (WARP)" : "");
+  return d.name + (d.warp ? " (WARP)" : "") + (d.borrowed ? " (the program's device)" : "");
 }
 
 // A swap chain larger than any texture cannot be made, and a window across several large monitors
@@ -812,7 +1027,7 @@ public:
       CloseHandle(_latency);
   }
 
-  bool open(window_t &window, std::string &why)
+  bool open(window_t &window, const std::optional<d3d12_device_t> &shared, std::string &why)
   {
     const auto native = window.native();
     if (native.platform != platform_t::win32 || !native.handle)
@@ -821,7 +1036,7 @@ public:
       return false;
     }
     _hwnd = static_cast<HWND>(native.handle);
-    if (!create_device(_d, why))
+    if (!(shared ? borrow_device(_d, *shared, why) : create_device(_d, why)))
       return false;
     if (!_fence.create(_d.device.get()))
     {
@@ -887,7 +1102,7 @@ public:
     }
     _cmd->Close();
     _pipeline = std::make_unique<pipeline_t>(_d);
-    if (!_pipeline->create(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, _fence, why))
+    if (!_pipeline->create(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, _fence, frame_count, why))
       return false;
     if (!take_buffers())
     {
@@ -938,7 +1153,7 @@ public:
     transition(_cmd.get(), buffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     auto target = _targets->GetCPUDescriptorHandleForHeapStart();
     target.ptr += SIZE_T(index) * _target_size;
-    const bool recorded = _pipeline->record(_cmd.get(), target, _extent, frame.prims, frame.staging, list);
+    const bool recorded = _pipeline->record(_cmd.get(), index, target, _extent, frame.prims, frame.staging, list);
     transition(_cmd.get(), buffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     if (FAILED(_cmd->Close()) || !recorded)
       return false;
@@ -1014,17 +1229,18 @@ private:
 };
 } // namespace
 
-std::unique_ptr<renderer_t> make_d3d12_renderer(window_t &window, std::string &why)
+std::unique_ptr<renderer_t> make_d3d12_renderer(window_t &window, const std::optional<d3d12_device_t> &shared, std::string &why)
 {
   auto renderer = std::make_unique<d3d12_renderer_t>();
-  if (!renderer->open(window, why))
+  if (!renderer->open(window, shared, why))
     return nullptr;
   return renderer;
 }
 
 // Render display lists one after another into a texture of our own, through the window's pipeline,
 // and read back the last: what lets the pipeline be tested without a window, and against Vulkan.
-std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why)
+// With `shared` it draws on the program's device and queue, so a list can show its textures (G107).
+std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why, const d3d12_device_t *shared)
 {
   if (lists.empty() || lists.back().framebuffer.width <= 0 || lists.back().framebuffer.height <= 0)
   {
@@ -1047,7 +1263,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
     return std::nullopt;
   }
   device_t d;
-  if (!create_device(d, why))
+  if (!(shared ? borrow_device(d, *shared, why) : create_device(d, why)))
     return std::nullopt;
   fence_t fence;
   if (!fence.create(d.device.get()))
@@ -1057,7 +1273,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
   }
   const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   pipeline_t pipeline(d);
-  if (!pipeline.create(format, fence, why))
+  if (!pipeline.create(format, fence, 1, why))
     return std::nullopt;
 
   const extent_t extent = list.framebuffer;
@@ -1114,7 +1330,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
     const bool last = i + 1 == lists.size();
     allocator->Reset();
     cmd->Reset(allocator.get(), nullptr);
-    if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd.get(), target, extent, prims, staging, lists[i]))
+    if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd.get(), 0, target, extent, prims, staging, lists[i]))
     {
       why = "a frame could not be recorded";
       cmd->Close();
@@ -1156,3 +1372,55 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
   return out;
 }
 } // namespace vui::ui::detail
+
+namespace vui::ui
+{
+namespace
+{
+// Whether sampling `format` gives linear light: an sRGB format, which the sampler decodes, or a
+// float one, which is taken to hold it. Any other holds what a screen is sent. As ui_d3d11.cpp's.
+bool samples_linear(DXGI_FORMAT format) noexcept
+{
+  switch (format)
+  {
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16: return true;
+  default: return false;
+  }
+}
+} // namespace
+
+native_texture_t d3d12_texture(void *resource)
+{
+  native_texture_t out;
+  auto *texture = static_cast<ID3D12Resource *>(resource);
+  if (!texture)
+    return out;
+  // The shader reads a plain 2D texture; anything else is shown as nothing.
+  const D3D12_RESOURCE_DESC desc = texture->GetDesc();
+  if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+    return out;
+  out.api = render_api_t::d3d12;
+  out.handle = texture;
+  out.encoded = !samples_linear(desc.Format);
+  texture->AddRef();
+  out.keep = std::shared_ptr<const void>(texture, [](const void *held) { static_cast<ID3D12Resource *>(const_cast<void *>(held))->Release(); });
+  return out;
+}
+} // namespace vui::ui

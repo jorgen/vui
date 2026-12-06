@@ -1077,8 +1077,10 @@ struct native_texture_t
 // The program draws into the texture on the loop thread, or keeps the immediate context to itself
 // some other way, as d3d11_device_t asks. Windows only.
 [[nodiscard]] native_texture_t d3d11_texture(void *shader_resource_view);
-// An ID3D12Resource *, a 2D texture on the device lent as run_config_t::d3d12_device, in a state
-// that includes D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE whenever a frame is drawn. Windows only.
+// An ID3D12Resource *, a 2D texture of one layer and one sample on the device lent as
+// run_config_t::d3d12_device, in a state that includes D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+// whenever a frame is drawn: the renderer's frames go on the lent queue, so the program's own
+// barriers on that queue order around them. Windows only.
 [[nodiscard]] native_texture_t d3d12_texture(void *resource);
 // An id<MTLTexture> on the device lent as run_config_t::metal_device, bridged to a pointer. Apple
 // only.
@@ -2444,7 +2446,9 @@ struct metal_device_t
 // A Direct3D 12 device the program already has (G108): the ID3D12Device * and a direct
 // ID3D12CommandQueue * on it. The renderer makes its swap chain on that queue and submits its
 // frames to it, so what the program submitted to the queue before a frame runs before it. The
-// renderer releases only what it made.
+// renderer releases only what it made; on a resize and at its end it waits for the queue, the
+// program's work on it included. The device must be at feature level 11_0 or above, and the
+// debug layer is the program's to turn on, before it makes the device.
 struct d3d12_device_t
 {
   void *device = nullptr;
