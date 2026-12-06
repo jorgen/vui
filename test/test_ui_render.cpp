@@ -39,6 +39,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <vector>
 
 #include <vio/event_loop.h>
+#include <vui/context.h>
 #include <vui/vui.h>
 #include <vui/ui/ui.h>
 #include <vio/operation/sleep.h>
@@ -883,7 +884,9 @@ struct lent_vulkan_t
   };
   std::vector<texture_t> textures;
 
-  lent_vulkan_t()
+  // With a window: the instance extensions its surfaces need, and a device with a swapchain on a
+  // queue family that presents to it, as a program drawing into the window would make.
+  explicit lent_vulkan_t(std::vector<const char *> instance_extensions = {}, vui::window_t *window = nullptr)
   {
 #if defined(_WIN32)
     HMODULE library = LoadLibraryW(L"vulkan-1.dll");
@@ -909,7 +912,7 @@ struct lent_vulkan_t
       why = "no Vulkan loader";
       return;
     }
-    if (!make_device())
+    if (!make_device(std::move(instance_extensions), window))
     {
       if (why.empty())
         why = "the device could not be made";
@@ -1064,7 +1067,7 @@ private:
     return VK_NULL_HANDLE;
   }
 
-  bool make_device()
+  bool make_device(std::vector<const char *> enabled, vui::window_t *window)
   {
     auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
     auto instance_extensions = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(gipa(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"));
@@ -1080,14 +1083,22 @@ private:
     application.apiVersion = VK_API_VERSION_1_0;
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     info.pApplicationInfo = &application;
-    // MoltenVK is a portability implementation and is enumerated only when asked for.
-    const char *portability = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
-    if (has(available, portability))
+    for (const char *name : enabled)
     {
-      info.enabledExtensionCount = 1;
-      info.ppEnabledExtensionNames = &portability;
+      if (!has(available, name))
+      {
+        why = std::string("instance extension missing: ") + name;
+        return false;
+      }
+    }
+    // MoltenVK is a portability implementation and is enumerated only when asked for.
+    if (has(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
+    {
+      enabled.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
       info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
+    info.enabledExtensionCount = std::uint32_t(enabled.size());
+    info.ppEnabledExtensionNames = enabled.data();
     if (create_instance(&info, nullptr, &instance) != VK_SUCCESS)
     {
       why = "vkCreateInstance failed";
@@ -1104,6 +1115,33 @@ private:
         !load(family_properties, "vkGetPhysicalDeviceQueueFamilyProperties") || !load(memory_properties, "vkGetPhysicalDeviceMemoryProperties") ||
         !load(device_extensions, "vkEnumerateDeviceExtensionProperties") || !load(create_device, "vkCreateDevice") || !load(vkGetDeviceProcAddr, "vkGetDeviceProcAddr"))
       return false;
+    // The window's surface only for choosing the queue family; the renderer makes its own.
+    struct surface_t
+    {
+      VkInstance instance = VK_NULL_HANDLE;
+      VkSurfaceKHR surface = VK_NULL_HANDLE;
+      PFN_vkDestroySurfaceKHR destroy = nullptr;
+      ~surface_t()
+      {
+        if (surface)
+          destroy(instance, surface, nullptr);
+      }
+    } surface;
+    PFN_vkGetPhysicalDeviceSurfaceSupportKHR presents = nullptr;
+    if (window)
+    {
+      surface.instance = instance;
+      if (!load(surface.destroy, "vkDestroySurfaceKHR") || !load(presents, "vkGetPhysicalDeviceSurfaceSupportKHR"))
+        return false;
+      auto made = vui::vulkan::create_surface(*window, instance, reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(gipa));
+      if (!made)
+      {
+        why = "no surface for the window: " + made.error().msg;
+        return false;
+      }
+      std::uint64_t bits = *made;
+      std::memcpy(&surface.surface, &bits, sizeof(bits));
+    }
     enumerate(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     enumerate(instance, &count, devices.data());
@@ -1123,7 +1161,10 @@ private:
       family_properties(candidate, &families, list.data());
       for (std::uint32_t i = 0; i < families && !physical; ++i)
       {
-        if (list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+        VkBool32 can_present = VK_TRUE;
+        if (surface.surface)
+          presents(candidate, i, surface.surface, &can_present);
+        if ((list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && can_present)
         {
           physical = candidate;
           family = i;
@@ -1134,14 +1175,25 @@ private:
     }
     if (!physical)
     {
-      why = "no Vulkan device draws";
+      why = window ? "no Vulkan device presents to the window" : "no Vulkan device draws";
       return false;
     }
     memory_properties(physical, &memory);
     device_extensions(physical, nullptr, &count, nullptr);
     available.resize(count);
     device_extensions(physical, nullptr, &count, available.data());
-    const char *subset = "VK_KHR_portability_subset";
+    std::vector<const char *> device_enabled;
+    if (window)
+    {
+      if (!has(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+      {
+        why = "the device has no VK_KHR_swapchain";
+        return false;
+      }
+      device_enabled.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+    if (has(available, "VK_KHR_portability_subset"))
+      device_enabled.push_back("VK_KHR_portability_subset");
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue_info.queueFamilyIndex = family;
@@ -1150,11 +1202,8 @@ private:
     VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     device_info.queueCreateInfoCount = 1;
     device_info.pQueueCreateInfos = &queue_info;
-    if (has(available, subset))
-    {
-      device_info.enabledExtensionCount = 1;
-      device_info.ppEnabledExtensionNames = &subset;
-    }
+    device_info.enabledExtensionCount = std::uint32_t(device_enabled.size());
+    device_info.ppEnabledExtensionNames = device_enabled.data();
     if (create_device(physical, &device_info, nullptr, &device) != VK_SUCCESS)
     {
       why = "vkCreateDevice failed";
@@ -1560,5 +1609,181 @@ TEST_CASE("vulkan: frames show different textures, the same one twice, and more 
     }
     // The renderer let go of what it kept; the scene's own copy is the only one left.
     CHECK(watched.use_count() == 1);
+  }
+}
+
+namespace
+{
+// A view that shows the program's texture between two boxes, and after a few ticks another one.
+// Every tick wakes it, so frames keep coming while the test watches.
+struct shows_lent_texture_t
+{
+  ui::native_texture_t texture;
+  ui::native_texture_t next;
+  ui::node_t view() const
+  {
+    return ui::column_t{.children = {
+                          ui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
+                          ui::texture_t{.size = {40, 40}, .texture = texture},
+                          ui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
+                        }};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto ticks = ui::every(scope, 20ms);
+    while (auto tick = co_await ticks)
+    {
+      // Moved, not copied: from here on nothing of the test's names the first texture.
+      if (tick->count == 3)
+        texture = std::move(next);
+    }
+  }
+};
+
+// Waits up to three seconds, for a window renderer made on a device of the test's own.
+vio::task_t<void> wait_long(vio::event_loop_t &loop, std::function<bool()> done)
+{
+  for (int i = 0; i < 300 && !done(); ++i)
+    (void)co_await vio::sleep(loop, 10ms);
+}
+} // namespace
+
+// The whole way: a node in a view, the device lent, the window drawn through both frame slots with
+// the texture swapped part way, and the same display list read back offscreen on the same device.
+TEST_CASE("vulkan: a view shows a texture the program made on the device it lent")
+{
+  struct seen_t
+  {
+    std::string skipped;
+    std::vector<std::string> reports;
+    // The texture each frame named, the frames drawn, and when the first texture was let go.
+    std::vector<void *> named;
+    void *first = nullptr;
+    int frames = 0;
+    int swapped_at = -1;
+    int released_at = -1;
+    bool shape_checked = false;
+    std::weak_ptr<int> watched;
+    std::optional<ui::detail::offscreen_image_t> with_first;
+    std::optional<ui::detail::offscreen_image_t> with_second;
+    std::string why;
+    float pixels_per_unit = 1;
+  } seen;
+  vio::event_loop_t loop;
+  run_gui_test(
+    loop,
+    [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void>
+    {
+      auto display = vui::display_t::open(loop);
+      REQUIRE(display.has_value());
+      {
+        // Declared before the window and filled after it: what is lent outlives the window and the run.
+        std::optional<lent_vulkan_t> lent;
+        {
+          auto window = vui::window_t::create(*display, {.title = "vulkan, a texture", .size = {240, 160}});
+          REQUIRE(window.has_value());
+          lent.emplace(vui::vulkan::required_instance_extensions(*display), &*window);
+          if (!*lent)
+          {
+            seen.skipped = lent->why;
+            window->close();
+          }
+          else
+          {
+            shows_lent_texture_t root;
+            {
+              root.texture = lent->texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants);
+              std::array<std::uint8_t, 16> yellow{};
+              for (std::size_t i = 0; i < yellow.size(); ++i)
+                yellow[i] = i % 4 == 2 ? 0 : 255;
+              root.next = lent->texture(VK_FORMAT_R8G8B8A8_SRGB, yellow);
+              auto owner = std::make_shared<int>(1);
+              seen.watched = owner;
+              root.texture.keep = std::move(owner);
+              seen.first = root.texture.handle;
+            }
+            ui::run_config_t config;
+            config.vulkan_device = lent->lent();
+            config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+            config.on_display_list = [&seen, &lent](const ui::display_list_t &list)
+            {
+              if (list.textures.size() != 1)
+                return;
+              seen.named.push_back(list.textures[0].handle);
+              if (!seen.shape_checked)
+              {
+                // The box, the texture alone in a run that names it, the box.
+                seen.shape_checked = true;
+                REQUIRE(list.runs.size() == 3);
+                CHECK(list.runs[0].texture == 0);
+                CHECK(list.runs[1].texture == 1);
+                CHECK(list.runs[1].count == 1);
+                CHECK(list.runs[2].texture == 0);
+                CHECK(list.prims[list.runs[1].first].kind == ui::prim_kind_t::texture);
+                seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
+              }
+              auto &image = list.textures[0].handle == seen.first ? seen.with_first : seen.with_second;
+              if (!image)
+              {
+                const auto device = lent->lent();
+                image = ui::detail::render_offscreen_vulkan(list, seen.why, &device);
+              }
+            };
+            config.on_stats = [&seen](const ui::frame_stats_t &stats)
+            {
+              if (stats.prims == 0)
+                return;
+              ++seen.frames;
+              if (seen.swapped_at < 0 && !seen.named.empty() && seen.named.back() != seen.first)
+                seen.swapped_at = seen.frames;
+              if (seen.released_at < 0 && seen.watched.expired())
+                seen.released_at = seen.frames;
+            };
+            auto running = ui::run(*window, root, std::move(config));
+            co_await wait_long(loop, [&] { return seen.frames >= 8 && seen.swapped_at >= 0 && seen.released_at >= 0 && seen.frames >= seen.swapped_at + 3; });
+            window->close();
+            co_await std::move(running);
+          }
+        }
+      }
+      loop.stop();
+    }(loop, seen));
+  if (!seen.skipped.empty())
+  {
+    MESSAGE("no Vulkan device for a window here, skipped: " << seen.skipped);
+    return;
+  }
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front() << ", " << seen.frames << " frames, swapped at " << seen.swapped_at << ", released at " << seen.released_at);
+  CHECK(seen.reports.front().starts_with("vulkan: "));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.shape_checked);
+  // Both frame slots recorded with a texture more than once, the first texture then the other.
+  CHECK(seen.frames >= 6);
+  REQUIRE(!seen.named.empty());
+  CHECK(seen.named.front() == seen.first);
+  CHECK(seen.named.back() != seen.first);
+  CHECK(seen.swapped_at >= 2);
+  // What the first texture kept is let go of within a few frames of the swap, and surely by now.
+  CHECK(seen.watched.expired());
+  CHECK(seen.released_at >= seen.swapped_at);
+  CHECK(seen.released_at <= seen.swapped_at + 4);
+  const auto at = [&seen](float x, float y) { return std::pair{int(x * seen.pixels_per_unit), int(y * seen.pixels_per_unit)}; };
+  REQUIRE_MESSAGE(seen.with_first, seen.why);
+  {
+    // The texture is 40 by 40 under a box 10 tall: each texel where it alone reaches.
+    const auto [x0, y0] = at(5, 15);
+    const auto [x1, y1] = at(35, 45);
+    CHECK(matches(pixel(*seen.with_first, x0, y0), top_left));
+    CHECK(matches(pixel(*seen.with_first, x1, y0), top_right));
+    CHECK(matches(pixel(*seen.with_first, x0, y1), bottom_left));
+    CHECK(matches(pixel(*seen.with_first, x1, y1), bottom_right));
+    const auto [bx, by] = at(20, 5);
+    CHECK(matches(pixel(*seen.with_first, bx, by), {0, 0, 0, 255}));
+  }
+  REQUIRE_MESSAGE(seen.with_second, seen.why);
+  {
+    const auto [x, y] = at(20, 30);
+    CHECK(matches(pixel(*seen.with_second, x, y), {255, 255, 0, 255}));
   }
 }
