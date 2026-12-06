@@ -1335,6 +1335,16 @@ struct mount_t
   {
     return std::move(*this).on_top(&dismiss_);
   }
+
+  // Whether mounting the one where the other was mounted leaves everything as it is: the same
+  // child, mounted the same way, with no props it does not already have. It is what lets a
+  // component take a child among its own props, a drawer's content (G110): the props compare equal
+  // until the child or what the child is given changes, and the component is not rebuilt before.
+  friend bool operator==(const mount_t &a, const mount_t &b)
+  {
+    const auto has_them = [](const mount_t &m) { return !m.props || (m.props_equal && m.props_equal(m.component, m.props.get())); };
+    return a.component == b.component && a.view == b.view && a.keep == b.keep && a.scale == b.scale && a.popup == b.popup && a.dismiss == b.dismiss && has_them(a) && has_them(b);
+  }
 };
 
 struct node_t : std::variant<box_t, row_t, column_t, mount_t, text_t, icon_t, at_t, polyline_t, spacer_t, heatmap_t, image_t, grid_t, canvas_t, texture_t>

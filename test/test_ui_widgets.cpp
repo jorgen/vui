@@ -632,3 +632,324 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
           CHECK(root.picks == std::vector<std::size_t>{1, 2, 1, 0, 2});
         });
 }
+
+// ---- G110: a drawer, and the mount it takes among its props.
+
+namespace
+{
+// The rect of the first box of this size: for a widget's parts, whose pressables are its own.
+ui::rect_t rect_sized(const std::vector<seen_t> &seen, int width, int height)
+{
+  for (const auto &s : seen)
+  {
+    if (s.rect.width == width && s.rect.height == height)
+      return s.rect;
+  }
+  return {};
+}
+
+void drag(vui::window_t &window, vui::point_t from, vui::point_t to)
+{
+  window.impl()->on_input(vui::pointer_move_event_t{from});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, from});
+  window.impl()->on_input(vui::pointer_move_event_t{{(from.x + to.x) / 2, (from.y + to.y) / 2}});
+  window.impl()->on_input(vui::pointer_move_event_t{to});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, to});
+}
+
+void wheel(vui::window_t &window, vui::point_t at, double lines)
+{
+  window.impl()->on_input(vui::pointer_move_event_t{at});
+  window.impl()->on_input(vui::scroll_event_t{0, lines, at});
+}
+
+// What a drawer holds in these tests: a box as wide and as tall as it is told to be.
+struct drawer_content_t
+{
+  struct props_t
+  {
+    int width = 100;
+    int height = 50;
+    friend bool operator==(const props_t &, const props_t &) = default;
+  };
+  props_t props;
+  ui::pressable_t inside;
+
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {props.width, props.height}, .events = inside};
+  }
+};
+
+// A box that fills the window, and over it a drawer the root holds the state of. A press on the
+// box changes `open` from the parent's side; the wheel over it is counted.
+struct drawer_root_t
+{
+  ui::drawer_t drawer;
+  drawer_content_t content;
+  ui::pressable_t under{ui::focusable};
+  bool open = true;
+  int width = 200;
+  int content_height = 50;
+  std::vector<ui::drawer_event_t> asked;
+  int under_presses = 0;
+  int under_wheels = 0;
+
+  ui::node_t view() const
+  {
+    return ui::column_t{.align = ui::align_t::stretch,
+                        .children = {ui::box_t{.size = {1, 1},
+                                               .events = under,
+                                               .grow = 1,
+                                               .align_x = ui::align_t::start,
+                                               .align_y = ui::align_t::start,
+                                               .clip = true,
+                                               .children = {ui::mount(drawer, {.content = ui::mount(content, {.width = 100, .height = content_height}),
+                                                                               .open = open,
+                                                                               .width = width,
+                                                                               .height = 300,
+                                                                               .min_width = 100,
+                                                                               .max_width = 300})}}}};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto changes = ui::subscribe<ui::drawer_event_t>(drawer.changed);
+    auto presses = ui::subscribe<ui::press_event_t>(under);
+    auto wheels = ui::subscribe<ui::wheel_event_t>(under);
+    auto events = ui::merge(scope, changes, presses, wheels);
+    while (auto event = co_await events)
+    {
+      if (event->index() == 0)
+      {
+        asked.push_back(std::get<0>(*event));
+        open = asked.back().open;
+        width = asked.back().width;
+      }
+      else if (event->index() == 1)
+      {
+        ++under_presses;
+        open = !open;
+      }
+      else
+        ++under_wheels;
+    }
+  }
+};
+
+// A drawer that was given nothing to hold.
+struct empty_drawer_root_t
+{
+  ui::drawer_t drawer;
+  ui::pressable_t area;
+
+  ui::node_t view() const
+  {
+    return ui::column_t{.align = ui::align_t::stretch,
+                        .children = {ui::box_t{.size = {1, 1},
+                                               .events = area,
+                                               .grow = 1,
+                                               .align_x = ui::align_t::start,
+                                               .align_y = ui::align_t::start,
+                                               .clip = true,
+                                               .children = {ui::mount(drawer, {.width = 120, .height = 300})}}}};
+  }
+};
+
+constexpr int handle = 28;
+} // namespace
+
+TEST_CASE("ui widgets: a drawer with nothing in it is an empty panel")
+{
+  empty_drawer_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&root, &seen](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
+        {
+          co_await settle(loop);
+          CHECK(root.drawer.edge() == 120);
+          CHECK(rect_sized(seen, 120, 300) == ui::rect_t{0, 0, 120, 300});
+          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{128, 8, handle, handle});
+        });
+}
+
+TEST_CASE("ui mount: two mounts are equal until the child, how it is mounted or what it is given changes")
+{
+  drawer_content_t a, b;
+  CHECK(ui::mount(a) == ui::mount(a));
+  CHECK_FALSE(ui::mount(a) == ui::mount(b));
+  CHECK_FALSE(ui::mount(a) == ui::mount(a).scaled(2));
+  CHECK_FALSE(ui::mount(a) == ui::mount(a).on_top());
+  // Props the child has are no change, whichever side they are on; props it has not are one.
+  CHECK(ui::mount(a, {.width = 100, .height = 50}) == ui::mount(a, {.width = 100, .height = 50}));
+  CHECK(ui::mount(a) == ui::mount(a, {.width = 100, .height = 50}));
+  CHECK_FALSE(ui::mount(a, {.width = 100, .height = 50}) == ui::mount(a, {.width = 120, .height = 50}));
+  CHECK_FALSE(ui::mount(a, {.width = 120, .height = 50}) == ui::mount(a, {.width = 100, .height = 50}));
+  a.props.width = 120;
+  CHECK(ui::mount(a, {.width = 120, .height = 50}) == ui::mount(a, {.width = 120, .height = 50}));
+}
+
+TEST_CASE("ui widgets: a drawer asks to be shut and open through its handle, slides there, and leaves only the handle")
+{
+  drawer_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&root, &seen](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // Open, as it was given: no slide at the start. The handle is beside the edge.
+          CHECK(root.drawer.edge() == 200);
+          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 50});
+          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{208, 8, handle, handle});
+
+          // The handle asks, the parent applies, and the panel is on its way for a while: frames
+          // are laid out with it part of the way, the handle beside its edge, without anything
+          // else waking them.
+          click(window, centre(rect_sized(seen, handle, handle)));
+          bool part_way = false;
+          for (int i = 0; i < 100 && root.drawer.edge() > 0; ++i)
+          {
+            (void)co_await vio::sleep(loop, 4ms);
+            const int x = rect_sized(seen, handle, handle).x;
+            part_way = part_way || (x > 8 && x < 208);
+          }
+          co_await settle(loop);
+          REQUIRE(root.asked.size() == 1);
+          CHECK(root.asked[0].source == &root.drawer);
+          CHECK_FALSE(root.asked[0].open);
+          CHECK(root.asked[0].width == 200);
+          CHECK_FALSE(root.open);
+          CHECK(part_way);
+          // Shut: the panel is not laid out at all, and the handle is in the corner.
+          CHECK(root.drawer.edge() == 0);
+          CHECK(count_of(seen, &root.content.inside) == 0);
+          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{8, 8, handle, handle});
+
+          // And back, by the keyboard this time: the handle has the focus from the click.
+          key(window, vui::key_t::space);
+          for (int i = 0; i < 100 && root.drawer.edge() < 200; ++i)
+            (void)co_await vio::sleep(loop, 4ms);
+          co_await settle(loop);
+          REQUIRE(root.asked.size() == 2);
+          CHECK(root.asked[1].open);
+          CHECK(root.open);
+          CHECK(root.drawer.edge() == 200);
+          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 50});
+        });
+}
+
+TEST_CASE("ui widgets: a drawer slides when its parent changes open, and from where it is when that is turned back")
+{
+  drawer_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&root, &seen](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // A press outside the panel is the parent's, which shuts the drawer itself: the drawer
+          // asked nothing, and no behaviour of its own woke up.
+          click(window, {350, 150});
+          float part = 200;
+          for (int i = 0; i < 100 && part > 150; ++i)
+          {
+            (void)co_await vio::sleep(loop, 4ms);
+            part = root.drawer.edge();
+          }
+          CHECK(root.under_presses == 1);
+          CHECK_FALSE(root.open);
+          CHECK(part > 0);
+          // What is in it is where the panel is: its box as layout put it, before the clip.
+          const int x = root.content.inside.laid_out().x;
+          CHECK(x < 0);
+          CHECK(x > -200);
+          // Turned back on its way, it comes back from where it is: started again from shut it
+          // would be a unit or two out by now.
+          click(window, {350, 150});
+          (void)co_await vio::sleep(loop, 8ms);
+          CHECK(root.drawer.edge() >= part - 60);
+          for (int i = 0; i < 100 && root.drawer.edge() < 200; ++i)
+            (void)co_await vio::sleep(loop, 4ms);
+          co_await settle(loop);
+          CHECK(root.open);
+          CHECK(root.drawer.edge() == 200);
+          CHECK(root.content.inside.laid_out().x == 0);
+          CHECK(root.asked.empty());
+        });
+}
+
+TEST_CASE("ui widgets: a drawer's edge is dragged to another width, within its limits")
+{
+  drawer_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&root, &seen](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // The strip around the edge, the height of the panel.
+          const auto strip = rect_sized(seen, 8, 300);
+          CHECK(strip == ui::rect_t{196, 0, 8, 300});
+          // Taken hold of two units right of the edge, it stays two units left of the pointer.
+          drag(window, {202, 150}, {262, 150});
+          co_await settle(loop);
+          CHECK(root.width == 260);
+          CHECK(root.open);
+          CHECK(root.drawer.edge() == 260);
+          CHECK(rect_sized(seen, 8, 300).x == 256);
+          CHECK(rect_sized(seen, handle, handle).x == 268);
+          CHECK(root.asked.back().source == &root.drawer);
+          // Past either limit it stops there.
+          drag(window, {260, 150}, {390, 150});
+          co_await settle(loop);
+          CHECK(root.width == 300);
+          drag(window, {300, 150}, {20, 150});
+          co_await settle(loop);
+          CHECK(root.width == 100);
+          CHECK(rect_sized(seen, 8, 300).x == 96);
+          // Nothing of it reached what the panel covers.
+          CHECK(root.under_presses == 0);
+        });
+}
+
+TEST_CASE("ui widgets: a drawer takes the pointer over its panel, scrolls what is taller than it, and hands its content what the parent gives")
+{
+  drawer_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&root, &seen](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // On the panel, beside what is in it: not a press on the box underneath, nor a wheel.
+          click(window, {150, 250});
+          wheel(window, {150, 250}, -1);
+          co_await settle(loop);
+          CHECK(root.under_presses == 0);
+          CHECK(root.under_wheels == 0);
+          CHECK_FALSE(root.under.hovered());
+          // It fits, so the wheel moved nothing.
+          CHECK(root.content.inside.laid_out().y == 0);
+          // Outside the panel both are the box's.
+          wheel(window, {350, 150}, -1);
+          co_await settle(loop);
+          CHECK(root.under_wheels == 1);
+          CHECK(root.under.hovered());
+
+          // The parent makes the content taller, and is rebuilt by the wheel that wakes it: new
+          // props for the child, which reach it through the drawer's own.
+          root.content_height = 500;
+          wheel(window, {350, 150}, -1);
+          co_await settle(loop);
+          CHECK(root.under_wheels == 2);
+          CHECK(root.content.props.height == 500);
+          // All of it is laid out, and the panel shows what its height has room for.
+          CHECK(root.content.inside.laid_out() == ui::rect_t{0, 0, 100, 500});
+          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 300});
+
+          // Two lines towards the user bring what is below into view, 40 units a line; and it
+          // stops where the content's end is at the panel's.
+          wheel(window, {50, 250}, -2);
+          co_await settle(loop);
+          CHECK(root.content.inside.laid_out().y == -80);
+          wheel(window, {50, 250}, -20);
+          co_await settle(loop);
+          CHECK(root.content.inside.laid_out().y == -200);
+          wheel(window, {50, 250}, 100);
+          co_await settle(loop);
+          CHECK(root.content.inside.laid_out().y == 0);
+          CHECK(root.under_wheels == 2);
+        });
+}

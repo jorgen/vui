@@ -250,6 +250,12 @@ press or by Tab, is sent every key as a source of `key_event_t`, and is pressed 
 over everything, is kept inside the window, and sends a press anywhere outside it to `dismiss`.
 `examples/ui_widgets.cpp` is a settings form using all three.
 
+`drawer_t` (G110) is a widget that holds a component of the program's: a panel over the left edge
+of the box it is put in, with the controls beside a picture in it. Its content is a mount among
+its props (`.content = ui::mount(controls, {...})`), a handle shuts and opens it with a slide, its
+edge is dragged to another width, and it scrolls what is taller than it. `open` and `width` are
+the parent's, as with the rest.
+
 File dialogs (G81): `co_await window.file_dialog(options)` asks the window system (the common item
 dialog, an NSOpenPanel sheet, the desktop portal), and `ui::file_dialog` falls back to
 `ui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
@@ -564,7 +570,7 @@ Open:
 | 12 | D3D11, D3D12 and Metal renderers. **In on Windows** (G92, G93), asked for by name; **Metal in on macOS CI** (G94). `automatic` is still Vulkan, then GL | `test/test_ui_d3d11.cpp`, `test/test_ui_d3d12.cpp` against Vulkan's pixels; `test/test_ui_metal.mm` in macOS CI |
 | -- | A program's own GPU picture in a view: it lends its device (G31, G98, G108), or its GL context (G109), and `texture_t` shows a texture made on it (G107). **In on Windows** for Direct3D 11, Direct3D 12, Vulkan and GL; **Metal written, not yet built**; Vulkan's tests also run on Linux CI | `test/test_ui_texture.cpp`, the texture cases of `test_ui_d3d11.cpp`, `test_ui_d3d12.cpp`, `test_ui_render.cpp`, `test_ui_metal.mm`; `vui_ui_texture` |
 | -- | Drag and drop: OLE on Windows, AppKit on macOS (G103), XDND on X11 (G104), `wl_data_device` on Wayland (G105), the runtime's own inside a window elsewhere (G72, G91, G95). **The web has none with other programs** | `vui_ui_dragdrop --ui-test`; the `x11:`, `wayland:` and `cocoa:` drag cases; `--real-drag-test` by hand on Windows |
-| -- | Widgets: `button_t`, `checkbox_t`, `combobox_t`; keyboard focus; popups. **In on Windows** (G46) | `vui_ui_widgets`; `test/test_ui_widgets.cpp` |
+| -- | Widgets: `button_t`, `checkbox_t`, `combobox_t`; keyboard focus; popups (G46); `drawer_t`, a panel that holds a component of the program's (G110). **In on Windows** | `vui_ui_widgets`; `test/test_ui_widgets.cpp` |
 | -- | File dialogs: the system's, awaited, and `file_picker_t` where there is none. **In on Windows and Linux; macOS compiled in CI** (G81) | `test/test_win32.cpp`, `test/test_portal.cpp`, `test/test_ui_file_dialog.cpp` |
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |

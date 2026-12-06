@@ -2253,3 +2253,62 @@ built or run on Linux or macOS.
 
 Not done: a GL twin of `vui_ui_texture`; a context of the renderer's own that shares with the
 program's, for a program that wants its state left alone; and what G107 left undone.
+
+## G110. A drawer, and a mount among a widget's props
+
+dewfall's viewer has its controls over the left edge of its scene: a panel that a button shuts
+and opens, whose edge is dragged to another width, and which scrolls when the window is too
+short for it. It built that from boxes and pressables of its own, and the next program with a
+picture and controls beside it would build it again. `ui::drawer_t` in `vui/ui/widgets.h` is
+that panel.
+
+**What it holds is a mount in its props.** A widget so far showed what it made itself. A drawer
+shows a component of the program's, and a component is put in a view by a `mount_t`, so the
+drawer's props have one: `ui::mount(drawer, {.content = ui::mount(controls, {...}), ...})`.
+Props are compared, to tell whether a child is to be rebuilt, so `mount_t` has an `operator==`:
+the same child, mounted the same way, and no props the child does not already have. That last
+part is asked of the child and not of the other mount: a mount's props are type-erased, and
+the child's are what the runtime compares them with anyway. It is what carries the content's
+props through. The parent gives the content other props, the drawer's own props are then
+unequal, the drawer is rebuilt, and its view hands the mount to the runtime, which applies
+them. With no props on either side, or props the child has, the drawer is left alone.
+
+**Controlled, like the rest (G46).** `open` and `width` are the parent's, and `changed` asks
+for another of either: the handle for `open`, a drag of the edge for `width`, within
+`min_width` and `max_width`. The parent can change both on its own, to shut the drawer from a
+menu or a key.
+
+**The slide is the view's.** A change of `open` slides the panel there in a fifth of a second,
+less from part of the way, slowing into its end. Where the panel is follows from the time, and
+the view works it out and invalidates its own scope while the panel is on its way. A behaviour
+could not: none is woken when a parent changes a prop, only the view is called. `edge()` is
+where the edge is at the moment, slide included, for what the program puts beside the panel or
+keeps clear of it; dewfall moves its axis gizmo by it.
+
+**Shut, what is in it is out of the view.** Its behaviours end and it loses the focus, and it
+is mounted again when the drawer opens. What the content is to keep it keeps in its members,
+as any component that leaves a view does. Only the handle is left, in the corner.
+
+**It takes the pointer.** The panel's box subscribes to presses and to the wheel, so neither
+falls through (G52) to what the panel covers, and hover stops at it. The wheel scrolls what is
+taller than `height`, with a thumb at the edge.
+
+**The height is given.** The drawer places its parts at offsets (`at_t`), and those are as
+large as what they hold, not as large as what they are in. So the parent, which knows its
+box's size from the box's pressable (`laid_out()`, G50), passes the height, and puts the drawer
+last in a clipping box that places its children at its top left.
+
+Tested (`test/test_ui_widgets.cpp`, null backend): the handle asks, by the pointer and by
+Space, and frames are laid out with the panel part of the way without anything else waking
+them; shut, the content is not laid out and the handle is in the corner; a parent changing
+`open` slides it too, and turned back on its way it comes back from where it is; the edge is
+dragged to a width that keeps where it was taken hold of, and stops at either limit; presses,
+the wheel and hover over the panel do not reach the box under it, and do beside it; other
+props for the content reach it through the drawer's; content taller than the panel scrolls by
+lines and stops at its end; a drawer given nothing to hold is an empty panel. `mount_t`
+equality has a case of its own. The tests have run on Windows only, and the drawer has been
+seen drawn only there, in dewfall's viewer.
+
+Not done: any edge but the left; scrolling by the keyboard or by dragging the thumb; a drawer
+in `vui_ui_widgets`. A slide rebuilds every component in the panel that shows a pressable once
+a frame, since a box that moved rebuilds the component showing it (G50).

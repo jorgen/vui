@@ -24,6 +24,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <string_view>
 
@@ -53,6 +54,29 @@ std::shared_ptr<const path_t> chevron_icon()
   {
     auto p = std::make_shared<path_t>();
     p->move_to(0.14f, 0.36f).line_to(0.25f, 0.25f).line_to(0.5f, 0.5f).line_to(0.75f, 0.25f).line_to(0.86f, 0.36f).line_to(0.5f, 0.72f).close();
+    return std::shared_ptr<const path_t>(std::move(p));
+  }();
+  return path;
+}
+
+// A chevron pointing left, and one pointing right.
+std::shared_ptr<const path_t> chevron_left_icon()
+{
+  static const auto path = []
+  {
+    auto p = std::make_shared<path_t>();
+    p->move_to(0.64f, 0.14f).line_to(0.75f, 0.25f).line_to(0.5f, 0.5f).line_to(0.75f, 0.75f).line_to(0.64f, 0.86f).line_to(0.28f, 0.5f).close();
+    return std::shared_ptr<const path_t>(std::move(p));
+  }();
+  return path;
+}
+
+std::shared_ptr<const path_t> chevron_right_icon()
+{
+  static const auto path = []
+  {
+    auto p = std::make_shared<path_t>();
+    p->move_to(0.36f, 0.14f).line_to(0.25f, 0.25f).line_to(0.5f, 0.5f).line_to(0.25f, 0.75f).line_to(0.36f, 0.86f).line_to(0.72f, 0.5f).close();
     return std::shared_ptr<const path_t>(std::move(p));
   }();
   return path;
@@ -137,6 +161,183 @@ behaviour_t checkbox_t::behave(scope_t &scope)
   {
     _asked = !_asked.value_or(props.checked);
     emit(changed, toggle_event_t{this, *_asked}, scope);
+  }
+}
+
+// ---- drawer (G110)
+
+namespace
+{
+// The strip around the panel's edge that takes a drag, the handle and its distance from the edge,
+// how long a slide from one end to the other takes, and how far a line of the wheel scrolls.
+constexpr int drawer_grip = 8;
+constexpr int drawer_handle = 28;
+constexpr int drawer_gap = 8;
+constexpr float drawer_slide_seconds = 0.2f;
+constexpr float drawer_wheel_line = 40;
+} // namespace
+
+// The props are where the drawer is to be; this is where it is. A change of `open` starts a slide
+// from wherever it is now, so one that is turned back half way goes back from there.
+void drawer_t::follow(clock_t::time_point now) const noexcept
+{
+  if (!_placed)
+  {
+    _placed = true;
+    _target = props.open;
+    _from = _target ? 1.0f : 0.0f;
+    _since = {};
+  }
+  else if (props.open != _target)
+  {
+    _from = out(now);
+    _target = props.open;
+    _since = now;
+  }
+}
+
+// How far out it is, 0 to 1. The time a slide takes is in proportion to how far it has to go, and
+// it slows into its end.
+float drawer_t::out(clock_t::time_point now) const noexcept
+{
+  const float to = _target ? 1.0f : 0.0f;
+  const float whole = drawer_slide_seconds * std::abs(to - _from);
+  const float elapsed = std::chrono::duration<float>(now - _since).count();
+  if (whole <= 0 || elapsed >= whole)
+    return to;
+  const float t = std::max(elapsed, 0.0f) / whole;
+  return _from + (to - _from) * t * t * (3 - 2 * t);
+}
+
+float drawer_t::edge() const noexcept
+{
+  const auto now = clock_t::now();
+  follow(now);
+  return out(now) * float(props.width);
+}
+
+float drawer_t::scroll_limit() const noexcept
+{
+  return std::max(0.0f, float(_content.laid_out().height - props.height));
+}
+
+node_t drawer_t::view() const
+{
+  // The parent has answered what was asked by now: these props are its answer.
+  _asked.reset();
+  const auto &t = theme();
+  const auto now = clock_t::now();
+  follow(now);
+  const float part = out(now);
+  const float at = part * float(props.width);
+  // On its way: where it is follows from the time, so the next frame is asked for from here. A
+  // behaviour could not do it, since none is woken when the parent changes `open`.
+  if (part != (_target ? 1.0f : 0.0f) && _scope)
+    _scope->invalidate();
+
+  at_t whole;
+  if (part > 0)
+  {
+    const float limit = scroll_limit();
+    const float scrolled = std::min(_scroll, limit);
+    // A drawer given nothing to hold is an empty panel.
+    box_t content{.size = {props.width, 0}, .color = clear, .events = _content, .align_x = align_t::start, .align_y = align_t::start};
+    if (props.content.view)
+      content.children.push_back(props.content);
+    box_t body{.size = {props.width, props.height},
+               .color = props.color.a > 0 ? props.color : t.drawer,
+               .events = _body,
+               .align_x = align_t::start,
+               .align_y = align_t::start,
+               .clip = true,
+               .children = {at_t{.y = -scrolled, .children = {std::move(content)}}}};
+    if (limit > 0)
+    {
+      const float room = float(props.height);
+      const float thumb = std::max(20.0f, room * room / (room + limit));
+      body.children.push_back(at_t{.x = float(props.width - 7), .y = scrolled / limit * (room - thumb), .children = {box_t{.size = {4, int(thumb)}, .color = t.scrollbar, .radius = 2}}});
+    }
+    whole.children.push_back(at_t{.x = at - float(props.width), .children = {std::move(body)}});
+    // The edge: a line, and around it the strip that takes the drag.
+    const bool lit = _edge.hovered() || _edge.held();
+    whole.children.push_back(at_t{.x = at - float(drawer_grip) / 2,
+                                  .children = {box_t{.size = {drawer_grip, props.height},
+                                                     .color = clear,
+                                                     .events = _edge,
+                                                     .cursor = cursor_t::resize_horizontal,
+                                                     .children = {box_t{.size = {lit ? 3 : 1, props.height}, .color = lit ? t.accent : t.border}}}}});
+  }
+  // The handle, beside the edge wherever that is, pointing the way a press sends the panel.
+  const bool ring = _handle.focus_visible();
+  color_t fill = props.color.a > 0 ? props.color : t.drawer;
+  if (_handle.held())
+    fill = t.control_held;
+  else if (_handle.hovered())
+    fill = t.control_hovered;
+  whole.children.push_back(at_t{.x = at + float(drawer_gap),
+                                .y = float(drawer_gap),
+                                .children = {box_t{.size = {drawer_handle, drawer_handle},
+                                                   .color = fill,
+                                                   .radius = t.radius,
+                                                   .border_width = ring ? 2.0f : 1.0f,
+                                                   .border_color = ring ? t.focus_ring : (_handle.hovered() ? t.border_hovered : t.border),
+                                                   .events = _handle,
+                                                   .children = {icon_t{.path = _target ? chevron_left_icon() : chevron_right_icon(), .size = 16, .color = t.text}}}}});
+  return whole;
+}
+
+behaviour_t drawer_t::behave(scope_t &scope)
+{
+  // Gone with the behaviour, which ends when the drawer is taken out of the view: put back, it
+  // starts at the end it is given then, and its view asks no scope that is no longer there.
+  struct mounted_t
+  {
+    drawer_t &drawer;
+    scope_t &scope;
+    ~mounted_t()
+    {
+      if (drawer._scope == &scope)
+      {
+        drawer._scope = nullptr;
+        drawer._placed = false;
+      }
+    }
+  } mounted{*this, scope};
+  _scope = &scope;
+
+  auto presses = subscribe<press_event_t>(_handle);
+  auto drags = subscribe<drag_event_t>(_edge);
+  // The panel's own, so that neither reaches what the panel covers.
+  auto wheels = subscribe<wheel_event_t>(_body);
+  auto covered = subscribe<press_event_t>(_body);
+  auto events = merge(scope, presses, drags, wheels, covered);
+  // Where in its strip the edge was taken hold of, so that it does not jump to the pointer.
+  double grab = 0;
+  while (auto event = co_await events)
+  {
+    if (event->index() == 0)
+    {
+      _asked = !_asked.value_or(props.open);
+      emit(changed, drawer_event_t{this, *_asked, props.width}, scope);
+    }
+    else if (event->index() == 1)
+    {
+      const auto &drag = std::get<1>(*event);
+      // The panel's left is where its body was laid out, which no width moves.
+      const double left = _body.laid_out().x;
+      if (drag.phase == drag_phase_t::begin)
+        grab = drag.position.x - (left + props.width);
+      else if (drag.phase == drag_phase_t::move)
+      {
+        int width = std::max(int(std::lround(drag.position.x - grab - left)), props.min_width);
+        if (props.max_width > 0)
+          width = std::min(width, std::max(props.max_width, props.min_width));
+        if (width != props.width)
+          emit(changed, drawer_event_t{this, _asked.value_or(props.open), width}, scope);
+      }
+    }
+    else if (event->index() == 2)
+      _scroll = std::clamp(std::min(_scroll, scroll_limit()) - float(std::get<2>(*event).dy) * drawer_wheel_line, 0.0f, scroll_limit());
   }
 }
 

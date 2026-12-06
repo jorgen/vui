@@ -23,7 +23,7 @@ Copyright (c) 2026 Jørgen Lind
 #pragma once
 
 // The first widgets (G46): a button, a checkbox and a combobox; then text (G50): a label, a line
-// edit and a text edit. Each is an ordinary component --
+// edit and a text edit; and one that holds another, a drawer (G110). Each is an ordinary component --
 // nothing here reaches past what ui.h offers any program -- so they are also the worked example of
 // how to write one.
 //
@@ -53,6 +53,7 @@ Copyright (c) 2026 Jørgen Lind
 // the keyboard is on.
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -72,6 +73,7 @@ class combobox_t;
 class line_edit_t;
 class text_edit_t;
 class context_menu_t;
+class drawer_t;
 
 // Colours and sizes every widget draws with. One dark theme for now; making it a prop, or something
 // a subtree inherits, is open.
@@ -95,6 +97,8 @@ struct theme_t
   color_t selection{0.24f, 0.45f, 0.85f, 0.45f};
   color_t caret{0.92f, 0.92f, 0.94f, 1};
   color_t scrollbar{1, 1, 1, 0.22f};
+  // A panel over the program's own picture: what it covers shows through.
+  color_t drawer{0.12f, 0.12f, 0.14f, 0.85f};
   float text_size = 14;
   float mono_size = 13;
   float radius = 6;
@@ -597,6 +601,87 @@ private:
   mutable std::size_t _widest = 0;
   mutable bool _widest_valid = false;
 };
+
+// What a drawer asks to be (G110): open or shut, and how wide.
+struct drawer_event_t
+{
+  const drawer_t *source = nullptr;
+  bool open = true;
+  int width = 0;
+};
+
+// A panel over the left edge of the box it is put in, which slides out of the way and back (G110):
+// the controls beside a picture, a sidebar. What is in it is a child of the parent's, mounted, on
+// a background `width` by `height`; it scrolls with the wheel when it is taller than that. A
+// handle beside the panel's edge shuts and opens it, and the edge itself is dragged to make it
+// wider or narrower. Both ask through `changed`, and the parent applies what was asked to the
+// `open` and the `width` it holds:
+//
+//   ui::box_t{.size = {1, 1}, .events = area, .grow = 1, .align_x = ui::align_t::start,
+//             .align_y = ui::align_t::start, .clip = true,
+//             .children = {picture,
+//                          ui::mount(drawer, {.content = ui::mount(controls), .open = open, .width = width,
+//                                             .height = area.laid_out().height})}}
+//
+// Put it last in a box that clips and places its children at its top left: it is drawn over what
+// comes before it and takes the pointer there, so nothing under the panel is hovered, pressed or
+// scrolled. Shut, only the handle is left, in the box's corner. The handle takes focus, and Space
+// presses it.
+class drawer_t
+{
+public:
+  struct props_t
+  {
+    // What is in it: a component of the parent's as ui::mount gives it, with its props if it takes
+    // any. It is laid out at least `width` wide and as tall as it needs.
+    mount_t content;
+    bool open = true;
+    // How wide the panel is when it is open, and how tall always: the height of the box it is in.
+    int width = 320;
+    int height = 0;
+    // What a drag of the edge stays within. 0 is no upper limit; a parent that knows how wide its
+    // box is gives one, or the edge can be dragged out of it.
+    int min_width = 160;
+    int max_width = 0;
+    // With alpha above 0, the panel's background rather than the theme's.
+    color_t color{0, 0, 0, 0};
+    friend bool operator==(const props_t &, const props_t &) = default;
+  };
+  props_t props;
+  event_source_t<drawer_event_t> changed;
+
+  [[nodiscard]] node_t view() const;
+  behaviour_t behave(scope_t &scope);
+
+  // Where the panel's edge is now, in layout units from the left of the box the drawer is in:
+  // `width` when it is open, 0 when it is shut, and between the two while it slides. For what a
+  // program places beside the panel.
+  [[nodiscard]] float edge() const noexcept;
+
+private:
+  using clock_t = std::chrono::steady_clock;
+
+  void follow(clock_t::time_point now) const noexcept;
+  [[nodiscard]] float out(clock_t::time_point now) const noexcept;
+  [[nodiscard]] float scroll_limit() const noexcept;
+
+  pressable_t _handle{focusable};
+  pressable_t _edge;
+  pressable_t _body;
+  pressable_t _content;
+  float _scroll = 0;
+  // Whether it asked to be open, until its next view: as a checkbox's.
+  mutable std::optional<bool> _asked;
+  // The slide: towards `_target` since `_since`, from `_from`, 0 for shut to 1 for open. Not
+  // `_placed` before its first view, which starts at the end it is given.
+  mutable bool _placed = false;
+  mutable bool _target = true;
+  mutable float _from = 1;
+  mutable clock_t::time_point _since;
+  // For the view to ask for the next frame of a slide: there while the behaviour runs.
+  scope_t *_scope = nullptr;
+};
+
 class file_picker_t;
 
 // What a file picker chose: the paths, UTF-8, none when it was cancelled.
