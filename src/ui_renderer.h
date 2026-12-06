@@ -87,11 +87,12 @@ inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_li
 // need not be shown.
 std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why);
 #if defined(_WIN32)
-// The same through Direct3D 11, the window's pipeline drawing into a texture (G92).
-std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why);
-inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_list_t &list, std::string &why)
+// The same through Direct3D 11, the window's pipeline drawing into a texture (G92). With `shared`
+// it draws on that device, as a program's lent one, so a list can show textures made on it (G107).
+std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why, const d3d11_device_t *shared = nullptr);
+inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_list_t &list, std::string &why, const d3d11_device_t *shared = nullptr)
 {
-  return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why);
+  return render_offscreen_d3d11(std::span<const display_list_t>(&list, 1), why, shared);
 }
 // The same through Direct3D 12, on a hardware adapter or else WARP.
 std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why);

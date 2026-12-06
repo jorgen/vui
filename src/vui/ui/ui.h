@@ -1012,6 +1012,97 @@ struct image_t
   float opacity = 1;
 };
 
+enum class render_api_t : std::uint8_t;
+
+// How the alpha of a program's texture is read.
+enum class texture_alpha_t : std::uint8_t
+{
+  // Every texel is opaque, whatever its alpha holds: a video frame.
+  opaque,
+  // Colour already multiplied by alpha, which is what a compositor's own target usually holds.
+  premultiplied,
+  // Colour and alpha apart, as an image_t's are.
+  straight,
+};
+
+// A texture of the program's own (G107), made on the device it lent the renderer through
+// run_config_t: what a texture_t shows. `handle` is the graphics API's own object, as a pointer so
+// this header needs none of their headers. Make one with d3d11_texture, metal_texture,
+// vulkan_texture or d3d12_texture below, which read `encoded` off the texture's format.
+struct native_texture_t
+{
+  // The renderer that can draw it; any other draws nothing where it is shown. automatic, which is
+  // what this is until one of the functions below sets it, is no renderer.
+  render_api_t api{};
+  void *handle = nullptr;
+  texture_alpha_t alpha = texture_alpha_t::opaque;
+  // What a sample of it is. False: linear light, which an sRGB format gives, the sampler decoding
+  // it, and which a float format is taken to hold. True: still sRGB-encoded, which a plain UNORM
+  // format holding a picture for the screen gives, as most video targets do; the shader then
+  // decodes it after filtering.
+  bool encoded = false;
+  // Kept for as long as a view shows the texture, and by the renderer until the frames that drew
+  // it are done. The functions below put a reference to the object here where the API counts
+  // them, so the program may let go of its own at any time. Vulkan counts none: there the program
+  // destroys the view itself, or sets an owner here whose end destroys it.
+  std::shared_ptr<const void> keep;
+
+  [[nodiscard]] explicit operator bool() const noexcept
+  {
+    return handle != nullptr;
+  }
+  // The same texture read the same way; `keep` is not part of it.
+  friend bool operator==(const native_texture_t &a, const native_texture_t &b) noexcept
+  {
+    return a.api == b.api && a.handle == b.handle && a.alpha == b.alpha && a.encoded == b.encoded;
+  }
+};
+
+// An ID3D11ShaderResourceView * of a 2D texture on the device lent as run_config_t::d3d11_device.
+// The program draws into the texture on the loop thread, or keeps the immediate context to itself
+// some other way, as d3d11_device_t asks. Windows only.
+[[nodiscard]] native_texture_t d3d11_texture(void *shader_resource_view);
+// An ID3D12Resource *, a 2D texture on the device lent as run_config_t::d3d12_device, in a state
+// that includes D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE whenever a frame is drawn. Windows only.
+[[nodiscard]] native_texture_t d3d12_texture(void *resource);
+// An id<MTLTexture> on the device lent as run_config_t::metal_device, bridged to a pointer. Apple
+// only.
+[[nodiscard]] native_texture_t metal_texture(void *texture);
+// A VkImageView on the device lent as run_config_t::vulkan_device, and its VkFormat, which a view
+// cannot be asked for. The image is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL whenever a frame is
+// drawn, and the view outlives the frames that drew it (native_texture_t::keep).
+[[nodiscard]] native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format);
+
+// A part of a texture in texture coordinates: 0, 0 is the corner of its first texel and 1, 1 the
+// far corner of its last. A negative height shows it turned over, for a target drawn bottom up.
+struct texture_region_t
+{
+  float x = 0;
+  float y = 0;
+  float width = 1;
+  float height = 1;
+  friend bool operator==(const texture_region_t &, const texture_region_t &) = default;
+};
+
+// A texture of the program's own drawn `size` logical units large (G107): the frame a video
+// program composited, a 3D view, anything the program draws with its own GPU code on the device it
+// lent. It is filtered bilinearly from its first level and blended in linear light; `radius`
+// rounds its corners, and a clipping box, a scaled mount or a popup over it work as they do for
+// anything else drawn. Where the renderer is not the texture's own, nothing is drawn.
+//
+// The texture is read when a frame is drawn, so drawing into it and then waking the component (a
+// behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node. To
+// draw it at the size it is shown, give its box a pressable_t and read bounds() and
+// scope_t::scale().
+struct texture_t
+{
+  extent_t size;
+  native_texture_t texture;
+  texture_region_t source;
+  float radius = 0;
+  float opacity = 1;
+};
+
 // How a decoration line is drawn (G76). A solid, dotted or dashed line is one thickness tall from
 // its top; a double or curly one three.
 enum class line_style_t : std::uint8_t
@@ -1210,7 +1301,7 @@ struct mount_t
   }
 };
 
-struct node_t : std::variant<box_t, row_t, column_t, mount_t, text_t, icon_t, at_t, polyline_t, spacer_t, heatmap_t, image_t, grid_t, canvas_t>
+struct node_t : std::variant<box_t, row_t, column_t, mount_t, text_t, icon_t, at_t, polyline_t, spacer_t, heatmap_t, image_t, grid_t, canvas_t, texture_t>
 {
   using variant::variant;
 };
@@ -2228,6 +2319,12 @@ enum class prim_kind_t : std::uint32_t
   // left from the rounded anchor and width and height its size in pixels. A canvas's cells, so that
   // neighbours meet on a pixel boundary exactly. Like a glyph it keeps its pixel size in a scaled run.
   pixels = 6,
+  // A texture of the program's own (G107): x, y, width and height in logical units; radii the part
+  // of it shown, in texture coordinates, x, y, width and height; `border_width` its corner radius
+  // in logical units; `fill`'s alpha its opacity; border_color[0] how its alpha is read, a
+  // texture_alpha_t, and border_color[1] 1 when its texels are sRGB-encoded. It is the only prim
+  // of its run, and the run names the texture, which is bound where the image atlas otherwise is.
+  texture = 7,
 };
 
 // One primitive: an instanced quad whose shape the fragment shader computes. Relative to the origin
@@ -2275,6 +2372,9 @@ struct run_t
   // units -- which a clipping box sets (G50). Unclipped, it is larger than any window.
   static constexpr float clip_none = 1e9f;
   float clip[4] = {-clip_none, -clip_none, clip_none, clip_none};
+  // For a run of one texture prim, one more than the index in display_list_t::textures of what it
+  // shows; 0 for every other run (G107).
+  std::uint32_t texture = 0;
 };
 
 // One frame's worth of drawing, in painter's order. `prims` is assembled afresh every frame from
@@ -2291,6 +2391,8 @@ struct display_list_t
   atlas_view_t atlas;
   // What image prims sample (G55).
   atlas_view_t images;
+  // The program's own textures that this frame shows, named by the runs that draw them (G107).
+  std::span<const native_texture_t> textures;
 };
 
 // A Vulkan device the program already has, for the renderer to share rather than create its own
@@ -2321,6 +2423,16 @@ struct d3d11_device_t
 struct metal_device_t
 {
   void *device = nullptr;
+};
+
+// A Direct3D 12 device the program already has (G108): the ID3D12Device * and a direct
+// ID3D12CommandQueue * on it. The renderer makes its swap chain on that queue and submits its
+// frames to it, so what the program submitted to the queue before a frame runs before it. The
+// renderer releases only what it made.
+struct d3d12_device_t
+{
+  void *device = nullptr;
+  void *queue = nullptr;
 };
 
 enum class render_api_t : std::uint8_t
@@ -2367,10 +2479,12 @@ struct run_config_t
   render_api_t api = render_api_t::automatic;
   // Share the program's Vulkan device. Without one the renderer creates and owns its own.
   std::optional<vulkan_device_t> vulkan_device;
-  // The same for Direct3D 11 and for Metal (G98). A program that lends one and leaves `api` at
-  // automatic gets that API.
+  // The same for Direct3D 11 and for Metal (G98), and for Direct3D 12 (G108). A program that lends
+  // one and leaves `api` at automatic gets that API. A texture_t shows a texture made on the lent
+  // device (G107).
   std::optional<d3d11_device_t> d3d11_device;
   std::optional<metal_device_t> metal_device;
+  std::optional<d3d12_device_t> d3d12_device;
   // Commands per chunk before a subtree holds its own (G29). Tests lower it.
   std::size_t chunk_threshold = 128;
   // The font for text that names none. Empty: font_t::system_default(), looked up once.

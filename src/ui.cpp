@@ -53,11 +53,14 @@ bool &formats_named() noexcept
 // mounted child placed at an offset. `box` is set on the primitive that draws a box, which is what
 // hit testing reports; a shadow's primitive has none. A clipping box brackets its children with two
 // markers that draw nothing: `clip` 1 opens a clip to the prim's rectangle, -1 closes it (G50).
+// `texture` is set on a texture prim and names the node it draws (G107); like `box` it points into
+// the slot's output, which lives as long as its entries do.
 struct entry_t
 {
   prim_t prim;
   slot_t *child = nullptr;
   const box_t *box = nullptr;
+  const texture_t *texture = nullptr;
   float x = 0;
   float y = 0;
   int ordinal = 0;
@@ -90,12 +93,16 @@ struct segment_t
   float y = 0;
   // In the holder's coordinates.
   clip_rect_t clip = no_clip;
+  // For a segment of one texture prim, one more than the index in the chunk's textures (G107).
+  std::uint32_t texture = 0;
 };
 
 struct chunk_t
 {
   std::vector<prim_t> prims;
   std::vector<segment_t> segments;
+  // What the chunk's texture prims show. Copies, so a chunk owns what it draws.
+  std::vector<native_texture_t> textures;
   bool valid = false;
 };
 
@@ -206,6 +213,25 @@ void move_prim(prim_t &prim, float dx, float dy) noexcept
     prim.radii[1] += dy;
     prim.radii[2] += dy;
   }
+}
+
+// The prim of a texture node placed at (x, y) (G107).
+prim_t texture_prim(const texture_t &texture, float x, float y) noexcept
+{
+  prim_t prim;
+  prim.kind = prim_kind_t::texture;
+  prim.x = x;
+  prim.y = y;
+  prim.width = float(texture.size.width);
+  prim.height = float(texture.size.height);
+  prim.radii[0] = texture.source.x;
+  prim.radii[1] = texture.source.y;
+  prim.radii[2] = texture.source.width;
+  prim.radii[3] = texture.source.height;
+  prim.border_width = texture.radius;
+  prim.fill = {1, 1, 1, texture.opacity};
+  prim.border_color = {float(texture.texture.alpha), texture.texture.encoded ? 1.0f : 0.0f, 0, 0};
+  return prim;
 }
 
 // M4 decimation for a line whose x never decreases: per pixel column the first, lowest, highest
@@ -504,6 +530,7 @@ public:
     _stats.layout = emitting - laying;
     _prims.clear();
     _runs.clear();
+    _textures.clear();
     _root->holder = true;
     _popups.clear();
     emit(*_root, 0, 0, 1);
@@ -564,7 +591,7 @@ public:
 
   [[nodiscard]] display_list_t display_list() const noexcept
   {
-    return {_prims, _runs, _config.background, _logical, _framebuffer, _scale, _text.atlas(), _text.images()};
+    return {_prims, _runs, _config.background, _logical, _framebuffer, _scale, _text.atlas(), _text.images(), _textures};
   }
 
   // ---- input. Pointer positions arrive in the window system's units (G9) and are kept in layout
@@ -1196,6 +1223,7 @@ public:
     _popups.clear();
     _prims.clear();
     _runs.clear();
+    _textures.clear();
     _hovered = nullptr;
     _focused = nullptr;
     _focus_request = nullptr;
@@ -1539,6 +1567,17 @@ private:
       _text.add_canvas(*canvas, x, y, _glyphs);
       place_glyphs(slot);
       return {canvas->size};
+    }
+    if (const auto *texture = std::get_if<texture_t>(&node))
+    {
+      if (texture->texture && texture->size.width > 0 && texture->size.height > 0)
+      {
+        entry_t entry{texture_prim(*texture, x, y)};
+        entry.texture = texture;
+        slot.entries.push_back(entry);
+        ++slot.subtree_prims;
+      }
+      return {texture->size};
     }
     if (const auto *spacer = std::get_if<spacer_t>(&node))
       return {{std::max(spacer->size.width, want.width), std::max(spacer->size.height, want.height)}};
@@ -1935,6 +1974,7 @@ private:
     auto &chunk = holder.chunk;
     chunk.prims.clear();
     chunk.segments.clear();
+    chunk.textures.clear();
     std::uint32_t begin = 0;
     std::vector<clip_rect_t> clips{no_clip};
     auto close_run = [&]
@@ -1961,6 +2001,16 @@ private:
         {
           prim_t prim = entry.prim;
           move_prim(prim, dx, dy);
+          if (entry.texture)
+          {
+            // A texture is bound for a draw, so its prim is a segment, and so a run, of its own.
+            close_run();
+            chunk.prims.push_back(prim);
+            chunk.textures.push_back(entry.texture->texture);
+            chunk.segments.push_back(segment_t{begin, begin + 1, nullptr, 0, 0, clips.back(), std::uint32_t(chunk.textures.size())});
+            ++begin;
+            continue;
+          }
           chunk.prims.push_back(prim);
           continue;
         }
@@ -2037,6 +2087,11 @@ private:
       _prims.insert(_prims.end(), holder.chunk.prims.begin() + segment.begin, holder.chunk.prims.begin() + segment.end);
       run_t run{first, segment.end - segment.begin, x, y, s};
       std::copy(cut.begin(), cut.end(), run.clip);
+      if (segment.texture != 0)
+      {
+        _textures.push_back(holder.chunk.textures[segment.texture - 1]);
+        run.texture = std::uint32_t(_textures.size());
+      }
       _runs.push_back(run);
     }
   }
@@ -2295,6 +2350,9 @@ private:
   std::vector<draw_item_t> _items;
   std::vector<prim_t> _prims;
   std::vector<run_t> _runs;
+  // The program's textures this frame's runs show (G107). Emptied and filled again each frame, so
+  // a texture nothing shows any more is let go of at the next one.
+  std::vector<native_texture_t> _textures;
   text_engine_t _text;
   std::vector<prim_t> _glyphs;
   std::unordered_map<const node_t *, placed_t> _measured;

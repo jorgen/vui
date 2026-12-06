@@ -323,7 +323,8 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * scale_y), 0.0f, float(target.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * scale_x), 0.0f, float(target.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * scale_y), 0.0f, float(target.height));
-        if (x1 <= x0 || y1 <= y0 || run.count == 0)
+        // A texture of the program's own is not drawn: no device can be lent here (G107).
+        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.texture != 0)
           continue;
         wgpuRenderPassEncoderSetScissorRect(pass, std::uint32_t(x0), std::uint32_t(y0), std::uint32_t(x1 - x0), std::uint32_t(y1 - y0));
         const std::uint32_t offset = std::uint32_t(i * push_stride);

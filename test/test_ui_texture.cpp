@@ -1,0 +1,329 @@
+/*
+Copyright (c) 2026 Jørgen Lind
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of
+  this software and associated documentation files (the "Software"), to deal in
+  the Software without restriction, including without limitation the rights to
+  use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+  of the Software, and to permit persons to whom the Software is furnished to do
+  so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+*/
+
+// A texture of the program's own in a view (G107): what the toolkit makes of the node, on the null
+// backend, where nothing draws. Each renderer's own tests cover the pixels.
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include <vio/event_loop.h>
+#include <vio/operation/sleep.h>
+#include <vio/task.h>
+#include <vui/ui/ui.h>
+#include <vui/vui.h>
+
+#include "gui_test_helpers.h"
+
+using namespace std::chrono_literals;
+namespace ui = vui::ui;
+
+namespace
+{
+constexpr ui::color_t red{1, 0, 0, 1};
+constexpr ui::color_t blue{0, 0, 1, 1};
+
+// A texture no renderer will read: only its address matters here.
+ui::native_texture_t fake_texture(int &object)
+{
+  ui::native_texture_t texture;
+  texture.api = ui::render_api_t::vulkan;
+  texture.handle = &object;
+  return texture;
+}
+
+// One frame's display list, as much of it as these tests look at.
+struct frame_copy_t
+{
+  std::vector<ui::prim_t> prims;
+  std::vector<ui::run_t> runs;
+  // The handle of each texture the list names. Not the textures: a copy would hold what they keep.
+  std::vector<void *> handles;
+  // Whatever the test noted when the frame was laid out.
+  bool noted = false;
+
+  // The runs that draw a texture.
+  [[nodiscard]] std::vector<ui::run_t> texture_runs() const
+  {
+    std::vector<ui::run_t> out;
+    for (const auto &run : runs)
+    {
+      if (run.texture != 0)
+        out.push_back(run);
+    }
+    return out;
+  }
+};
+
+using frames_t = std::vector<frame_copy_t>;
+
+// Show `root` in a 200x100 null window until `done` says so, or for some frames, and keep every
+// frame; `note` is asked about each as it is laid out.
+template <typename C>
+frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std::function<bool()> note = {})
+{
+  frames_t frames;
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, C &root, frames_t &frames, std::function<bool(const frames_t &)> done, std::function<bool()> note) -> vio::task_t<void>
+               {
+                 vui::display_config_t display_config;
+                 display_config.backend = "null";
+                 display_config.frame_interval_ns = std::chrono::nanoseconds(2ms).count();
+                 auto display = vui::display_t::open(loop, display_config);
+                 REQUIRE(display.has_value());
+                 {
+                   auto window = vui::window_t::create(*display, {.size = {200, 100}});
+                   ui::run_config_t config;
+                   config.on_display_list = [&frames, &note](const ui::display_list_t &list)
+                   {
+                     auto &frame = frames.emplace_back();
+                     frame.prims.assign(list.prims.begin(), list.prims.end());
+                     frame.runs.assign(list.runs.begin(), list.runs.end());
+                     for (const auto &texture : list.textures)
+                       frame.handles.push_back(texture.handle);
+                     frame.noted = note && note();
+                   };
+                   auto running = ui::run(*window, root, std::move(config));
+                   for (int i = 0; i < 100 && !(done ? done(frames) : i >= 4); ++i)
+                     (void)co_await vio::sleep(loop, 10ms);
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, root, frames, std::move(done), std::move(note)));
+  return frames;
+}
+} // namespace
+
+TEST_CASE("ui texture: a texture node is a run of its own, which names the texture")
+{
+  static int object = 0;
+  struct root_t
+  {
+    ui::node_t view() const
+    {
+      auto texture = fake_texture(object);
+      texture.alpha = ui::texture_alpha_t::premultiplied;
+      texture.encoded = true;
+      return ui::column_t{.children = {
+                            ui::box_t{.size = {40, 10}, .color = red},
+                            ui::texture_t{.size = {60, 40}, .texture = texture, .source = {0.25f, 1, 0.5f, -1}, .radius = 6, .opacity = 0.5f},
+                            ui::box_t{.size = {40, 10}, .color = blue},
+                          }};
+    }
+  } root;
+  const auto frames = frames_of(root);
+  REQUIRE(!frames.empty());
+  const auto &frame = frames.back();
+  // The box before it, the texture alone, the box after: painter's order is kept.
+  REQUIRE(frame.runs.size() == 3);
+  CHECK(frame.runs[0].texture == 0);
+  CHECK(frame.runs[1].texture == 1);
+  CHECK(frame.runs[1].count == 1);
+  CHECK(frame.runs[2].texture == 0);
+  REQUIRE(frame.handles.size() == 1);
+  CHECK(frame.handles[0] == &object);
+  const auto &prim = frame.prims[frame.runs[1].first];
+  CHECK(prim.kind == ui::prim_kind_t::texture);
+  CHECK(prim.x + frame.runs[1].x == 0);
+  CHECK(prim.y + frame.runs[1].y == 10);
+  CHECK(prim.width == 60);
+  CHECK(prim.height == 40);
+  // The part shown, the corner radius, the opacity, and how the texture is read.
+  CHECK(prim.radii[0] == 0.25f);
+  CHECK(prim.radii[1] == 1);
+  CHECK(prim.radii[2] == 0.5f);
+  CHECK(prim.radii[3] == -1);
+  CHECK(prim.border_width == 6);
+  CHECK(prim.fill.a == 0.5f);
+  CHECK(prim.border_color.r == float(ui::texture_alpha_t::premultiplied));
+  CHECK(prim.border_color.g == 1);
+  // It takes its size in layout: the box after it starts below it.
+  const auto &after = frame.prims[frame.runs[2].first];
+  CHECK(after.y + frame.runs[2].y == 50);
+}
+
+TEST_CASE("ui texture: a node without a texture or a size takes its room and draws nothing")
+{
+  static int object = 0;
+  struct root_t
+  {
+    ui::node_t view() const
+    {
+      return ui::column_t{.children = {
+                            ui::texture_t{.size = {60, 40}},
+                            ui::texture_t{.size = {0, 20}, .texture = fake_texture(object)},
+                            ui::box_t{.size = {40, 10}, .color = blue},
+                          }};
+    }
+  } root;
+  const auto frames = frames_of(root);
+  REQUIRE(!frames.empty());
+  const auto &frame = frames.back();
+  CHECK(frame.handles.empty());
+  CHECK(frame.texture_runs().empty());
+  REQUIRE(frame.runs.size() == 1);
+  CHECK(frame.prims[frame.runs[0].first].y + frame.runs[0].y == 60);
+}
+
+namespace
+{
+int shared_object = 0;
+int other_object = 0;
+
+// A child small enough to be drawn in its parent's chunk.
+struct thumbnail_t
+{
+  ui::node_t view() const
+  {
+    return ui::texture_t{.size = {20, 20}, .texture = fake_texture(other_object)};
+  }
+};
+} // namespace
+
+TEST_CASE("ui texture: a clip, a scale and a child's place all reach the texture's run")
+{
+  struct root_t
+  {
+    thumbnail_t inlined;
+    thumbnail_t scaled;
+    ui::node_t view() const
+    {
+      return ui::column_t{.children = {
+                            // Cut to 30 by 20 by the box around it.
+                            ui::box_t{.size = {30, 20}, .clip = true, .children = {ui::texture_t{.size = {60, 40}, .texture = fake_texture(shared_object)}}},
+                            // The same texture again, whole.
+                            ui::texture_t{.size = {10, 10}, .texture = fake_texture(shared_object)},
+                            ui::mount(inlined),
+                            ui::mount(scaled).scaled(2),
+                          }};
+    }
+  } root;
+  const auto frames = frames_of(root);
+  REQUIRE(!frames.empty());
+  const auto &frame = frames.back();
+  const auto runs = frame.texture_runs();
+  REQUIRE(runs.size() == 4);
+  REQUIRE(frame.handles.size() == 4);
+  // Each run names its own entry, in the order drawn; one texture shown twice is named twice.
+  for (std::size_t i = 0; i < runs.size(); ++i)
+  {
+    CHECK(runs[i].texture == i + 1);
+    CHECK(runs[i].count == 1);
+  }
+  CHECK(frame.handles[0] == &shared_object);
+  CHECK(frame.handles[1] == &shared_object);
+  CHECK(frame.handles[2] == &other_object);
+  CHECK(frame.handles[3] == &other_object);
+  // The clipping box's cut is the first run's, and only its.
+  CHECK(runs[0].clip[0] == 0);
+  CHECK(runs[0].clip[1] == 0);
+  CHECK(runs[0].clip[2] == 30);
+  CHECK(runs[0].clip[3] == 20);
+  CHECK(runs[1].clip[2] == ui::run_t::clip_none);
+  // The inlined child's texture is placed where the child is: below the box and the small one.
+  const auto &inlined = frame.prims[runs[2].first];
+  CHECK(inlined.y + runs[2].y == 30);
+  CHECK(runs[2].scale == 1);
+  // The scaled child's run carries the scale, as any run of a scaled mount does.
+  CHECK(runs[3].scale == 2);
+  CHECK(runs[3].y == 50);
+}
+
+namespace
+{
+// Shows a texture whose owner it is told of, and after a few ticks shows nothing.
+struct fading_t
+{
+  ui::native_texture_t texture;
+  ui::node_t view() const
+  {
+    return ui::texture_t{.size = {40, 40}, .texture = texture};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto ticks = ui::every(scope, 10ms);
+    while (auto tick = co_await ticks)
+    {
+      if (tick->count == 3)
+        texture = {};
+    }
+  }
+};
+} // namespace
+
+// native_texture_t::keep is what lets a program let go of a texture without asking what a view
+// still shows: the toolkit holds it while the node is drawn and for one frame more.
+TEST_CASE("ui texture: what a texture keeps is held while a view shows it, and let go after")
+{
+  static int object = 0;
+  auto owner = std::make_shared<int>(7);
+  const std::weak_ptr<int> watch = owner;
+  fading_t root;
+  root.texture = fake_texture(object);
+  root.texture.keep = std::move(owner);
+  // Until the texture has been shown and then not shown for two frames; each frame notes whether
+  // the owner still lived when it was laid out.
+  const auto done = [](const frames_t &seen)
+  {
+    const auto n = seen.size();
+    return n >= 3 && seen[n - 1].handles.empty() && seen[n - 2].handles.empty();
+  };
+  const auto frames = frames_of(root, done, [&watch] { return !watch.expired(); });
+  REQUIRE(frames.size() >= 3);
+  REQUIRE(frames.front().handles.size() == 1);
+  CHECK(frames.back().handles.empty());
+  // Held by every frame that showed it, with the program's own copy gone from the third tick on.
+  std::size_t shown = 0;
+  for (const auto &frame : frames)
+  {
+    if (!frame.handles.empty())
+    {
+      ++shown;
+      CHECK(frame.noted);
+    }
+  }
+  CHECK(shown >= 1);
+  // The frame that first shows nothing still has the last list's hold; the one after has none.
+  CHECK(!frames.back().noted);
+  CHECK(watch.expired());
+}
+
+TEST_CASE("ui texture: two textures are the same when they read the same object the same way")
+{
+  static int object = 0;
+  auto a = fake_texture(object);
+  auto b = fake_texture(object);
+  b.keep = std::make_shared<int>(1);
+  CHECK(a == b);
+  b.encoded = true;
+  CHECK(!(a == b));
+  CHECK(!ui::native_texture_t{});
+  CHECK(bool(a));
+}

@@ -461,6 +461,11 @@ public:
       const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
       if (x1 <= x0 || y1 <= y0 || run.count == 0)
         continue;
+      // A texture of the program's own takes the image atlas's place for its draw (G107). One that
+      // is not this device's to read is not drawn.
+      ID3D11ShaderResourceView *shown = run.texture != 0 ? program_view(list, run) : nullptr;
+      if (run.texture != 0 && !shown)
+        continue;
       const D3D11_RECT cut{LONG(x0), LONG(y0), LONG(x1), LONG(y1)};
       context->RSSetScissorRects(1, &cut);
       push.origin[0] = run.x;
@@ -471,7 +476,13 @@ public:
         return false;
       std::memcpy(mapped.pData, &push, sizeof(push));
       context->Unmap(_push.get(), 0);
+      if (shown)
+        context->PSSetShaderResources(1, 1, &shown);
       context->DrawInstanced(6, run.count, 0, run.first);
+      // The atlas back at once: the program's texture is then bound nowhere, so the program can
+      // draw into it again without Direct3D first taking it out of a slot.
+      if (shown)
+        context->PSSetShaderResources(1, 1, &views[1]);
     }
     // The target is let go of, so a swap chain can resize its buffers.
     context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -479,6 +490,21 @@ public:
   }
 
 private:
+  // The view a texture run shows, or nullptr when it is not this renderer's to draw: one made for
+  // another API, or on another device, which Direct3D would refuse to bind.
+  [[nodiscard]] ID3D11ShaderResourceView *program_view(const display_list_t &list, const run_t &run) const
+  {
+    if (run.texture == 0 || run.texture > list.textures.size())
+      return nullptr;
+    const auto &texture = list.textures[run.texture - 1];
+    if (texture.api != render_api_t::d3d11 || !texture.handle)
+      return nullptr;
+    auto *view = static_cast<ID3D11ShaderResourceView *>(texture.handle);
+    com_t<ID3D11Device> owner;
+    view->GetDevice(owner.put());
+    return owner.get() == _d.device.get() ? view : nullptr;
+  }
+
   struct texture_t
   {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -734,7 +760,7 @@ std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, const std::opt
   return renderer;
 }
 
-std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why)
+std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why, const d3d11_device_t *shared)
 {
   if (lists.empty() || lists.back().framebuffer.width <= 0 || lists.back().framebuffer.height <= 0)
   {
@@ -757,7 +783,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
     return std::nullopt;
   }
   device_t d;
-  if (!d.create(why))
+  if (!(shared ? d.borrow(*shared, why) : d.create(why)))
     return std::nullopt;
   pipeline_t pipeline(d);
   if (!pipeline.create(why))
@@ -817,3 +843,56 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
   return out;
 }
 } // namespace vui::ui::detail
+
+namespace vui::ui
+{
+namespace
+{
+// Whether sampling `format` gives linear light: an sRGB format, which the sampler decodes, or a
+// float one, which is taken to hold it. Any other holds what a screen is sent.
+bool samples_linear(DXGI_FORMAT format) noexcept
+{
+  switch (format)
+  {
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16: return true;
+  default: return false;
+  }
+}
+} // namespace
+
+native_texture_t d3d11_texture(void *shader_resource_view)
+{
+  native_texture_t out;
+  auto *view = static_cast<ID3D11ShaderResourceView *>(shader_resource_view);
+  if (!view)
+    return out;
+  // The shader reads a plain 2D texture; a view of anything else is shown as nothing.
+  D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+  view->GetDesc(&desc);
+  if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+    return out;
+  out.api = render_api_t::d3d11;
+  out.handle = view;
+  out.encoded = !samples_linear(desc.Format);
+  view->AddRef();
+  out.keep = std::shared_ptr<const void>(view, [](const void *held) { static_cast<ID3D11ShaderResourceView *>(const_cast<void *>(held))->Release(); });
+  return out;
+}
+} // namespace vui::ui

@@ -198,7 +198,7 @@ if(VUI_SLANGC)
 endif()
 
 if(VUI_BUILD_TESTS AND NOT EMSCRIPTEN)
-    set(VUI_TEST_SOURCES test/test_main.cpp test/test_gui.cpp test/test_ui.cpp test/test_ui_render.cpp test/test_ui_text.cpp test/test_ui_layout.cpp test/test_ui_components.cpp test/test_ui_widgets.cpp test/test_ui_text_widgets.cpp test/test_ui_canvas.cpp test/test_ui_file_dialog.cpp)
+    set(VUI_TEST_SOURCES test/test_main.cpp test/test_gui.cpp test/test_ui.cpp test/test_ui_render.cpp test/test_ui_text.cpp test/test_ui_layout.cpp test/test_ui_components.cpp test/test_ui_widgets.cpp test/test_ui_text_widgets.cpp test/test_ui_canvas.cpp test/test_ui_file_dialog.cpp test/test_ui_texture.cpp)
     if(WIN32)
         list(APPEND VUI_TEST_SOURCES test/test_win32.cpp test/test_ui_d3d11.cpp test/test_ui_d3d12.cpp)
     elseif(APPLE)

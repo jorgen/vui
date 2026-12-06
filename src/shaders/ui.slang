@@ -19,7 +19,7 @@ struct Prim
     [[vk::location(2)]] float4 fill : FILL;          // sRGB, straight alpha
     [[vk::location(3)]] float4 border_color : BORDER;
     [[vk::location(4)]] float2 params : PARAMS;      // border width, blur sigma
-    [[vk::location(5)]] uint kind : KIND;            // 0 shape, 1 coverage, 2 segment, 3 area, 4 heatmap, 5 image, 6 pixels (prim_kind_t)
+    [[vk::location(5)]] uint kind : KIND;            // 0 shape, 1 coverage, 2 segment, 3 area, 4 heatmap, 5 image, 6 pixels, 7 texture (prim_kind_t)
 };
 
 struct Push
@@ -41,7 +41,8 @@ float2 at(float2 p)
 // The glyph atlas: one channel of coverage, read with Load, so no sampler.
 [[vk::binding(0, 0)]] Texture2D<float> atlas;
 // The image atlas: sRGB RGBA with straight alpha, so a sample is linear; read through a bilinear,
-// clamping sampler (G55).
+// clamping sampler (G55). For a texture prim's draw the renderer binds the program's own texture
+// here instead (G107).
 [[vk::binding(1, 0)]] Texture2D<float4> images;
 [[vk::binding(2, 0)]] SamplerState linear_sampler;
 
@@ -165,9 +166,11 @@ Varyings vertexMain(Prim prim, uint vertex : SV_VulkanVertexID)
         out.glyph = float4(0.0, 0.0, 3.0, 0.0);
         return out;
     }
-    if (prim.kind == 5)
+    if (prim.kind == 5 || prim.kind == 7)
     {
-        // An image: its rectangle, the box it rounds, and where its texels are.
+        // An image: its rectangle, the box it rounds, and where its texels are. A texture of the
+        // program's own is placed the same way; its texels are named in texture coordinates, and
+        // it says how its alpha is read and whether its colour is still encoded (G107).
         const float2 low = at(prim.rect.xy);
         const float2 size = prim.rect.zw * push.zoom * scale;
         const float2 pixel = low + corner * size;
@@ -177,8 +180,8 @@ Varyings vertexMain(Prim prim, uint vertex : SV_VulkanVertexID)
         out.radii = float4(min(prim.params.x * push.zoom * scale.x, min(half_size.x, half_size.y)));
         out.fill = float4(1.0, 1.0, 1.0, prim.fill.a);
         out.border = prim.radii;
-        out.params = float2(0.0);
-        out.glyph = float4(0.0, 0.0, 5.0, 0.0);
+        out.params = prim.kind == 7 ? prim.border_color.xy : float2(0.0);
+        out.glyph = float4(0.0, 0.0, float(prim.kind), 0.0);
         return out;
     }
     if (prim.kind == 4)
@@ -258,7 +261,37 @@ float erf_approx(float x)
 float4 fragmentMain(Varyings v) : SV_Target
 {
     float4 color;
-    if (v.glyph.z > 5.5)
+    if (v.glyph.z > 6.5)
+    {
+        // A texture of the program's own, bound where the image atlas is for this draw (G107). The
+        // part shown is in texture coordinates and may run backwards; a sample is kept half a texel
+        // inside it, so the filter never reads past the part's own edge.
+        const float2 p = v.position.xy;
+        const float2 uv = (p - (v.box.xy - v.box.zw)) / (2.0 * v.box.zw);
+        uint width, height;
+        images.GetDimensions(width, height);
+        const float2 half_texel = 0.5 / float2(float(width), float(height));
+        const float2 first = v.border.xy;
+        const float2 last = v.border.xy + v.border.zw;
+        const float2 low = min(first, last) + half_texel;
+        const float2 high = max(max(first, last) - half_texel, low);
+        const float4 c = images.SampleLevel(linear_sampler, clamp(first + uv * v.border.zw, low, high), 0.0);
+        // params.x is how alpha is read: 0 opaque, 1 premultiplied, 2 straight. params.y is 1 when
+        // the colour is still sRGB-encoded, which is decoded with alpha taken out of it.
+        float alpha = c.a;
+        float3 rgb = c.rgb;
+        if (v.params.x < 0.5)
+            alpha = 1.0;
+        else if (v.params.x < 1.5)
+            rgb = alpha > 0.0 ? rgb / alpha : float3(0.0);
+        if (v.params.y > 0.5)
+            rgb = to_linear(rgb);
+        float mask = 1.0;
+        if (v.radii.x > 0.0)
+            mask = saturate(0.5 - rounded_box(p - v.box.xy, v.box.zw, v.radii));
+        color = float4(rgb * alpha, alpha) * (v.fill.a * mask);
+    }
+    else if (v.glyph.z > 5.5)
     {
         // Pixels: the rasterizer's own edges are whole pixels, so every covered pixel is wholly in.
         color = v.fill;

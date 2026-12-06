@@ -103,6 +103,7 @@ struct scene_t
   ui::atlas_view_t atlas_view;
   std::vector<std::uint8_t> images;
   ui::atlas_view_t images_view;
+  std::vector<ui::native_texture_t> textures;
   vui::extent_t logical;
   vui::extent_t framebuffer;
   float scale = 1;
@@ -121,6 +122,7 @@ struct scene_t
     out.atlas.pixels = atlas;
     out.images = images_view;
     out.images.pixels = images;
+    out.textures = textures;
     return out;
   }
 };
@@ -831,4 +833,646 @@ TEST_CASE("d3d11: a window draws on a device the program lends, and gives it bac
     texture->Release();
   context->Release();
   device->Release();
+}
+
+// ---- a texture of the program's own (G107).
+
+namespace
+{
+double to_linear(double c)
+{
+  return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+// Linear light as the byte an sRGB target stores.
+int encoded8(double linear)
+{
+  const double c = linear <= 0.0031308 ? linear * 12.92 : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+  return int(std::lround(std::clamp(c, 0.0, 1.0) * 255.0));
+}
+
+// A Direct3D 11 device of the test's own, standing in for a program's: with the debug layer where
+// it is installed, on hardware or else WARP.
+struct program_device_t
+{
+  ID3D11Device *device = nullptr;
+  ID3D11DeviceContext *context = nullptr;
+  ID3D11InfoQueue *messages = nullptr;
+
+  program_device_t()
+  {
+    const HMODULE library = LoadLibraryW(L"d3d11.dll");
+    const auto create = library ? reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void (*)()>(GetProcAddress(library, "D3D11CreateDevice"))) : nullptr;
+    if (!create)
+      return;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    for (const UINT flags : {UINT(D3D11_CREATE_DEVICE_DEBUG), UINT(0)})
+    {
+      for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
+      {
+        if (SUCCEEDED(create(nullptr, type, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context)))
+        {
+          if (flags != 0)
+            device->QueryInterface(__uuidof(ID3D11InfoQueue), reinterpret_cast<void **>(&messages));
+          return;
+        }
+      }
+    }
+  }
+  program_device_t(const program_device_t &) = delete;
+  program_device_t &operator=(const program_device_t &) = delete;
+  ~program_device_t()
+  {
+    if (messages)
+      messages->Release();
+    if (context)
+      context->Release();
+    if (device)
+      device->Release();
+  }
+  explicit operator bool() const
+  {
+    return device != nullptr;
+  }
+  [[nodiscard]] ui::d3d11_device_t lent() const
+  {
+    return {device};
+  }
+
+  // A texture of `texels`, four bytes each and rows from the top, and a view of it, which the
+  // caller releases.
+  [[nodiscard]] ID3D11ShaderResourceView *texture(int width, int height, DXGI_FORMAT format, const std::vector<std::uint8_t> &texels) const
+  {
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = UINT(width);
+    desc.Height = UINT(height);
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA data{texels.data(), UINT(width * 4), 0};
+    ID3D11Texture2D *made = nullptr;
+    ID3D11ShaderResourceView *view = nullptr;
+    if (SUCCEEDED(device->CreateTexture2D(&desc, &data, &made)))
+    {
+      device->CreateShaderResourceView(made, nullptr, &view);
+      made->Release();
+    }
+    return view;
+  }
+
+  // What the debug layer complained of since it was last asked: warnings and worse.
+  [[nodiscard]] std::vector<std::string> complaints() const
+  {
+    std::vector<std::string> out;
+    if (!messages)
+      return out;
+    const UINT64 count = messages->GetNumStoredMessages();
+    for (UINT64 i = 0; i < count; ++i)
+    {
+      SIZE_T bytes = 0;
+      messages->GetMessage(i, nullptr, &bytes);
+      std::vector<std::byte> storage(bytes);
+      auto *message = reinterpret_cast<D3D11_MESSAGE *>(storage.data());
+      if (SUCCEEDED(messages->GetMessage(i, message, &bytes)) && message->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
+        out.emplace_back(message->pDescription, message->DescriptionByteLength);
+    }
+    messages->ClearStoredMessages();
+    return out;
+  }
+};
+
+ULONG references(IUnknown *object)
+{
+  object->AddRef();
+  return object->Release();
+}
+
+// Red and green over blue and a brown no channel of which survives a wrong decode.
+const std::vector<std::uint8_t> four_texels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 64, 32, 255};
+constexpr rgba_t red_texel{255, 0, 0, 255};
+constexpr rgba_t green_texel{0, 255, 0, 255};
+constexpr rgba_t blue_texel{0, 0, 255, 255};
+constexpr rgba_t brown_texel{128, 64, 32, 255};
+constexpr rgba_t white_pixel{255, 255, 255, 255};
+constexpr rgba_t black_pixel{0, 0, 0, 255};
+
+// A texture prim as the toolkit makes one: the whole texture, opaque, its colour encoded.
+ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture_alpha_t alpha = ui::texture_alpha_t::opaque, bool is_encoded = true)
+{
+  ui::prim_t p;
+  p.kind = ui::prim_kind_t::texture;
+  p.x = x;
+  p.y = y;
+  p.width = width;
+  p.height = height;
+  p.radii[2] = 1;
+  p.radii[3] = 1;
+  p.fill = white;
+  p.border_color = {float(alpha), is_encoded ? 1.0f : 0.0f, 0, 0};
+  return p;
+}
+
+// A scene 50 by 50 at twice the size, white, showing `prim` as the texture `texture`.
+scene_t showing(const ui::native_texture_t &texture, ui::prim_t prim)
+{
+  scene_t s;
+  s.prims.push_back(prim);
+  s.textures.push_back(texture);
+  ui::run_t run{0, 1, 0, 0};
+  run.texture = 1;
+  s.runs = {run};
+  s.logical = {50, 50};
+  s.framebuffer = {100, 100};
+  s.scale = 2;
+  return s;
+}
+
+std::optional<ui::detail::offscreen_image_t> draw_on(const program_device_t &program, const scene_t &scene)
+{
+  std::string why;
+  const auto lent = program.lent();
+  auto image = ui::detail::render_offscreen_d3d11(scene.list(), why, &lent);
+  if (!image)
+    FAIL("the program's device did not draw: " << why);
+  return image;
+}
+
+// Nothing the debug layer minds, where there is one.
+void check_quiet(const program_device_t &program)
+{
+  for (const auto &complaint : program.complaints())
+    FAIL_CHECK("d3d11 debug: " << complaint);
+}
+} // namespace
+
+TEST_CASE("d3d11: a texture of the program's own is drawn texel for texel")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  MESSAGE(std::string(program.messages ? "with" : "without") << " the debug layer");
+  // The same bytes in a plain format, which the shader decodes, and in an sRGB one, which the
+  // sampler does: one picture.
+  for (const DXGI_FORMAT format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})
+  {
+    CAPTURE(int(format));
+    auto *view = program.texture(2, 2, format, four_texels);
+    REQUIRE(view);
+    const auto texture = ui::d3d11_texture(view);
+    CHECK(texture.api == ui::render_api_t::d3d11);
+    CHECK(texture.encoded == (format == DXGI_FORMAT_R8G8B8A8_UNORM));
+    auto image = draw_on(program, showing(texture, texture_prim(5, 5, 40, 40, texture.alpha, texture.encoded)));
+    REQUIRE(image);
+    // Pixels 10 to 90. The filter blends between the centres of two texels, so each is read in
+    // its outer quarter, where it alone reaches.
+    CHECK(matches(pixel(*image, 20, 20), red_texel));
+    CHECK(matches(pixel(*image, 80, 20), green_texel));
+    CHECK(matches(pixel(*image, 20, 80), blue_texel));
+    CHECK(matches(pixel(*image, 80, 80), brown_texel));
+    // Between them it is filtered: at the middle, some of each.
+    const auto middle = pixel(*image, 50, 50);
+    CHECK(middle[0] > 60);
+    CHECK(middle[0] < 200);
+    CHECK(middle[1] > 60);
+    CHECK(middle[2] > 60);
+    // Its edge is the texel's own colour, not a blend with anything past it, and outside is the
+    // background.
+    CHECK(matches(pixel(*image, 10, 10), red_texel));
+    CHECK(matches(pixel(*image, 89, 89), brown_texel));
+    CHECK(matches(pixel(*image, 9, 20), white_pixel));
+    CHECK(matches(pixel(*image, 90, 80), white_pixel));
+    view->Release();
+  }
+  // Told that plain bytes are linear light, the shader does not decode them: brighter.
+  auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  REQUIRE(view);
+  auto image = draw_on(program, showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40, ui::texture_alpha_t::opaque, false)));
+  REQUIRE(image);
+  CHECK(matches(pixel(*image, 80, 80), {encoded8(128 / 255.0), encoded8(64 / 255.0), encoded8(32 / 255.0), 255}));
+  view->Release();
+  check_quiet(program);
+}
+
+TEST_CASE("d3d11: a texture's alpha is ignored, straight or premultiplied, as it says")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  // One texel, half red at half alpha.
+  auto *view = program.texture(1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {128, 0, 0, 128});
+  REQUIRE(view);
+  const auto texture = ui::d3d11_texture(view);
+  scene_t s;
+  s.prims.push_back(texture_prim(0, 0, 10, 10, ui::texture_alpha_t::opaque));
+  s.prims.push_back(texture_prim(10, 0, 10, 10, ui::texture_alpha_t::straight));
+  s.prims.push_back(texture_prim(20, 0, 10, 10, ui::texture_alpha_t::premultiplied));
+  for (std::uint32_t i = 0; i < 3; ++i)
+  {
+    ui::run_t run{i, 1, 0, 0};
+    s.textures.push_back(texture);
+    run.texture = i + 1;
+    s.runs.push_back(run);
+  }
+  s.logical = {30, 10};
+  s.framebuffer = {30, 10};
+  auto image = draw_on(program, s);
+  REQUIRE(image);
+  const double alpha = 128 / 255.0;
+  const int rest = encoded8(1.0 - alpha);
+  CHECK(matches(pixel(*image, 5, 5), {128, 0, 0, 255}));
+  // Straight: half red in linear light over white.
+  CHECK(matches(pixel(*image, 15, 5), {encoded8(to_linear(alpha) * alpha + 1.0 - alpha), rest, rest, 255}));
+  // Premultiplied: 128 at alpha 128 is full red.
+  CHECK(matches(pixel(*image, 25, 5), {255, rest, rest, 255}));
+  view->Release();
+  check_quiet(program);
+}
+
+TEST_CASE("d3d11: a part of a texture, turned over, rounded, faded and clipped")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  REQUIRE(view);
+  const auto texture = ui::d3d11_texture(view);
+  {
+    // The right half: green over brown, and no red or blue even at its left edge.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.radii[0] = 0.5f;
+    prim.radii[2] = 0.5f;
+    auto image = draw_on(program, showing(texture, prim));
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, 10, 20), green_texel));
+    CHECK(matches(pixel(*image, 80, 20), green_texel));
+    CHECK(matches(pixel(*image, 10, 80), brown_texel));
+    CHECK(matches(pixel(*image, 80, 80), brown_texel));
+  }
+  {
+    // Turned over: the bottom row on top.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.radii[1] = 1;
+    prim.radii[3] = -1;
+    auto image = draw_on(program, showing(texture, prim));
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, 20, 20), blue_texel));
+    CHECK(matches(pixel(*image, 80, 20), brown_texel));
+    CHECK(matches(pixel(*image, 20, 80), red_texel));
+    CHECK(matches(pixel(*image, 80, 80), green_texel));
+  }
+  {
+    // Rounded: the corner is background. Faded: half the light of red over white.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.border_width = 10;
+    prim.fill.a = 0.5f;
+    auto image = draw_on(program, showing(texture, prim));
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, 11, 11), white_pixel));
+    CHECK(matches(pixel(*image, 22, 22), {255, encoded8(0.5), encoded8(0.5), 255}));
+  }
+  {
+    // A clipping box's cut, and a run drawn at twice its size.
+    auto scene = showing(texture, texture_prim(5, 5, 20, 20));
+    scene.runs[0].scale = 2;
+    scene.runs[0].x = -5;
+    scene.runs[0].y = -5;
+    scene.runs[0].clip[0] = 5;
+    scene.runs[0].clip[1] = 5;
+    scene.runs[0].clip[2] = 25;
+    scene.runs[0].clip[3] = 45;
+    auto image = draw_on(program, scene);
+    REQUIRE(image);
+    // Drawn from pixel 10 to 90, as above, and cut at 50 across.
+    CHECK(matches(pixel(*image, 20, 20), red_texel));
+    CHECK(matches(pixel(*image, 20, 80), blue_texel));
+    CHECK(!matches(pixel(*image, 49, 20), white_pixel, 40));
+    CHECK(matches(pixel(*image, 50, 20), white_pixel));
+    CHECK(matches(pixel(*image, 80, 80), white_pixel));
+  }
+  view->Release();
+  check_quiet(program);
+}
+
+TEST_CASE("d3d11: a texture is drawn in its place among the rest, and the atlas is back after it")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  auto *other = program.texture(1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {255, 255, 0, 255});
+  REQUIRE(view);
+  REQUIRE(other);
+  // The image scene's atlas, so an image after the textures proves the atlas is bound again.
+  scene_t s = image();
+  s.prims.clear();
+  s.runs.clear();
+  s.prims.push_back(ui::prim_t{.x = 0, .y = 0, .width = 50, .height = 50, .fill = black});
+  s.prims.push_back(texture_prim(5, 5, 40, 40));
+  s.prims.push_back(ui::prim_t{.x = 20, .y = 20, .width = 10, .height = 10, .fill = white});
+  s.prims.push_back(texture_prim(50, 5, 10, 10));
+  ui::prim_t picture;
+  picture.kind = ui::prim_kind_t::image;
+  picture.x = 50;
+  picture.y = 20;
+  picture.width = 20;
+  picture.height = 20;
+  picture.radii[0] = 1;
+  picture.radii[1] = 1;
+  picture.radii[2] = 4;
+  picture.radii[3] = 4;
+  picture.fill = white;
+  s.prims.push_back(picture);
+  s.textures = {ui::d3d11_texture(view), ui::d3d11_texture(other)};
+  ui::run_t first{1, 1, 0, 0};
+  first.texture = 1;
+  ui::run_t second{3, 1, 0, 0};
+  second.texture = 2;
+  s.runs = {{0, 1, 0, 0}, first, {2, 1, 0, 0}, second, {4, 1, 0, 0}};
+  auto drawn = draw_on(program, s);
+  REQUIRE(drawn);
+  // Under the texture black, the texture over it, and the white box over the texture's middle.
+  CHECK(matches(pixel(*drawn, 4, 50), black_pixel));
+  CHECK(matches(pixel(*drawn, 20, 20), red_texel));
+  CHECK(matches(pixel(*drawn, 50, 50), white_pixel));
+  CHECK(matches(pixel(*drawn, 80, 80), brown_texel));
+  // A second texture in the same frame, and after both the image atlas's own picture.
+  CHECK(matches(pixel(*drawn, 110, 20), {255, 255, 0, 255}));
+  CHECK(matches(pixel(*drawn, 110, 50), red_texel));
+  CHECK(matches(pixel(*drawn, 130, 70), {255, 255, 0, 255}));
+  // The program's views are bound nowhere once the frame is drawn: it can draw into them again.
+  ID3D11ShaderResourceView *bound[2] = {};
+  program.context->PSGetShaderResources(0, 2, bound);
+  CHECK(bound[1] != view);
+  CHECK(bound[1] != other);
+  for (auto *each : bound)
+  {
+    if (each)
+      each->Release();
+  }
+  s = {};
+  program.context->ClearState();
+  program.context->Flush();
+  CHECK(references(view) == 1);
+  CHECK(references(other) == 1);
+  view->Release();
+  other->Release();
+  check_quiet(program);
+}
+
+TEST_CASE("d3d11: a texture that is not this device's to read draws nothing")
+{
+  program_device_t program;
+  program_device_t stranger;
+  if (!program || !stranger)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  auto *elsewhere = stranger.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  REQUIRE(view);
+  REQUIRE(elsewhere);
+  const auto blank = [&](const scene_t &scene)
+  {
+    auto image = draw_on(program, scene);
+    REQUIRE(image);
+    return matches(pixel(*image, 20, 20), white_pixel) && matches(pixel(*image, 80, 80), white_pixel);
+  };
+  // Made for another renderer.
+  auto for_metal = ui::d3d11_texture(view);
+  for_metal.api = ui::render_api_t::metal;
+  CHECK(blank(showing(for_metal, texture_prim(5, 5, 40, 40))));
+  // Made on another device.
+  CHECK(blank(showing(ui::d3d11_texture(elsewhere), texture_prim(5, 5, 40, 40))));
+  // Nothing at all, and a run that names a texture the list does not have.
+  CHECK(blank(showing(ui::native_texture_t{}, texture_prim(5, 5, 40, 40))));
+  auto dangling = showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40));
+  dangling.runs[0].texture = 7;
+  CHECK(blank(dangling));
+  // And on a device of the renderer's own, where no texture of a program's can be.
+  std::string why;
+  auto own = ui::detail::render_offscreen_d3d11(showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40)).list(), why);
+  if (own)
+    CHECK(matches(pixel(*own, 20, 20), white_pixel));
+  view->Release();
+  elsewhere->Release();
+  check_quiet(program);
+  check_quiet(stranger);
+}
+
+TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  CHECK(!ui::d3d11_texture(nullptr));
+  auto *view = program.texture(2, 2, DXGI_FORMAT_B8G8R8A8_UNORM, four_texels);
+  REQUIRE(view);
+  CHECK(references(view) == 1);
+  {
+    const auto texture = ui::d3d11_texture(view);
+    CHECK(texture);
+    CHECK(texture.handle == view);
+    CHECK(texture.encoded);
+    CHECK(texture.alpha == ui::texture_alpha_t::opaque);
+    CHECK(references(view) == 2);
+    // A copy shares the one reference.
+    const auto copy = texture;
+    CHECK(copy == texture);
+    CHECK(references(view) == 2);
+  }
+  CHECK(references(view) == 1);
+  view->Release();
+  // A float format is taken to hold linear light.
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = desc.Height = 2;
+  desc.MipLevels = desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+  desc.SampleDesc.Count = 1;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  ID3D11Texture2D *floats = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &floats)));
+  ID3D11ShaderResourceView *float_view = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(floats, nullptr, &float_view)));
+  CHECK(!ui::d3d11_texture(float_view).encoded);
+  float_view->Release();
+  floats->Release();
+  // A view of anything but a plain 2D texture is no texture to show.
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.ArraySize = 2;
+  ID3D11Texture2D *layers = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &layers)));
+  ID3D11ShaderResourceView *layers_view = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(layers, nullptr, &layers_view)));
+  CHECK(!ui::d3d11_texture(layers_view));
+  CHECK(references(layers_view) == 1);
+  layers_view->Release();
+  layers->Release();
+}
+
+namespace
+{
+// A view that shows the program's texture between two boxes, and after a few ticks another one.
+struct shows_texture_t
+{
+  ui::native_texture_t texture;
+  ui::native_texture_t next;
+  ui::node_t view() const
+  {
+    return ui::column_t{.children = {
+                          ui::box_t{.size = {40, 10}, .color = black},
+                          ui::texture_t{.size = {40, 40}, .texture = texture},
+                          ui::box_t{.size = {40, 10}, .color = black},
+                        }};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto ticks = ui::every(scope, 20ms);
+    while (auto tick = co_await ticks)
+    {
+      // Moved, not copied: from here on nothing of the program's names the first texture.
+      if (tick->count == 3)
+        texture = std::move(next);
+    }
+  }
+};
+} // namespace
+
+// The whole way: a node in a view, the device lent, the window drawn, and the same display list
+// read back through the offscreen pipeline on the same device.
+TEST_CASE("d3d11: a view shows a texture the program made on the device it lent")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  auto *first = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
+  auto *second = program.texture(1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {255, 255, 0, 255});
+  REQUIRE(first);
+  REQUIRE(second);
+  struct seen_t
+  {
+    std::vector<std::string> reports;
+    // The texture each frame named, and the frames drawn.
+    std::vector<void *> named;
+    int frames = 0;
+    bool shape_checked = false;
+    std::optional<ui::detail::offscreen_image_t> with_first;
+    std::optional<ui::detail::offscreen_image_t> with_second;
+    float pixels_per_unit = 1;
+    ULONG first_references_later = 0;
+  } seen;
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, seen_t &seen, const program_device_t &program, ID3D11ShaderResourceView *first, ID3D11ShaderResourceView *second) -> vio::task_t<void>
+               {
+                 auto display = vui::display_t::open(loop);
+                 REQUIRE(display.has_value());
+                 {
+                   auto window = vui::window_t::create(*display, {.title = "d3d11, a texture", .size = {240, 160}});
+                   REQUIRE(window.has_value());
+                   shows_texture_t root;
+                   root.texture = ui::d3d11_texture(first);
+                   root.next = ui::d3d11_texture(second);
+                   ui::run_config_t config;
+                   config.d3d11_device = program.lent();
+                   config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+                   config.on_display_list = [&seen, &program, first, second](const ui::display_list_t &list)
+                   {
+                     if (list.textures.size() != 1)
+                       return;
+                     seen.named.push_back(list.textures[0].handle);
+                     if (!seen.shape_checked)
+                     {
+                       // The box, the texture alone in a run that names it, the box.
+                       seen.shape_checked = true;
+                       REQUIRE(list.runs.size() == 3);
+                       CHECK(list.runs[0].texture == 0);
+                       CHECK(list.runs[1].texture == 1);
+                       CHECK(list.runs[1].count == 1);
+                       CHECK(list.runs[2].texture == 0);
+                       CHECK(list.prims[list.runs[1].first].kind == ui::prim_kind_t::texture);
+                       seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
+                     }
+                     auto &image = list.textures[0].handle == first ? seen.with_first : seen.with_second;
+                     if (!image)
+                     {
+                       std::string why;
+                       const auto lent = program.lent();
+                       image = ui::detail::render_offscreen_d3d11(list, why, &lent);
+                     }
+                     (void)second;
+                   };
+                   config.on_stats = [&seen, first](const ui::frame_stats_t &stats)
+                   {
+                     if (stats.prims == 0)
+                       return;
+                     ++seen.frames;
+                     // Two frames after the view stopped showing it, nothing of vui's holds it.
+                     if (seen.named.size() >= 2 && seen.named.back() != first && seen.named[seen.named.size() - 2] != first)
+                       seen.first_references_later = references(first);
+                   };
+                   auto running = ui::run(*window, root, std::move(config));
+                   co_await wait_for(loop, [&] { return seen.first_references_later != 0; });
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, seen, program, first, second));
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front() << ", " << seen.frames << " frames");
+  CHECK(seen.reports.front().starts_with("d3d11: "));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.shape_checked);
+  // First the one texture, then the other, every frame naming one.
+  REQUIRE(!seen.named.empty());
+  CHECK(seen.named.front() == first);
+  CHECK(seen.named.back() == second);
+  CHECK(seen.first_references_later == 1);
+  const auto at = [&seen](float x, float y) { return std::pair{int(x * seen.pixels_per_unit), int(y * seen.pixels_per_unit)}; };
+  REQUIRE(seen.with_first);
+  {
+    // The texture is 40 by 40 under a box 10 tall: each texel where it alone reaches.
+    const auto [x0, y0] = at(5, 15);
+    const auto [x1, y1] = at(35, 45);
+    CHECK(matches(pixel(*seen.with_first, x0, y0), red_texel));
+    CHECK(matches(pixel(*seen.with_first, x1, y0), green_texel));
+    CHECK(matches(pixel(*seen.with_first, x0, y1), blue_texel));
+    CHECK(matches(pixel(*seen.with_first, x1, y1), brown_texel));
+    const auto [bx, by] = at(20, 5);
+    CHECK(matches(pixel(*seen.with_first, bx, by), black_pixel));
+  }
+  REQUIRE(seen.with_second);
+  {
+    const auto [x, y] = at(20, 30);
+    CHECK(matches(pixel(*seen.with_second, x, y), {255, 255, 0, 255}));
+  }
+  seen.with_first.reset();
+  seen.with_second.reset();
+  // The window is gone: the views are the program's alone again.
+  program.context->ClearState();
+  program.context->Flush();
+  CHECK(references(first) == 1);
+  CHECK(references(second) == 1);
+  first->Release();
+  second->Release();
+  check_quiet(program);
 }

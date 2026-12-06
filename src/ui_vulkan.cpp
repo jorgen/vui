@@ -935,7 +935,8 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        if (x1 <= x0 || y1 <= y0)
+        // A texture of the program's own is not drawn yet (G107).
+        if (x1 <= x0 || y1 <= y0 || run.texture != 0)
           continue;
         const VkRect2D cut{{std::int32_t(x0), std::int32_t(y0)}, {std::uint32_t(x1 - x0), std::uint32_t(y1 - y0)}};
         if (cut.offset.x != current.offset.x || cut.offset.y != current.offset.y || cut.extent.width != current.extent.width || cut.extent.height != current.extent.height)
