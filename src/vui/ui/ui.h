@@ -208,6 +208,17 @@ struct hover_event_t
   bool inside = true;
 };
 
+// The box that shows a pressable is somewhere else, or another size, than a frame ago (G107). Sent
+// after the layout that placed it, with what bounds() and laid_out() give from then on. A view is
+// rebuilt for the change without it; this is for a behaviour that makes something to fit its box,
+// such as a texture drawn at the size it is shown. Only what subscribes pays for it.
+struct bounds_event_t
+{
+  const pressable_t *source = nullptr;
+  rect_t bounds;
+  rect_t laid_out;
+};
+
 // What a text input reads: keys and typed text in one queue, in the order they came. A key and the
 // text it typed are separate events, and ui::merge over a key subscription and a text one takes
 // turns between them rather than keeping that order, so a text input subscribes to this (G50).
@@ -490,7 +501,8 @@ class pressable_t : public detail::source_t<press_event_t>,
                     public detail::source_t<context_event_t>,
                     public detail::source_t<navigate_event_t>,
                     public detail::source_t<drop_event_t>,
-                    public detail::source_t<mouse_event_t>
+                    public detail::source_t<mouse_event_t>,
+                    public detail::source_t<bounds_event_t>
 {
   using presses_t = detail::source_t<press_event_t>;
   using keys_t = detail::source_t<key_event_t>;
@@ -502,6 +514,7 @@ class pressable_t : public detail::source_t<press_event_t>,
   using navigates_t = detail::source_t<navigate_event_t>;
   using drops_t = detail::source_t<drop_event_t>;
   using mice_t = detail::source_t<mouse_event_t>;
+  using bounds_t = detail::source_t<bounds_event_t>;
 
 public:
   pressable_t() = default;
@@ -531,6 +544,7 @@ public:
     , navigates_t(std::move(other))
     , drops_t(std::move(other))
     , mice_t(std::move(other))
+    , bounds_t(std::move(other))
     , _focusable(other._focusable)
     , _text_input(other._text_input)
     , _raw_input(other._raw_input)
@@ -548,6 +562,7 @@ public:
     navigates_t::operator=(std::move(other));
     drops_t::operator=(std::move(other));
     mice_t::operator=(std::move(other));
+    bounds_t::operator=(std::move(other));
     _focusable = other._focusable;
     _text_input = other._text_input;
     _raw_input = other._raw_input;
@@ -1070,7 +1085,8 @@ struct native_texture_t
 [[nodiscard]] native_texture_t metal_texture(void *texture);
 // A VkImageView on the device lent as run_config_t::vulkan_device, and its VkFormat, which a view
 // cannot be asked for. The image is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL whenever a frame is
-// drawn, and the view outlives the frames that drew it (native_texture_t::keep).
+// drawn, what the program drew into it was submitted to the lent queue before that, and the view
+// outlives the frames that drew it (native_texture_t::keep).
 [[nodiscard]] native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format);
 
 // A part of a texture in texture coordinates: 0, 0 is the corner of its first texel and 1, 1 the
@@ -1092,8 +1108,8 @@ struct texture_region_t
 //
 // The texture is read when a frame is drawn, so drawing into it and then waking the component (a
 // behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node. To
-// draw it at the size it is shown, give its box a pressable_t and read bounds() and
-// scope_t::scale().
+// draw it at the size it is shown, give its box a pressable_t: bounds() times scope_t::scale() is
+// its size in pixels, and bounds_event_t says when that changed.
 struct texture_t
 {
   extent_t size;

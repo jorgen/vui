@@ -327,3 +327,46 @@ TEST_CASE("ui texture: two textures are the same when they read the same object 
   CHECK(!ui::native_texture_t{});
   CHECK(bool(a));
 }
+
+// What lets a behaviour draw a texture at the size it is shown without running all the time: it
+// hears when the box it fills is placed, and when that changes.
+TEST_CASE("ui texture: a behaviour hears when the box it fills changes")
+{
+  struct root_t
+  {
+    ui::pressable_t area;
+    int width = 40;
+    std::vector<ui::rect_t> heard;
+    ui::node_t view() const
+    {
+      return ui::column_t{.children = {ui::box_t{.size = {20, 10}, .color = blue}, ui::box_t{.size = {width, 30}, .color = red, .events = area}}};
+    }
+    ui::behaviour_t widen(ui::scope_t &scope)
+    {
+      auto ticks = ui::every(scope, 10ms);
+      while (auto tick = co_await ticks)
+      {
+        if (tick->count == 2)
+          width = 70;
+      }
+    }
+    ui::behaviour_t behave(ui::scope_t &scope)
+    {
+      scope.spawn(widen(scope));
+      auto changes = ui::subscribe<ui::bounds_event_t>(area);
+      while (auto change = co_await changes)
+      {
+        CHECK(change->source == &area);
+        CHECK(change->bounds == area.bounds());
+        CHECK(change->laid_out == area.laid_out());
+        heard.push_back(change->bounds);
+      }
+    }
+  } root;
+  // Some frames more once both were heard: nothing changes again, so nothing more is said.
+  int after = 0;
+  frames_of(root, [&](const frames_t &) { return root.heard.size() >= 2 && ++after > 5; });
+  REQUIRE(root.heard.size() == 2);
+  CHECK(root.heard[0] == ui::rect_t{0, 10, 40, 30});
+  CHECK(root.heard[1] == ui::rect_t{0, 10, 70, 30});
+}

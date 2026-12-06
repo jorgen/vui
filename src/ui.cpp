@@ -2164,6 +2164,10 @@ private:
         source->_bounds = item.rect;
         source->_laid_out = item.whole;
         invalidate(*item.slot);
+        // A behaviour that fits something to the box hears of it too (G107).
+        auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*source);
+        if (listeners.subscribed())
+          listeners.emit(bounds_event_t{source, item.rect, item.whole}, *this);
       }
     }
   }
