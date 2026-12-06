@@ -107,6 +107,39 @@ void compare_with_vulkan(std::span<const ui::display_list_t> lists, const ui::de
   CHECK(different <= metal.rgba.size() / 200);
 }
 
+// The GL renderer (G106) draws the same lists with the same shader, made GLSL: its image agrees
+// with Metal's as Metal's does with Vulkan's. Its context needs a window, which is never shown.
+void compare_with_gl(std::span<const ui::display_list_t> lists, const ui::detail::offscreen_image_t &metal)
+{
+  vio::event_loop_t loop;
+  std::optional<ui::detail::offscreen_image_t> gl;
+  std::string why;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::span<const ui::display_list_t> lists, std::optional<ui::detail::offscreen_image_t> &gl, std::string &why) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
+      REQUIRE(window.has_value());
+      gl = ui::detail::render_offscreen_gl(*window, lists, why);
+    }
+    loop.stop();
+    co_return;
+  }(loop, lists, gl, why));
+  REQUIRE_MESSAGE(gl.has_value(), why);
+  REQUIRE(gl->rgba.size() == metal.rgba.size());
+  int worst = 0;
+  std::size_t different = 0;
+  for (std::size_t i = 0; i < metal.rgba.size(); ++i)
+  {
+    const int d = std::abs(int(metal.rgba[i]) - int(gl->rgba[i]));
+    worst = std::max(worst, d);
+    if (d > 2)
+      ++different;
+  }
+  MESSAGE("gl (" << gl->device << ") against metal: worst channel difference " << worst << ", " << different << " channels off by more than 2");
+  CHECK(different <= metal.rgba.size() / 200);
+}
+
 std::vector<ui::prim_t> shapes()
 {
   // A 100x100 target at scale 2: 50x50 logical units, as the Vulkan test of the same draws.
@@ -137,12 +170,17 @@ std::vector<ui::prim_t> shapes()
 // The window as the window server composites it, at the display's own resolution: what is on the
 // screen, not what the renderer meant to draw. A process may read back its own windows without
 // the screen recording permission. CGWindowListCreateImage is gone from the macOS 15 SDK but not
-// from the system, so it is looked up; where it is not there either the caller skips.
+// from the system, so it is looked up; where it is not there either, or the screen is locked, the
+// caller skips.
 std::optional<ui::detail::offscreen_image_t> capture_window(vui::window_t &window)
 {
   using capture_t = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
   static const auto capture = reinterpret_cast<capture_t>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
   if (!capture)
+    return std::nullopt;
+  // A locked screen gives back an empty image for every window.
+  NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+  if ([session[@"CGSSessionScreenIsLocked"] boolValue])
     return std::nullopt;
   NSWindow *ns_window = (__bridge NSWindow *)window.native().handle;
   CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID([ns_window windowNumber]), kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
@@ -202,6 +240,7 @@ TEST_CASE("metal: the UI pipeline draws rounded corners, borders and shadows")
   CHECK(edge[0] < 255);
   CHECK(matches(pixel(*image, 50, 95), white));
   compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
@@ -239,6 +278,7 @@ TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
   CHECK(matches(pixel(*image, 20, 9), white));
   CHECK(matches(pixel(*image, 20, 50), white));
   compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dirty rectangle reaches it")
@@ -290,6 +330,7 @@ TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dir
   CHECK(matches(pixel(*second, 16, 12), {0, 0, 0, 255}));
   CHECK(matches(pixel(*second, 18, 12), white));
   compare_with_vulkan(lists, *second);
+  compare_with_gl(lists, *second);
 }
 
 TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as asked")
@@ -356,6 +397,7 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
   CHECK(faded[1] > 100);
   CHECK(faded[1] < 230);
   compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: a window asked for Metal draws its frames through it")
@@ -455,20 +497,12 @@ TEST_CASE("metal: a window draws on a device the program lends")
   CHECK(seen.frames >= 1);
 }
 
-// Metal is what a program that leaves the API open gets on a Mac (G103), and what it draws reaches
-// the screen: text, a rounded box and its colour, read back from the window server.
-TEST_CASE("metal: a window left at automatic draws text and boxes on the screen through Metal")
+namespace
 {
-  if (!have_metal())
-  {
-    MESSAGE("no Metal device here, skipped");
-    return;
-  }
-  if (const char *asked = std::getenv("VUI_RENDER_API"); asked && *asked)
-  {
-    MESSAGE("VUI_RENDER_API is set, skipped");
-    return;
-  }
+// A window drawn through `api` shows text, a rounded box and its colour on the screen, read back
+// from the window server; the renderer that drew it describes itself starting with `drawn_by`.
+void check_on_screen(ui::render_api_t api, std::string_view drawn_by)
+{
   struct scene_t
   {
     ui::node_t view() const
@@ -487,14 +521,15 @@ TEST_CASE("metal: a window left at automatic draws text and boxes on the screen 
   };
   vio::event_loop_t loop;
   seen_t seen;
-  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen, ui::render_api_t api) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     REQUIRE(display.has_value());
     {
-      auto window = vui::window_t::create(*display, {.title = "metal on the screen", .size = {240, 80}});
+      auto window = vui::window_t::create(*display, {.title = "on the screen", .size = {240, 80}});
       REQUIRE(window.has_value());
       scene_t root;
       ui::run_config_t config;
+      config.api = api;
       config.background = {1, 1, 1, 1};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
       config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
@@ -509,14 +544,14 @@ TEST_CASE("metal: a window left at automatic draws text and boxes on the screen 
       co_await std::move(running);
     }
     loop.stop();
-  }(loop, seen));
+  }(loop, seen, api));
   REQUIRE(!seen.reports.empty());
   MESSAGE("renderer: " << seen.reports.front());
-  CHECK(seen.reports.front().starts_with("metal: "));
+  CHECK(seen.reports.front().starts_with(drawn_by));
   REQUIRE(seen.frames >= 1);
   if (!seen.image)
   {
-    MESSAGE("the window could not be read back from the window server, skipped");
+    MESSAGE("the window could not be read back from the window server (is the screen locked?), skipped");
     return;
   }
   const auto &image = *seen.image;
@@ -548,6 +583,30 @@ TEST_CASE("metal: a window left at automatic draws text and boxes on the screen 
   MESSAGE("dark pixels of the text: " << ink);
   CHECK(ink > int(200 * s * s));
   CHECK(stray == 0);
+}
+} // namespace
+
+// Metal is what a program that leaves the API open gets on a Mac (G103), and what it draws reaches
+// the screen.
+TEST_CASE("metal: a window left at automatic draws text and boxes on the screen through Metal")
+{
+  if (!have_metal())
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  if (const char *asked = std::getenv("VUI_RENDER_API"); asked && *asked)
+  {
+    MESSAGE("VUI_RENDER_API is set, skipped");
+    return;
+  }
+  check_on_screen(ui::render_api_t::automatic, "metal: ");
+}
+
+// The GL renderer draws the same, text included, which the stopgap before it never did (G106).
+TEST_CASE("gl: a window asked for GL draws text and boxes on the screen")
+{
+  check_on_screen(ui::render_api_t::gl, "gl: ");
 }
 
 // A live resize, driven by events posted to the application's own queue (the real pointer is not
@@ -638,7 +697,7 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
   CHECK(seen.frames_resizing > 0);
   if (!seen.image)
   {
-    MESSAGE("the window could not be read back from the window server");
+    MESSAGE("the window could not be read back from the window server (is the screen locked?)");
     return;
   }
   // The box fills the window at its new size: red well inside its new lower right corner, which

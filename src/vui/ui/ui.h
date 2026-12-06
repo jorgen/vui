@@ -2325,7 +2325,7 @@ struct metal_device_t
 
 enum class render_api_t : std::uint8_t
 {
-  // Vulkan when it can be loaded and a device made, else the GL stopgap, else nothing; on Windows
+  // Vulkan when it can be loaded and a device made, else GL 4.1 (G106), else nothing; on Windows
   // Direct3D 11 before either (G99), and on Apple Metal (G103). The environment's VUI_RENDER_API, set to one of the names
   // below, picks for a program that left this at automatic.
   automatic,

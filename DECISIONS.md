@@ -306,6 +306,8 @@ synchronised and the renderer submits from the loop thread. Handles cross the pu
 
 ## G32. The GL stopgap stays as the fallback
 
+(Since G106 GL draws what Vulkan draws; the stopgap is gone.)
+
 `render_api_t::automatic` tries Vulkan, then GL. GL is still G23's scissor-clear renderer, now
 reading the display list: square corners, no borders, no shadows. It stays until Vulkan has run on
 every platform CI covers, because until then it is the only thing that draws on a machine whose
@@ -1983,3 +1985,30 @@ each way with Dolphin and Nautilus. Escape and a drop on the desktop end with no
 
 Not done: the drag's icon surface, which is where a picture would go, and a run with a real
 pointer on weston, whose headless backend takes no input.
+
+## G106. GL draws what Vulkan draws
+
+The GL renderer was G23's stopgap: a scissored clear per prim, so square corners, no borders, no
+shadows and no text. On a Mac without MoltenVK it was what `automatic` fell to, and the explorer
+showed boxes and no words. Asked to fix it or take GL out, it is fixed: `src/ui_gl.cpp` runs the
+same shader as the other renderers, as GLSL 4.10 core, which every desktop driver has and macOS
+has no more than.
+
+slangc writes GLSL only for Vulkan (4.50 and 4.60: a push-constant block, separate textures and a
+sampler, gl_VertexIndex less the base vertex). `cmake/embed_glsl.cmake` makes that GL 4.1, as
+`embed_msl.cmake` and `embed_wgsl.cmake` do for theirs, and fails loudly where slangc stops
+writing what it rewrites: the push block becomes a std140 uniform block of the same 32 bytes, the
+atlases combined `sampler2D`s whose units the renderer sets, gl_FragCoord counts from the top left
+(`origin_upper_left`), a varying's layout comes before `flat`, and the vertex stage's outputs take
+the fragment stage's names, since macOS's GL links varyings by name and not by location.
+
+GL 4.1 has no base instance, so each run points the attributes at its first prim. Each run's
+constants are a slice of one uniform buffer. The frame is drawn into an sRGB texture with
+`GL_FRAMEBUFFER_SRGB` on, so blending happens in linear space as on the other APIs, and blitted to
+the window as it stands, whatever the window's own framebuffer does about encoding.
+
+Tested on the M3: the GL image of every Metal offscreen scene (shapes and shadows, clips, glyph
+coverage with a dirty rectangle, images) is Metal's to the byte, a GL window shows text and boxes
+on the screen read back from the window server, and a test beside the Vulkan pipeline test
+compares GL with Vulkan where both are (Linux CI) and skips where there is no GL 4.1. Not run on
+Linux or Windows by hand.

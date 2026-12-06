@@ -22,6 +22,11 @@ test/run_linux.sh build/vui_tests        # Linux: X11 and Wayland, tests and exa
 ./build/vui_ui_widgets; ./build/vui_explorer
 ```
 
+**The GL renderer is new (G106)**: the same shader as GLSL 4.10 core, where it used to be a
+scissored clear. It matched Metal to the byte on the Mac. On Linux run `VUI_RENDER_API=gl` with
+the widgets and the explorer on X11 and on Wayland, and see the `gl:` test compare it with Vulkan;
+on Windows check a driver that has GL 4.1 at all.
+
 **The frame clock (G96) is shared by X11, macOS and the null backend.** The first frame after a
 pause is now due at once and the next an interval after the last; it used to wait for a grid.
 Watch a continuous animation (`vui_ui_counter`, a drag in `vui_ui_dragdrop --carried`) for

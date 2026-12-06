@@ -31,6 +31,8 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -607,6 +609,96 @@ TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
   CHECK(edge[0] < 255);
   // Far from everything: background.
   CHECK(matches(pixel(*image, 50, 95), white));
+}
+
+// The GL renderer (G106): the same list as above, through the same shader made GLSL 4.10, in a
+// context on a window that is never shown. Where Vulkan is here too, the two images agree but for
+// rounding. Skipped where the window system or the driver has no GL 4.1 core context.
+TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vulkan does")
+{
+  std::vector<ui::prim_t> prims(3);
+  prims[0].x = 5;
+  prims[0].y = 5;
+  prims[0].width = 30;
+  prims[0].height = 30;
+  for (auto &r : prims[0].radii)
+    r = 10;
+  prims[0].fill = red;
+  prims[1].x = 0;
+  prims[1].y = 20;
+  prims[1].width = 10;
+  prims[1].height = 10;
+  prims[1].fill = {0, 0, 0, 1};
+  prims[1].blur = 2;
+  prims[2].x = 0;
+  prims[2].y = 5;
+  prims[2].width = 10;
+  prims[2].height = 10;
+  prims[2].fill = green;
+  prims[2].border_width = 2;
+  prims[2].border_color = blue;
+  const std::vector<ui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
+  ui::display_list_t list;
+  list.prims = prims;
+  list.runs = runs;
+  list.background = {1, 1, 1, 1};
+  list.logical = {50, 50};
+  list.framebuffer = {100, 100};
+  list.scale = 2;
+
+  vio::event_loop_t loop;
+  std::optional<ui::detail::offscreen_image_t> image;
+  std::string why;
+  run_gui_test(loop, [](vio::event_loop_t &loop, const ui::display_list_t &list, std::optional<ui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    if (display)
+    {
+      auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
+      if (window)
+        image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), why);
+      else
+        why = window.error().msg;
+    }
+    else
+      why = display.error().msg;
+    loop.stop();
+    co_return;
+  }(loop, list, image, why));
+  if (!image)
+  {
+    MESSAGE("no GL 4.1 here, skipped: " << why);
+    return;
+  }
+  MESSAGE("rendered on " << image->device);
+  const std::array<int, 4> white{255, 255, 255, 255};
+  CHECK(matches(pixel(*image, 40, 40), {255, 0, 0, 255}));
+  CHECK(matches(pixel(*image, 11, 11), white));
+  CHECK(matches(pixel(*image, 40, 11), {255, 0, 0, 255}));
+  CHECK(matches(pixel(*image, 77, 11), {0, 0, 255, 255}));
+  CHECK(matches(pixel(*image, 86, 20), {0, 255, 0, 255}));
+  const auto shadow = pixel(*image, 86, 50);
+  CHECK(shadow[0] < 200);
+  CHECK(shadow[0] > 0);
+  const auto edge = pixel(*image, 86, 62);
+  CHECK(edge[0] > shadow[0]);
+  CHECK(edge[0] < 255);
+  CHECK(matches(pixel(*image, 50, 95), white));
+
+  auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
+  if (!vulkan)
+  {
+    MESSAGE("no Vulkan to compare with: " << why);
+    return;
+  }
+  REQUIRE(vulkan->rgba.size() == image->rgba.size());
+  std::size_t different = 0;
+  for (std::size_t i = 0; i < image->rgba.size(); ++i)
+  {
+    if (std::abs(int(image->rgba[i]) - int(vulkan->rgba[i])) > 2)
+      ++different;
+  }
+  MESSAGE("gl against vulkan (" << vulkan->device << "): " << different << " channels off by more than 2");
+  CHECK(different <= image->rgba.size() / 200);
 }
 
 TEST_CASE("ui image: pixels go into the image atlas with a border of their own edge, once per version")

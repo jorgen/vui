@@ -2366,115 +2366,6 @@ private:
   std::vector<rect_t> _popup_rects;
 };
 
-// ---- the GL stopgap (G23): every primitive is a scissored clear. Corners stay square; borders,
-// shadows and text are not drawn. It stays until Vulkan has run on every platform CI covers (G32).
-namespace
-{
-constexpr unsigned gl_color_buffer_bit = 0x4000;
-constexpr unsigned gl_scissor_test = 0x0C11;
-
-class gl_renderer_t final : public renderer_t
-{
-public:
-  explicit gl_renderer_t(gl_context_t context)
-    : _gl(std::move(context))
-  {
-  }
-
-  bool load()
-  {
-    if (!_gl.make_current())
-      return false;
-    _viewport = _gl.proc<void (*)(int, int, int, int)>("glViewport");
-    _scissor = _gl.proc<void (*)(int, int, int, int)>("glScissor");
-    _clear_color = _gl.proc<void (*)(float, float, float, float)>("glClearColor");
-    _clear = _gl.proc<void (*)(unsigned)>("glClear");
-    _enable = _gl.proc<void (*)(unsigned)>("glEnable");
-    _disable = _gl.proc<void (*)(unsigned)>("glDisable");
-    return _viewport && _scissor && _clear_color && _clear && _enable && _disable;
-  }
-
-  [[nodiscard]] std::string describe() const override
-  {
-    return "gl";
-  }
-
-  bool render(const display_list_t &list) override
-  {
-    if (!_gl.make_current())
-      return false;
-    const int width = list.framebuffer.width;
-    const int height = list.framebuffer.height;
-    const double sx = list.logical.width > 0 ? double(width) / list.logical.width : 1.0;
-    const double sy = list.logical.height > 0 ? double(height) / list.logical.height : 1.0;
-    _viewport(0, 0, width, height);
-    _disable(gl_scissor_test);
-    _clear_color(list.background.r, list.background.g, list.background.b, list.background.a);
-    _clear(gl_color_buffer_bit);
-    _enable(gl_scissor_test);
-    for (const auto &run : list.runs)
-    {
-      for (std::uint32_t i = run.first; i < run.first + run.count; ++i)
-      {
-        const auto &prim = list.prims[i];
-        int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-        if (prim.kind == prim_kind_t::pixels)
-        {
-          // Whole pixels from the rounded anchor, as the Vulkan shader places them (G74).
-          const int ax = int(std::floor((run.x + prim.x * run.scale) * sx + 0.5));
-          const int ay = int(std::floor((run.y + prim.y * run.scale) * sy + 0.5));
-          x0 = int(std::max(double(ax) + prim.radii[2], std::floor(run.clip[0] * sx + 0.5)));
-          x1 = int(std::min(double(ax) + prim.radii[2] + prim.width, std::floor(run.clip[2] * sx + 0.5)));
-          y0 = int(std::max(double(ay) + prim.radii[3], std::floor(run.clip[1] * sy + 0.5)));
-          y1 = int(std::min(double(ay) + prim.radii[3] + prim.height, std::floor(run.clip[3] * sy + 0.5)));
-        }
-        else if (prim.blur > 0 || prim.kind != prim_kind_t::shape)
-          continue;
-        else
-        {
-          x0 = int((std::max(run.x + prim.x * run.scale, run.clip[0])) * sx + 0.5);
-          x1 = int((std::min(run.x + (prim.x + prim.width) * run.scale, run.clip[2])) * sx + 0.5);
-          y0 = int((std::max(run.y + prim.y * run.scale, run.clip[1])) * sy + 0.5);
-          y1 = int((std::min(run.y + (prim.y + prim.height) * run.scale, run.clip[3])) * sy + 0.5);
-        }
-        if (x1 <= x0 || y1 <= y0)
-          continue;
-        _scissor(x0, height - y1, x1 - x0, y1 - y0);
-        _clear_color(prim.fill.r, prim.fill.g, prim.fill.b, prim.fill.a);
-        _clear(gl_color_buffer_bit);
-      }
-    }
-    _disable(gl_scissor_test);
-    return bool(_gl.swap_buffers());
-  }
-
-private:
-  gl_context_t _gl;
-  void (*_viewport)(int, int, int, int) = nullptr;
-  void (*_scissor)(int, int, int, int) = nullptr;
-  void (*_clear_color)(float, float, float, float) = nullptr;
-  void (*_clear)(unsigned) = nullptr;
-  void (*_enable)(unsigned) = nullptr;
-  void (*_disable)(unsigned) = nullptr;
-};
-} // namespace
-
-std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why)
-{
-  auto made = gl_context_t::create(window);
-  if (!made)
-  {
-    why = made.error().msg;
-    return nullptr;
-  }
-  auto renderer = std::make_unique<gl_renderer_t>(std::move(*made));
-  if (!renderer->load())
-  {
-    why = "GL entry points missing";
-    return nullptr;
-  }
-  return renderer;
-}
 
 namespace
 {
@@ -2605,10 +2496,9 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
   {
     // On Windows Direct3D 11 first (G99): every Windows has it, in software where there is no
     // driver, and it resizes in a third of the time. On Apple Metal first (G103): every Mac has it,
-    // and Vulkan there is MoltenVK, which few have installed, so the order fell to the GL stopgap,
-    // which draws no text. Then Vulkan, then the GL stopgap (G32), which is the whole order
-    // elsewhere and for a program that lends its Vulkan device. Direct3D 12 is still asked for by
-    // name.
+    // and Vulkan there is MoltenVK, which few have installed. Then Vulkan, then GL (G106), which
+    // draws the same with the same shader; those two are the whole order elsewhere and for a
+    // program that lends its Vulkan device. Direct3D 12 is still asked for by name.
 #if defined(_WIN32)
     if (!config.vulkan_device)
       order.push_back(render_api_t::d3d11);

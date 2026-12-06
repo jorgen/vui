@@ -110,7 +110,7 @@ if(EMSCRIPTEN)
     target_compile_options(vui_ui PUBLIC "--use-port=${VUI_EMDAWNWEBGPU_PORT}")
     target_link_options(vui_ui PUBLIC "--use-port=${VUI_EMDAWNWEBGPU_PORT}")
 else()
-    add_library(vui_ui STATIC src/ui.cpp src/ui_text.cpp src/ui_vulkan.cpp src/ui_webgpu.cpp src/ui_widgets.cpp src/ui_file_dialog.cpp)
+    add_library(vui_ui STATIC src/ui.cpp src/ui_text.cpp src/ui_vulkan.cpp src/ui_gl.cpp src/ui_webgpu.cpp src/ui_widgets.cpp src/ui_file_dialog.cpp)
 endif()
 add_library(vui::ui ALIAS vui_ui)
 # Direct3D 11 and 12 through the SDK's headers only: their DLLs are opened at run time (G92, G93).
@@ -186,6 +186,13 @@ if(VUI_SLANGC)
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${shader_dir}/ui.metal
         COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_dir}/ui.metal -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_msl.h
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_msl.cmake
+        # GLSL 4.10 core for the GL renderer, compiled at run time (G106).
+        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target glsl
+                -entry vertexMain -stage vertex -o ${shader_dir}/ui.vert.glsl
+        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target glsl
+                -entry fragmentMain -stage fragment -o ${shader_dir}/ui.frag.glsl
+        COMMAND ${CMAKE_COMMAND} -DVERTEX=${shader_dir}/ui.vert.glsl -DFRAGMENT=${shader_dir}/ui.frag.glsl
+                -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_glsl.h -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_glsl.cmake
         COMMENT "Compiling the UI shaders with slangc"
         VERBATIM)
 endif()

@@ -493,7 +493,8 @@ renderer creates its own instance and device unless `run_config_t::vulkan_device
 program's. `run_config_t::api` picks Vulkan, GL or automatic (Vulkan, then GL), and `on_renderer`
 reports which was chosen and why the others were not.
 
-**GL** stays as the fallback (G32): the scissor-clear stopgap of G23, now reading the display list.
+**GL** stays as the fallback (G32), and since G106 draws what Vulkan draws, with the same shader as
+GLSL 4.10 core.
 Corners are square; shadows, text and icons are skipped.
 
 **Damage** (G36). An expose -- `expose_event_t`, new in the window layer -- wakes the frame loop,

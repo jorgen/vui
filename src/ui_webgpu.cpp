@@ -650,6 +650,19 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
   why = "no Vulkan in a browser";
   return std::nullopt;
 }
+
+// Nor the GL renderer (G106), whose shader is desktop GLSL: WebGPU draws in a browser.
+std::unique_ptr<renderer_t> make_gl_renderer(window_t &, std::string &why)
+{
+  why = "no GL renderer in a browser";
+  return nullptr;
+}
+
+std::optional<offscreen_image_t> render_offscreen_gl(window_t &, std::span<const display_list_t>, std::string &why)
+{
+  why = "no GL renderer in a browser";
+  return std::nullopt;
+}
 } // namespace vui::ui::detail
 
 #else

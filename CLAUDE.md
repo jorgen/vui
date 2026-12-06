@@ -105,12 +105,17 @@ readme.
   `test/test_portal.cpp` needs `dbus-daemon`, which the CI image has, and skips without it.
 - Images (G55) live in a second, RGBA atlas next to the glyph atlas; the shader's prim kind 5
   samples it. A change to `src/shaders/ui.slang` needs every generated header regenerated
-  (`ui_spirv.h`, `ui_wgsl.h`, `ui_msl.h`, and `ui_dxbc.h`, which only a Windows host can make):
+  (`ui_spirv.h`, `ui_wgsl.h`, `ui_msl.h`, `ui_glsl.h`, and `ui_dxbc.h`, which only a Windows host can make):
   `-DVUI_FETCH_SLANG=ON` then `cmake --build build --target vui_shaders`.
 - No graphics library is linked. GL, EGL, Vulkan and Direct3D are loaded at run time (G6, G31). The
   UI renderer prefers Vulkan and falls back to GL (G32); on Windows Direct3D 11 comes first (G99),
-  and on macOS Metal (G103): the GL stopgap draws no text. Its SPIR-V is committed in
-  `src/shaders/ui_spirv.h`, and only the `vui_shaders` target (slangc) regenerates it.
+  and on macOS Metal (G103). Its SPIR-V is committed in `src/shaders/ui_spirv.h`, and only the
+  `vui_shaders` target (slangc) regenerates it.
+- The GL renderer (G106, `src/ui_gl.cpp`) runs the same shader as GLSL 4.10 core
+  (`src/shaders/ui_glsl.h`), which `cmake/embed_glsl.cmake` makes from slangc's Vulkan GLSL: a
+  uniform block for the push block, combined samplers, gl_VertexID, the varyings renamed to match,
+  since GL links them by name. GL 4.1 has no base instance, so each run points the attributes at
+  its first prim. It draws into an sRGB texture and blits that to the window.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
   `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows and Metal on macOS;
   Direct3D 12 is asked for by name, and a program can lend its Direct3D 11 or Metal device (G98):

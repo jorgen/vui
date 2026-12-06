@@ -83,6 +83,9 @@ inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_li
 {
   return render_offscreen_vulkan(std::span<const display_list_t>(&list, 1), why);
 }
+// The same through the GL renderer's pipeline (G106), in a GL 4.1 context made on `window`, which
+// need not be shown.
+std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why);
 #if defined(_WIN32)
 // The same through Direct3D 11, the window's pipeline drawing into a texture (G92).
 std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_list_t> lists, std::string &why);
