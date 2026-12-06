@@ -208,10 +208,12 @@ struct hover_event_t
   bool inside = true;
 };
 
-// The box that shows a pressable is somewhere else, or another size, than a frame ago (G107). Sent
-// after the layout that placed it, with what bounds() and laid_out() give from then on. A view is
-// rebuilt for the change without it; this is for a behaviour that makes something to fit its box,
-// such as a texture drawn at the size it is shown. Only what subscribes pays for it.
+// The box that shows a pressable is somewhere else, or another size, than a frame ago, or the
+// window's scale changed and with it the box's size in pixels (G107). Sent after the layout that
+// placed it, with what bounds() and laid_out() give from then on. A view is rebuilt for a change
+// of its box without it; this is for a behaviour that makes something to fit the box, such as a
+// texture drawn at the size it is shown: `laid_out`, the whole box, times scope_t::scale(). Only
+// what subscribes pays for it, and it hears of changes from then on, not of where the box is.
 struct bounds_event_t
 {
   const pressable_t *source = nullptr;
@@ -1073,17 +1075,20 @@ struct native_texture_t
   }
 };
 
-// An ID3D11ShaderResourceView * of a 2D texture on the device lent as run_config_t::d3d11_device.
-// The program draws into the texture on the loop thread, or keeps the immediate context to itself
-// some other way, as d3d11_device_t asks. Windows only.
+// An ID3D11ShaderResourceView * of a 2D texture on the device lent as run_config_t::d3d11_device,
+// in a format a shader can sample. The program draws into the texture on the loop thread, or from
+// another inside the device's multithread lock, as d3d11_device_t says, and leaves it bound for
+// writing nowhere, as a render target or for unordered access: Direct3D would read it as empty.
+// Windows only.
 [[nodiscard]] native_texture_t d3d11_texture(void *shader_resource_view);
 // An ID3D12Resource *, a 2D texture of one layer and one sample on the device lent as
 // run_config_t::d3d12_device, in a state that includes D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
 // whenever a frame is drawn: the renderer's frames go on the lent queue, so the program's own
 // barriers on that queue order around them. Windows only.
 [[nodiscard]] native_texture_t d3d12_texture(void *resource);
-// An id<MTLTexture> on the device lent as run_config_t::metal_device, bridged to a pointer. Apple
-// only.
+// An id<MTLTexture> on the device lent as run_config_t::metal_device, bridged to a pointer: a 2D
+// texture with MTLTextureUsageShaderRead. The renderer draws on a command queue of its own, so
+// what the program drew into the texture is committed before a frame is drawn. Apple only.
 [[nodiscard]] native_texture_t metal_texture(void *texture);
 // A VkImageView on the device lent as run_config_t::vulkan_device, and its VkFormat, which a view
 // cannot be asked for. The image is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL whenever a frame is
@@ -1110,8 +1115,8 @@ struct texture_region_t
 //
 // The texture is read when a frame is drawn, so drawing into it and then waking the component (a
 // behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node. To
-// draw it at the size it is shown, give its box a pressable_t: bounds() times scope_t::scale() is
-// its size in pixels, and bounds_event_t says when that changed.
+// draw it at the size it is shown, give its box a pressable_t: laid_out() times scope_t::scale()
+// is the box's size in pixels, and bounds_event_t says when that changed.
 struct texture_t
 {
   extent_t size;
@@ -2429,8 +2434,11 @@ struct vulkan_device_t
 // ID3D11Device *, as a pointer so this header needs no d3d11.h. The renderer makes its swap chain,
 // pipeline and buffers on it and releases only those. It draws through the device's immediate
 // context from the loop thread and leaves that context's state as it last set it, so the program
-// must not use the immediate context from another thread while the loop draws, and sets its own
-// state when it draws. The device must be at feature level 11_0 or above.
+// sets its own state when it draws, and must not use the immediate context from another thread
+// while the loop draws. Unless the device is multithread-protected (ID3D11Multithread): the
+// renderer then draws each frame inside that lock, and a program that draws inside it too
+// (Enter, its state, its draws, Leave) may do so from any thread (G107). The device must be at
+// feature level 11_0 or above.
 struct d3d11_device_t
 {
   void *device = nullptr;

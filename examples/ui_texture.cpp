@@ -25,10 +25,10 @@ Copyright (c) 2026 Jørgen Lind
 // (G98), and draws a moving test picture into a texture with a shader of its own; ui::texture_t
 // shows that texture between ordinary widgets, rounded, with a caption drawn over it.
 //
-// The picture is drawn at the size its box has in pixels, and again when the box changes
-// (ui::bounds_event_t), so it stays sharp while the window is resized, playing or paused. "Half
-// size" draws it at half that instead, which the toolkit then stretches: the texture need not
-// match the box.
+// The picture is drawn at the size its box has in pixels, and again when the box or the window's
+// scale changes (ui::bounds_event_t), so it stays sharp while the window is resized, playing or
+// paused. "Half size" draws it at half that instead, which the toolkit then stretches: the texture
+// need not match the box.
 //
 // vui_ui_texture [milliseconds]: with a number it closes by itself, as the other examples do.
 
@@ -258,7 +258,7 @@ struct viewer_t
 
   ui::node_t view() const
   {
-    const auto room = area.bounds();
+    const auto room = area.laid_out();
     return ui::column_t{.gap = 10,
                         .align = ui::align_t::stretch,
                         .padding = 12,
@@ -271,9 +271,11 @@ struct viewer_t
                                       ui::mount(half_box, {.label = "Half size", .checked = half}),
                                       ui::mount(bars_box, {.label = "Colour bars", .checked = bars}),
                                     }},
-                          // Clipping, so the box is the size the column gives it and not the size
-                          // of what is in it: the picture follows the box, never the other way.
-                          ui::box_t{.color = black,
+                          // Clipping and with a size of its own, however small, so the box is as
+                          // large as the column makes it and never as large as what is in it: the
+                          // picture follows the box, and the box can shrink again.
+                          ui::box_t{.size = {1, 1},
+                                    .color = black,
                                     .radius = rounded ? 18.0f : 0.0f,
                                     .events = area,
                                     .grow = 1,
@@ -299,10 +301,11 @@ struct viewer_t
                         }};
   }
 
-  // The picture at the size its box has in pixels, or half of it.
+  // The picture at the size its box has in pixels, or half of it. The whole box, laid_out(), not
+  // bounds(), which is only the part of it a clipping box around it leaves.
   void draw(ui::scope_t &scope)
   {
-    const auto room = area.bounds();
+    const auto room = area.laid_out();
     const float pixels = scope.scale() * (half ? 0.5f : 1.0f);
     picture = painter->draw({int(std::lround(float(room.width) * pixels)), int(std::lround(float(room.height) * pixels))}, float(seconds), bars);
     ++drawn;
@@ -399,7 +402,9 @@ int main(int argc, char **argv)
       }(*window, limit);
       ui::run_config_t config;
       // The device the picture is drawn with is the one the toolkit draws with: lending it is what
-      // makes the texture the toolkit's to read. It also selects Direct3D 11.
+      // makes the texture the toolkit's to read. Lending selects Direct3D 11; it is named as well,
+      // so the environment's VUI_RENDER_API cannot pick a renderer that shows an empty box.
+      config.api = ui::render_api_t::d3d11;
       config.d3d11_device = ui::d3d11_device_t{painter.device()};
       bool ours = false;
       config.on_renderer = [&ours](std::string_view what)

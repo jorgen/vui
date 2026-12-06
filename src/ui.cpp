@@ -2042,6 +2042,9 @@ private:
   void forget_chunks(slot_t &slot)
   {
     slot.chunk.valid = false;
+    // What it kept of the program's goes now: it may not be drawn again for a long time, and its
+    // view may no longer show that texture (G107).
+    slot.chunk.textures.clear();
     for (const auto &entry : slot.entries)
     {
       if (entry.child && entry.child->subtree_dirty)
@@ -2153,17 +2156,24 @@ private:
   void update_bounds()
   {
     ++_bounds_frame;
+    // A new scale is a new size in pixels for every box, though none moved.
+    const bool rescaled = _scale != _bounds_scale;
+    _bounds_scale = _scale;
     for (const auto &item : _items)
     {
       auto *source = const_cast<pressable_t *>(item.box->events.source);
       if (!source || source->_bounds_frame == _bounds_frame)
         continue;
       source->_bounds_frame = _bounds_frame;
-      if (source->_bounds != item.rect || source->_laid_out != item.whole)
+      const bool moved = source->_bounds != item.rect || source->_laid_out != item.whole;
+      if (moved)
       {
         source->_bounds = item.rect;
         source->_laid_out = item.whole;
         invalidate(*item.slot);
+      }
+      if (moved || rescaled)
+      {
         // A behaviour that fits something to the box hears of it too (G107).
         auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*source);
         if (listeners.subscribed())
@@ -2357,6 +2367,8 @@ private:
   // The program's textures this frame's runs show (G107). Emptied and filled again each frame, so
   // a texture nothing shows any more is let go of at the next one.
   std::vector<native_texture_t> _textures;
+  // The scale the bounds were last told at (bounds_event_t).
+  float _bounds_scale = 0;
   text_engine_t _text;
   std::vector<prim_t> _glyphs;
   std::unordered_map<const node_t *, placed_t> _measured;

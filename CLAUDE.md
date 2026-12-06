@@ -70,7 +70,8 @@ readme.
   are column arithmetic. A text input reads `typing_event_t`, never a merge of keys and text,
   which reorders them. A view that sizes itself from `pressable_t::bounds()` must not place
   anything that can grow the box being measured, or it grows every frame; put it in a
-  `box_t{.clip = true}`, which does not grow to fit its children.
+  `box_t{.clip = true}` that has a size of its own or is given one, which then does not grow to
+  fit its children (a clipping box with neither is as large as its content).
 - `examples/explorer/` has a shell layer the same way (`shell.h`, one file per platform), and
   `vui_explorer --probe` checks it in CI. A folder streams in batches from a worker thread; keep
   anything per file out of `shell::list`.
@@ -130,8 +131,10 @@ readme.
   each renderer binds it where the image atlas is for that one draw. A renderer draws nothing for
   a texture that is not its own. `native_texture_t::keep` holds the object while it is shown.
   `examples/ui_texture.cpp` (Windows, Direct3D 11) is the sample, and `test/test_ui_texture.cpp`
-  covers the toolkit's side with no renderer. `ui::bounds_event_t` tells a behaviour its box
-  changed, to draw a texture at the size it is shown.
+  covers the toolkit's side with no renderer. `ui::bounds_event_t` tells a behaviour its box or
+  the scale changed, to draw a texture at the size it is shown: `laid_out()` times
+  `scope_t::scale()`. On Direct3D 11 a program may draw its texture from another thread inside
+  the device's multithread lock, which the renderer holds for each frame.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

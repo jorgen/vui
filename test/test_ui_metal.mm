@@ -803,7 +803,8 @@ TEST_CASE("metal: a texture of the program's own is drawn texel for texel")
   {
     CAPTURE(int(format));
     id<MTLTexture> made = texture_of(device, format, 2, 2, four_texels);
-    REQUIRE(made != nil);
+    const bool was_made = made != nil;
+    REQUIRE(was_made);
     const auto texture = ui::metal_texture((__bridge void *)made);
     REQUIRE(bool(texture));
     CHECK(texture.api == ui::render_api_t::metal);
@@ -921,24 +922,35 @@ TEST_CASE("metal: metal_texture reads the texture's format and holds the texture
       CHECK(held.alpha == ui::texture_alpha_t::opaque);
     }
     // The program has let go; the texture lives by what `held` keeps.
-    CHECK(watch != nil);
+    const bool kept = watch != nil;
+    CHECK(kept);
   }
-  CHECK(watch == nil);
+  const bool gone = watch == nil;
+  CHECK(gone);
   @autoreleasepool
   {
     // A float format is taken to hold linear light.
     MTLTextureDescriptor *floats = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:2 height:2 mipmapped:NO];
     floats.usage = MTLTextureUsageShaderRead;
     id<MTLTexture> linear = [device newTextureWithDescriptor:floats];
-    REQUIRE(linear != nil);
+    const bool have_linear = linear != nil;
+    REQUIRE(have_linear);
     CHECK(!ui::metal_texture((__bridge void *)linear).encoded);
     // A texture no shader may read is no texture to show.
     MTLTextureDescriptor *target = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:2 height:2 mipmapped:NO];
     target.usage = MTLTextureUsageRenderTarget;
     target.storageMode = MTLStorageModePrivate;
     id<MTLTexture> unread = [device newTextureWithDescriptor:target];
-    REQUIRE(unread != nil);
+    const bool have_unread = unread != nil;
+    REQUIRE(have_unread);
     CHECK(!ui::metal_texture((__bridge void *)unread));
+    // Nor one of integers, which the shader's float sampler cannot read.
+    MTLTextureDescriptor *integers = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:2 height:2 mipmapped:NO];
+    integers.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> counted = [device newTextureWithDescriptor:integers];
+    const bool have_counted = counted != nil;
+    REQUIRE(have_counted);
+    CHECK(!ui::metal_texture((__bridge void *)counted));
   }
 }
 
@@ -973,7 +985,8 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
     std::optional<ui::detail::offscreen_image_t> image;
   };
   id<MTLTexture> made = texture_of(lent, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
-  REQUIRE(made != nil);
+  const bool was_made = made != nil;
+  REQUIRE(was_made);
   vio::event_loop_t loop;
   seen_t seen;
   void *device = (__bridge void *)lent;

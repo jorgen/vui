@@ -57,9 +57,16 @@ stutter or doubled frames. Two things were done for Windows only and are open qu
 - **A program's texture on Metal (G107) was written without a compiler.** `src/ui_metal.mm`
   (`program_texture`, the run loop in `draw`, `metal_texture` at the end) and the `metal: *texture*`
   cases at the end of `test/test_ui_metal.mm` have never been built: make them build and pass
-  first. Then write the Metal twin of `examples/ui_texture.cpp`, which is Direct3D 11 only: a
-  device of the program's own, lent, a shader that draws into an `MTLTexture` with
-  `MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead`, shown by `ui::texture_t`.
+  first. Two things in them rest on what Apple's documentation would have to confirm: the test
+  that watches a texture through a `__weak` reference (if the texture's class cannot be weakly
+  referenced it traps, and wants another way to see the release), and the order between the
+  program's command queue and the renderer's own (the renderer makes its own queue, G98, and
+  the header asks the program to commit what drew the texture before the frame; if Metal does
+  not order two queues by itself and that is too little, lend the queue with the device, as
+  Direct3D 12 does, G108). Then write the Metal twin of `examples/ui_texture.cpp`, which is
+  Direct3D 11 only: a device of the program's own, lent, a shader that draws into an
+  `MTLTexture` with `MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead`, shown by
+  `ui::texture_t`.
 
 **Linux only:**
 

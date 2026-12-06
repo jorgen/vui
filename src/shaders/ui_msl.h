@@ -671,76 +671,81 @@ struct pixelInput_0
 #line 271
         thread uint height_0;
         (*((&width_0)) = (_S33).get_width(0)),(*((&height_0)) = (_S33).get_height(0));
-        float2 half_texel_0 = float2(0.5f)  / float2(float(width_0), float(height_0));
+
+#line 272
+        float2 _S34 = float2(0.5f) ;
+        float2 half_texel_0 = _S34 / float2(float(width_0), float(height_0));
         float2 first_0 = _S29.border_1.xy;
-        float2 _S34 = _S29.border_1.zw;
+        float2 _S35 = _S29.border_1.zw;
 
 #line 275
-        float2 last_0 = first_0 + _S34;
-        float2 low_0 = min(first_0, last_0) + half_texel_0;
+        float2 last_0 = first_0 + _S35;
 
-        float4 c_3 = (((&kernelContext_2)->images_0).sample(((&kernelContext_2)->linear_sampler_0), (clamp(first_0 + uv_0 * _S34, low_0, max(max(first_0, last_0) - half_texel_0, low_0))), level((0.0f))));
+        float2 middle_0 = _S34 * (first_0 + last_0);
+
+
+        float4 c_3 = (((&kernelContext_2)->images_0).sample(((&kernelContext_2)->linear_sampler_0), (clamp(first_0 + uv_0 * _S35, min(min(first_0, last_0) + half_texel_0, middle_0), max(max(first_0, last_0) - half_texel_0, middle_0))), level((0.0f))));
 
 
         float alpha_1 = c_3.w;
         float3 rgb_0 = c_3.xyz;
-        float _S35 = _S29.params_2.x;
+        float _S36 = _S29.params_2.x;
 
-#line 283
+#line 285
         float3 rgb_1;
 
-#line 283
-        if(_S35 < 0.5f)
+#line 285
+        if(_S36 < 0.5f)
         {
 
-#line 283
+#line 285
             rgb_1 = rgb_0;
 
-#line 283
+#line 285
             alpha_0 = 1.0f;
 
-#line 283
+#line 285
         }
         else
         {
 
-#line 285
-            if(_S35 < 1.5f)
+#line 287
+            if(_S36 < 1.5f)
             {
 
-#line 286
+#line 288
                 if(alpha_1 > 0.0f)
                 {
 
-#line 286
+#line 288
                     rgb_1 = rgb_0 / float3(alpha_1) ;
 
-#line 286
+#line 288
                 }
                 else
                 {
 
-#line 286
+#line 288
                     rgb_1 = float3(0.0f) ;
 
-#line 286
+#line 288
                 }
 
-#line 285
+#line 287
             }
             else
             {
 
-#line 285
+#line 287
                 rgb_1 = rgb_0;
 
-#line 285
+#line 287
             }
 
-#line 285
+#line 287
             alpha_0 = alpha_1;
 
-#line 283
+#line 285
         }
 
 
@@ -748,28 +753,28 @@ struct pixelInput_0
         if((_S29.params_2.y) > 0.5f)
         {
 
-#line 287
+#line 289
             rgb_1 = to_linear_0(rgb_1);
 
-#line 287
+#line 289
         }
 
 
         if((_S29.radii_3.x) > 0.0f)
         {
 
-#line 290
+#line 292
             mask_0 = saturate(0.5f - rounded_box_0(p_2 - _S31, _S32, _S29.radii_3));
 
-#line 290
+#line 292
         }
         else
         {
 
-#line 290
+#line 292
             mask_0 = 1.0f;
 
-#line 290
+#line 292
         }
 
         color_0 = float4(rgb_1 * float3(alpha_0) , alpha_0) * float4((_S29.fill_2.w * mask_0)) ;
@@ -779,13 +784,13 @@ struct pixelInput_0
     else
     {
 
-#line 294
+#line 296
         if(_S30 > 5.5f)
         {
 
             color_0 = _S29.fill_2;
 
-#line 294
+#line 296
         }
         else
         {
@@ -796,185 +801,185 @@ struct pixelInput_0
 
 
                 float2 p_3 = position_1.xy;
-                float2 _S36 = _S29.box_1.xy;
-
-#line 304
-                float2 _S37 = _S29.box_1.zw;
-                float2 _S38 = _S29.border_1.xy;
-
-#line 305
-                float2 _S39 = _S29.border_1.zw;
-
-#line 305
-                float2 _S40 = float2(0.5f) ;
-
-#line 305
-                float2 texel_0 = clamp(_S38 + (p_3 - (_S36 - _S37)) / (float2(2.0f)  * _S37) * _S39, _S38 + _S40, _S38 + _S39 - _S40);
-
-#line 305
-                texture2d<float, access::sample> _S41 = (&kernelContext_2)->images_0;
-                thread uint width_1;
+                float2 _S37 = _S29.box_1.xy;
 
 #line 306
+                float2 _S38 = _S29.box_1.zw;
+                float2 _S39 = _S29.border_1.xy;
+
+#line 307
+                float2 _S40 = _S29.border_1.zw;
+
+#line 307
+                float2 _S41 = float2(0.5f) ;
+
+#line 307
+                float2 texel_0 = clamp(_S39 + (p_3 - (_S37 - _S38)) / (float2(2.0f)  * _S38) * _S40, _S39 + _S41, _S39 + _S40 - _S41);
+
+#line 307
+                texture2d<float, access::sample> _S42 = (&kernelContext_2)->images_0;
+                thread uint width_1;
+
+#line 308
                 thread uint height_1;
-                (*((&width_1)) = (_S41).get_width(0)),(*((&height_1)) = (_S41).get_height(0));
+                (*((&width_1)) = (_S42).get_width(0)),(*((&height_1)) = (_S42).get_height(0));
                 float4 c_4 = (((&kernelContext_2)->images_0).sample(((&kernelContext_2)->linear_sampler_0), (texel_0 / float2(float(width_1), float(height_1))), level((0.0f))));
 
                 if((_S29.radii_3.x) > 0.0f)
                 {
 
-#line 310
-                    alpha_0 = saturate(0.5f - rounded_box_0(p_3 - _S36, _S37, _S29.radii_3));
+#line 312
+                    alpha_0 = saturate(0.5f - rounded_box_0(p_3 - _S37, _S38, _S29.radii_3));
 
-#line 310
+#line 312
                 }
                 else
                 {
 
-#line 310
+#line 312
                     alpha_0 = 1.0f;
 
-#line 310
+#line 312
                 }
 
-                float _S42 = c_4.w;
+                float _S43 = c_4.w;
 
-#line 312
-                color_0 = float4(c_4.xyz * float3(_S42) , _S42) * float4((_S29.fill_2.w * alpha_0)) ;
+#line 314
+                color_0 = float4(c_4.xyz * float3(_S43) , _S43) * float4((_S29.fill_2.w * alpha_0)) ;
 
-#line 299
+#line 301
             }
             else
             {
 
-#line 314
+#line 316
                 if(_S30 > 3.5f)
                 {
 
 
-                    float2 _S43 = _S29.radii_3.zw;
-                    int3 _S44 = int3(int2(_S29.radii_3.xy + clamp(floor(((position_1.xy / (&kernelContext_2)->push_0->scale_0 - (&kernelContext_2)->push_0->origin_0) / float2((&kernelContext_2)->push_0->zoom_0)  - _S29.border_1.xy) / _S29.border_1.zw * _S43), float2(0.0f) , _S43 - float2(1.0f) )), int(0));
-                    color_0 = float4(to_linear_0(saturate(viridis_0((((&kernelContext_2)->atlas_0).read(vec<uint,2>(((_S44)).xy), uint(((_S44)).z)).x)))), 1.0f) * float4(_S29.fill_2.w) ;
+                    float2 _S44 = _S29.radii_3.zw;
+                    int3 _S45 = int3(int2(_S29.radii_3.xy + clamp(floor(((position_1.xy / (&kernelContext_2)->push_0->scale_0 - (&kernelContext_2)->push_0->origin_0) / float2((&kernelContext_2)->push_0->zoom_0)  - _S29.border_1.xy) / _S29.border_1.zw * _S44), float2(0.0f) , _S44 - float2(1.0f) )), int(0));
+                    color_0 = float4(to_linear_0(saturate(viridis_0((((&kernelContext_2)->atlas_0).read(vec<uint,2>(((_S45)).xy), uint(((_S45)).z)).x)))), 1.0f) * float4(_S29.fill_2.w) ;
 
-#line 314
+#line 316
                 }
                 else
                 {
 
-#line 322
+#line 324
                     if(_S30 > 2.5f)
                     {
 
-#line 331
+#line 333
                         float2 p_4 = position_1.xy;
-                        float _S45 = p_4.x;
+                        float _S46 = p_4.x;
 
-#line 332
-                        float across_0 = (_S45 / (&kernelContext_2)->push_0->scale_0.x - (&kernelContext_2)->push_0->origin_0.x) / (&kernelContext_2)->push_0->zoom_0;
+#line 334
+                        float across_0 = (_S46 / (&kernelContext_2)->push_0->scale_0.x - (&kernelContext_2)->push_0->origin_0.x) / (&kernelContext_2)->push_0->zoom_0;
                         if(across_0 < (_S29.radii_3.y))
                         {
 
-#line 333
+#line 335
                             has_start_0 = true;
 
-#line 333
+#line 335
                         }
                         else
                         {
 
-#line 333
+#line 335
                             has_start_0 = across_0 >= (_S29.radii_3.z);
 
-#line 333
+#line 335
                         }
 
-#line 333
+#line 335
                         if(has_start_0)
                         {
 
-#line 334
+#line 336
                             discard_fragment();
 
-#line 333
+#line 335
                         }
 
-                        float _S46 = _S29.box_1.x;
-                        float _S47 = _S29.box_1.y;
+                        float _S47 = _S29.box_1.x;
+                        float _S48 = _S29.box_1.y;
 
-#line 336
-                        float slope_0 = (_S29.box_1.w - _S47) / (_S29.box_1.z - _S46);
+#line 338
+                        float slope_0 = (_S29.box_1.w - _S48) / (_S29.box_1.z - _S47);
 
-                        float _S48 = p_4.y;
-                        color_0 = _S29.fill_2 * float4(saturate((_S48 - (_S47 + slope_0 * (_S45 - _S46))) * rsqrt(1.0f + slope_0 * slope_0) + 0.5f))  * float4(saturate(_S29.radii_3.x - _S48 + 0.5f)) ;
+                        float _S49 = p_4.y;
+                        color_0 = _S29.fill_2 * float4(saturate((_S49 - (_S48 + slope_0 * (_S46 - _S47))) * rsqrt(1.0f + slope_0 * slope_0) + 0.5f))  * float4(saturate(_S29.radii_3.x - _S49 + 0.5f)) ;
 
-#line 322
+#line 324
                     }
                     else
                     {
 
-#line 341
+#line 343
                         if(_S30 > 1.5f)
                         {
 
-#line 347
+#line 349
                             float2 p_5 = position_1.xy;
                             if((_S29.radii_3.x) != 0.0f)
                             {
 
-#line 348
+#line 350
                                 has_start_0 = true;
 
-#line 348
+#line 350
                             }
                             else
                             {
 
-#line 348
+#line 350
                                 has_start_0 = (_S29.radii_3.y) != 0.0f;
 
-#line 348
+#line 350
                             }
 
-#line 348
+#line 350
                             bool has_end_0;
                             if((_S29.radii_3.z) != 0.0f)
                             {
 
-#line 349
+#line 351
                                 has_end_0 = true;
 
-#line 349
+#line 351
                             }
                             else
                             {
 
-#line 349
+#line 351
                                 has_end_0 = (_S29.radii_3.w) != 0.0f;
 
-#line 349
+#line 351
                             }
 
-#line 349
-                            bool _S49;
+#line 351
+                            bool _S50;
                             if(has_start_0)
                             {
 
-#line 350
-                                _S49 = true;
+#line 352
+                                _S50 = true;
 
-#line 350
+#line 352
                             }
                             else
                             {
 
-#line 350
-                                _S49 = has_end_0;
+#line 352
+                                _S50 = has_end_0;
 
-#line 350
+#line 352
                             }
 
-#line 350
-                            if(_S49)
+#line 352
+                            if(_S50)
                             {
                                 float qx_0 = (p_5.x / (&kernelContext_2)->push_0->scale_0.x - (&kernelContext_2)->push_0->origin_0.x) / (&kernelContext_2)->push_0->zoom_0;
                                 float qy_0 = (p_5.y / (&kernelContext_2)->push_0->scale_0.y - (&kernelContext_2)->push_0->origin_0.y) / (&kernelContext_2)->push_0->zoom_0;
@@ -982,35 +987,8 @@ struct pixelInput_0
                                 if(has_start_0)
                                 {
 
-#line 355
-                                    _S49 = (plane_side_0(q_2, _S29.border_1.xy, _S29.radii_3.xy)) < 0.0f;
-
-#line 355
-                                }
-                                else
-                                {
-
-#line 355
-                                    _S49 = false;
-
-#line 355
-                                }
-
-#line 355
-                                if(_S49)
-                                {
-
-#line 356
-                                    discard_fragment();
-
-#line 355
-                                }
-
-                                if(has_end_0)
-                                {
-
 #line 357
-                                    _S49 = (plane_side_0(q_2, _S29.border_1.zw, _S29.radii_3.zw)) >= 0.0f;
+                                    _S50 = (plane_side_0(q_2, _S29.border_1.xy, _S29.radii_3.xy)) < 0.0f;
 
 #line 357
                                 }
@@ -1018,13 +996,13 @@ struct pixelInput_0
                                 {
 
 #line 357
-                                    _S49 = false;
+                                    _S50 = false;
 
 #line 357
                                 }
 
 #line 357
-                                if(_S49)
+                                if(_S50)
                                 {
 
 #line 358
@@ -1033,246 +1011,273 @@ struct pixelInput_0
 #line 357
                                 }
 
-#line 350
+                                if(has_end_0)
+                                {
+
+#line 359
+                                    _S50 = (plane_side_0(q_2, _S29.border_1.zw, _S29.radii_3.zw)) >= 0.0f;
+
+#line 359
+                                }
+                                else
+                                {
+
+#line 359
+                                    _S50 = false;
+
+#line 359
+                                }
+
+#line 359
+                                if(_S50)
+                                {
+
+#line 360
+                                    discard_fragment();
+
+#line 359
+                                }
+
+#line 352
                             }
 
-#line 360
-                            float2 _S50 = _S29.box_1.xy;
+#line 362
+                            float2 _S51 = _S29.box_1.xy;
 
-#line 360
-                            float2 pa_0 = p_5 - _S50;
-                            float2 _S51 = _S29.box_1.zw;
+#line 362
+                            float2 pa_0 = p_5 - _S51;
+                            float2 _S52 = _S29.box_1.zw;
 
-#line 361
-                            float2 ba_0 = _S51 - _S50;
+#line 363
+                            float2 ba_0 = _S52 - _S51;
                             float length2_0 = dot(ba_0, ba_0);
                             if(length2_0 > 9.99999997475242708e-07f)
                             {
 
-#line 363
+#line 365
                                 alpha_0 = dot(pa_0, ba_0) / length2_0;
 
-#line 363
+#line 365
                             }
                             else
                             {
 
-#line 363
+#line 365
                                 alpha_0 = 0.0f;
 
-#line 363
+#line 365
                             }
 
                             if(length2_0 <= 9.99999997475242708e-07f)
                             {
 
-#line 365
+#line 367
                                 has_start_0 = true;
 
-#line 365
+#line 367
                             }
                             else
                             {
 
-#line 365
+#line 367
                                 if(alpha_0 < 0.0f)
                                 {
 
-#line 365
+#line 367
                                     has_start_0 = !has_start_0;
 
-#line 365
+#line 367
                                 }
                                 else
                                 {
 
-#line 365
+#line 367
                                     has_start_0 = false;
 
-#line 365
+#line 367
                                 }
 
-#line 365
+#line 367
                             }
 
-#line 365
+#line 367
                             if(has_start_0)
                             {
 
-#line 365
+#line 367
                                 mask_0 = length(pa_0);
 
-#line 365
+#line 367
                             }
                             else
                             {
 
-#line 367
+#line 369
                                 if(alpha_0 > 1.0f)
                                 {
 
-#line 367
+#line 369
                                     has_start_0 = !has_end_0;
 
-#line 367
+#line 369
                                 }
                                 else
                                 {
 
-#line 367
+#line 369
                                     has_start_0 = false;
 
-#line 367
+#line 369
                                 }
 
-#line 367
+#line 369
                                 if(has_start_0)
                                 {
 
-#line 367
-                                    mask_0 = length(p_5 - _S51);
+#line 369
+                                    mask_0 = length(p_5 - _S52);
 
-#line 367
+#line 369
                                 }
                                 else
                                 {
 
-#line 367
+#line 369
                                     mask_0 = abs(pa_0.x * ba_0.y - pa_0.y * ba_0.x) * rsqrt(length2_0);
 
-#line 367
+#line 369
                                 }
 
-#line 365
+#line 367
                             }
 
-#line 371
-                            float _S52 = _S29.params_2.x;
+#line 373
+                            float _S53 = _S29.params_2.x;
 
-#line 371
-                            float _S53 = max(_S52, 0.5f);
-                            color_0 = _S29.fill_2 * float4((saturate(_S53 + 0.5f - mask_0) * (_S52 / _S53))) ;
+#line 373
+                            float _S54 = max(_S53, 0.5f);
+                            color_0 = _S29.fill_2 * float4((saturate(_S54 + 0.5f - mask_0) * (_S53 / _S54))) ;
 
-#line 341
+#line 343
                         }
                         else
                         {
 
-#line 374
+#line 376
                             if(_S30 > 0.5f)
                             {
 
 
-                                int3 _S54 = int3(int2(floor(position_1.xy) + _S29.glyph_1.xy), int(0));
+                                int3 _S55 = int3(int2(floor(position_1.xy) + _S29.glyph_1.xy), int(0));
 
-#line 378
-                                color_0 = _S29.fill_2 * float4((((&kernelContext_2)->atlas_0).read(vec<uint,2>(((_S54)).xy), uint(((_S54)).z)).x)) ;
+#line 380
+                                color_0 = _S29.fill_2 * float4((((&kernelContext_2)->atlas_0).read(vec<uint,2>(((_S55)).xy), uint(((_S55)).z)).x)) ;
 
-#line 374
+#line 376
                             }
                             else
                             {
 
 
 
-                                float _S55 = _S29.params_2.y;
+                                float _S56 = _S29.params_2.y;
 
-#line 380
-                                if(_S55 > 0.0f)
+#line 382
+                                if(_S56 > 0.0f)
                                 {
 
 
-                                    color_0 = _S29.fill_2 * float4((0.5f - 0.5f * erf_approx_0(rounded_box_0(position_1.xy - _S29.box_1.xy, _S29.box_1.zw, _S29.radii_3) / (1.4142135381698608f * _S55)))) ;
+                                    color_0 = _S29.fill_2 * float4((0.5f - 0.5f * erf_approx_0(rounded_box_0(position_1.xy - _S29.box_1.xy, _S29.box_1.zw, _S29.radii_3) / (1.4142135381698608f * _S56)))) ;
 
-#line 380
+#line 382
                                 }
                                 else
                                 {
 
-#line 388
+#line 390
                                     float d_1 = rounded_box_0(position_1.xy - _S29.box_1.xy, _S29.box_1.zw, _S29.radii_3);
                                     float outer_0 = saturate(0.5f - d_1);
-                                    float _S56 = _S29.params_2.x;
+                                    float _S57 = _S29.params_2.x;
 
-#line 390
-                                    if(_S56 > 0.0f)
+#line 392
+                                    if(_S57 > 0.0f)
                                     {
 
-#line 390
-                                        alpha_0 = saturate(0.5f - (d_1 + _S56));
+#line 392
+                                        alpha_0 = saturate(0.5f - (d_1 + _S57));
 
-#line 390
+#line 392
                                     }
                                     else
                                     {
 
-#line 390
+#line 392
                                         alpha_0 = 1.0f;
 
-#line 390
+#line 392
                                     }
                                     color_0 = mix(_S29.border_1, _S29.fill_2, float4(alpha_0) ) * float4(outer_0) ;
 
-#line 380
+#line 382
                                 }
 
-#line 374
+#line 376
                             }
 
-#line 341
+#line 343
                         }
 
-#line 322
+#line 324
                     }
 
-#line 314
+#line 316
                 }
 
-#line 299
+#line 301
             }
 
-#line 294
+#line 296
         }
 
 #line 264
     }
 
-#line 393
+#line 395
     if(((&kernelContext_2)->push_0->encode_srgb_0) > 0.5f)
     {
 
-#line 393
+#line 395
         has_start_0 = (color_0.w) > 0.0f;
 
-#line 393
+#line 395
     }
     else
     {
 
-#line 393
+#line 395
         has_start_0 = false;
 
-#line 393
+#line 395
     }
 
-#line 393
+#line 395
     if(has_start_0)
     {
 
-#line 394
+#line 396
         color_0.xyz = to_srgb_0(color_0.xyz / float3(color_0.w) ) * float3(color_0.w) ;
 
-#line 393
+#line 395
     }
 
-#line 393
-    pixelOutput_0 _S57 = { color_0 };
+#line 395
+    pixelOutput_0 _S58 = { color_0 };
 
-    return _S57;
+    return _S58;
 }
 
 
-#line 395
+#line 397
 struct vertexMain_Result_0
 {
     float4 position_2 [[position]];
@@ -1285,7 +1290,7 @@ struct vertexMain_Result_0
 };
 
 
-#line 395
+#line 397
 struct vertexInput_0
 {
     float4 rect_1 [[attribute(0)]];
@@ -1297,79 +1302,79 @@ struct vertexInput_0
 };
 
 
-#line 395
-[[vertex]] vertexMain_Result_0 vertexMain(vertexInput_0 _S58 [[stage_in]], uint vertex_1 [[vertex_id]], Push_0 constant* push_2 [[buffer(0)]], texture2d<float, access::sample> images_2 [[texture(1)]], sampler linear_sampler_2 [[sampler(0)]], texture2d<float, access::sample> atlas_2 [[texture(0)]])
+#line 397
+[[vertex]] vertexMain_Result_0 vertexMain(vertexInput_0 _S59 [[stage_in]], uint vertex_1 [[vertex_id]], Push_0 constant* push_2 [[buffer(0)]], texture2d<float, access::sample> images_2 [[texture(1)]], sampler linear_sampler_2 [[sampler(0)]], texture2d<float, access::sample> atlas_2 [[texture(0)]])
 {
 
-#line 395
+#line 397
     thread KernelContext_0 kernelContext_3;
 
-#line 395
+#line 397
     (&kernelContext_3)->push_0 = push_2;
 
-#line 395
+#line 397
     (&kernelContext_3)->images_0 = images_2;
 
-#line 395
+#line 397
     (&kernelContext_3)->linear_sampler_0 = linear_sampler_2;
 
-#line 395
+#line 397
     (&kernelContext_3)->atlas_0 = atlas_2;
 
-#line 395
-    thread Prim_0 _S59;
+#line 397
+    thread Prim_0 _S60;
 
-#line 395
-    (&_S59)->rect_0 = _S58.rect_1;
+#line 397
+    (&_S60)->rect_0 = _S59.rect_1;
 
-#line 395
-    (&_S59)->radii_1 = _S58.radii_5;
+#line 397
+    (&_S60)->radii_1 = _S59.radii_5;
 
-#line 395
-    (&_S59)->fill_1 = _S58.fill_4;
+#line 397
+    (&_S60)->fill_1 = _S59.fill_4;
 
-#line 395
-    (&_S59)->border_color_0 = _S58.border_color_1;
+#line 397
+    (&_S60)->border_color_0 = _S59.border_color_1;
 
-#line 395
-    (&_S59)->params_1 = _S58.params_4;
+#line 397
+    (&_S60)->params_1 = _S59.params_4;
 
-#line 395
-    (&_S59)->kind_0 = _S58.kind_1;
+#line 397
+    (&_S60)->kind_0 = _S59.kind_1;
 
-#line 395
-    Varyings_0 _S60 = vertex_of_0(&_S59, vertex_1, &kernelContext_3);
+#line 397
+    Varyings_0 _S61 = vertex_of_0(&_S60, vertex_1, &kernelContext_3);
 
 #line 83
-    thread Varyings_0 out_1 = _S60;
+    thread Varyings_0 out_1 = _S61;
     (&out_1)->position_0.y = - (&out_1)->position_0.y;
 
 #line 84
-    thread vertexMain_Result_0 _S61;
+    thread vertexMain_Result_0 _S62;
 
 #line 84
-    (&_S61)->position_2 = out_1.position_0;
+    (&_S62)->position_2 = out_1.position_0;
 
 #line 84
-    (&_S61)->box_2 = out_1.box_0;
+    (&_S62)->box_2 = out_1.box_0;
 
 #line 84
-    (&_S61)->radii_4 = out_1.radii_0;
+    (&_S62)->radii_4 = out_1.radii_0;
 
 #line 84
-    (&_S61)->fill_3 = out_1.fill_0;
+    (&_S62)->fill_3 = out_1.fill_0;
 
 #line 84
-    (&_S61)->border_2 = out_1.border_0;
+    (&_S62)->border_2 = out_1.border_0;
 
 #line 84
-    (&_S61)->params_3 = out_1.params_0;
+    (&_S62)->params_3 = out_1.params_0;
 
 #line 84
-    (&_S61)->glyph_2 = out_1.glyph_0;
+    (&_S62)->glyph_2 = out_1.glyph_0;
 
 #line 84
-    return _S61;
+    return _S62;
 }
 
 )msl";

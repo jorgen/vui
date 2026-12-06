@@ -30,6 +30,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <vio/event_loop.h>
@@ -82,15 +83,16 @@ struct frame_copy_t
 
 using frames_t = std::vector<frame_copy_t>;
 
-// Show `root` in a 200x100 null window until `done` says so, or for some frames, and keep every
-// frame; `note` is asked about each as it is laid out.
+// Show `root` in a 200x100 null window until `done` says so, or for two frames, and keep every
+// frame; `note` is asked about each as it is laid out, and `poke` is given the window once, after
+// the second frame.
 template <typename C>
-frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std::function<bool()> note = {})
+frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std::function<bool()> note = {}, std::function<void(vui::window_t &)> poke = {})
 {
   frames_t frames;
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, C &root, frames_t &frames, std::function<bool(const frames_t &)> done, std::function<bool()> note) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, C &root, frames_t &frames, std::function<bool(const frames_t &)> done, std::function<bool()> note, std::function<void(vui::window_t &)> poke) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -110,13 +112,18 @@ frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std
                      frame.noted = note && note();
                    };
                    auto running = ui::run(*window, root, std::move(config));
-                   for (int i = 0; i < 100 && !(done ? done(frames) : i >= 4); ++i)
+                   // Two frames by default: the first lays out, the second has the bounds it gave.
+                   for (int i = 0; i < 200 && !(done ? done(frames) : frames.size() >= 2); ++i)
+                   {
+                     if (poke && frames.size() >= 2)
+                       std::exchange(poke, {})(*window);
                      (void)co_await vio::sleep(loop, 10ms);
+                   }
                    window->close();
                    co_await std::move(running);
                  }
                  loop.stop();
-               }(loop, root, frames, std::move(done), std::move(note)));
+               }(loop, root, frames, std::move(done), std::move(note), std::move(poke)));
   return frames;
 }
 } // namespace
@@ -279,7 +286,7 @@ struct fading_t
 } // namespace
 
 // native_texture_t::keep is what lets a program let go of a texture without asking what a view
-// still shows: the toolkit holds it while the node is drawn and for one frame more.
+// still shows: the toolkit holds it for as long as a frame names the texture, and no longer.
 TEST_CASE("ui texture: what a texture keeps is held while a view shows it, and let go after")
 {
   static int object = 0;
@@ -310,8 +317,12 @@ TEST_CASE("ui texture: what a texture keeps is held while a view shows it, and l
     }
   }
   CHECK(shown >= 1);
-  // The frame that first shows nothing still has the last list's hold; the one after has none.
-  CHECK(!frames.back().noted);
+  // A frame that shows nothing holds nothing: the view, its chunk and the list all let go.
+  for (const auto &frame : frames)
+  {
+    if (frame.handles.empty())
+      CHECK(!frame.noted);
+  }
   CHECK(watch.expired());
 }
 
@@ -369,4 +380,95 @@ TEST_CASE("ui texture: a behaviour hears when the box it fills changes")
   REQUIRE(root.heard.size() == 2);
   CHECK(root.heard[0] == ui::rect_t{0, 10, 40, 30});
   CHECK(root.heard[1] == ui::rect_t{0, 10, 70, 30});
+}
+
+// A box keeps its place and size in layout units when the window moves to a display of another
+// scale, but not its size in pixels, which is what a texture is drawn to.
+TEST_CASE("ui texture: a behaviour hears of a new scale as it does of a new box")
+{
+  struct root_t
+  {
+    ui::pressable_t area;
+    std::vector<float> scales;
+    ui::node_t view() const
+    {
+      return ui::column_t{.children = {ui::box_t{.size = {60, 30}, .color = red, .events = area}}};
+    }
+    ui::behaviour_t behave(ui::scope_t &scope)
+    {
+      auto changes = ui::subscribe<ui::bounds_event_t>(area);
+      while (auto change = co_await changes)
+      {
+        CHECK(change->laid_out == ui::rect_t{0, 0, 60, 30});
+        scales.push_back(scope.scale());
+      }
+    }
+  } root;
+  // The same window at twice the pixels: 200 by 100 units as before.
+  frames_of(root, [&](const frames_t &) { return root.scales.size() >= 2; }, {}, [](vui::window_t &window) { window.impl()->on_resize({200, 100}, {400, 200}, 2.0f); });
+  REQUIRE(root.scales.size() == 2);
+  CHECK(root.scales[0] == 1.0f);
+  CHECK(root.scales[1] == 2.0f);
+}
+
+namespace
+{
+// Shows a texture until its sixth tick, then nothing.
+struct lets_go_t
+{
+  ui::native_texture_t texture;
+  ui::node_t view() const
+  {
+    return ui::texture_t{.size = {20, 20}, .texture = texture};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto ticks = ui::every(scope, 10ms);
+    while (auto tick = co_await ticks)
+    {
+      if (tick->count == 6)
+        texture = {};
+    }
+  }
+};
+} // namespace
+
+// A subtree that holds a chunk of its own and is out of view is not flattened again when it
+// changes. What its old chunk kept must go all the same: it may stay out of view for good.
+TEST_CASE("ui texture: a subtree out of view lets go of a texture it stopped showing")
+{
+  static int object = 0;
+  struct root_t
+  {
+    lets_go_t child;
+    int above = 0;
+    ui::node_t view() const
+    {
+      // A scaled mount always holds its own chunk. The box above it pushes it out of the window.
+      return ui::column_t{.children = {ui::box_t{.size = {10, above}, .color = blue}, ui::mount(child).scaled(2)}};
+    }
+    ui::behaviour_t behave(ui::scope_t &scope)
+    {
+      auto ticks = ui::every(scope, 10ms);
+      while (auto tick = co_await ticks)
+      {
+        if (tick->count == 2)
+          above = 400;
+      }
+    }
+  } root;
+  auto owner = std::make_shared<int>(7);
+  const std::weak_ptr<int> watch = owner;
+  root.child.texture = fake_texture(object);
+  root.child.texture.keep = std::move(owner);
+  // Each frame notes whether the owner lived when it was laid out. Asked while the window is up:
+  // once it is gone everything is let go of, whatever a chunk kept.
+  const auto frames = frames_of(root, [&](const frames_t &seen) { return watch.expired() || seen.size() > 60; }, [&watch] { return !watch.expired(); });
+  REQUIRE(!frames.empty());
+  // Shown at first, then out of view with the texture still its own, then let go of.
+  CHECK(frames.front().handles.size() == 1);
+  CHECK(frames.front().noted);
+  CHECK(frames.back().handles.empty());
+  CHECK(!frames.back().noted);
+  CHECK(frames.size() <= 60);
 }

@@ -28,12 +28,14 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <vio/event_loop.h>
@@ -49,6 +51,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <windows.h>
 
 #include <d3d11.h>
+#include <d3d11_4.h>
 
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
@@ -1119,6 +1122,18 @@ TEST_CASE("d3d11: a part of a texture, turned over, rounded, faded and clipped")
     CHECK(matches(pixel(*image, 80, 80), brown_texel));
   }
   {
+    // A sliver narrower than a texel, about the middle of the left ones: read at its middle, so
+    // red over blue all the way across and nothing of the texels beside it.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.radii[0] = 0.24f;
+    prim.radii[2] = 0.02f;
+    auto image = draw_on(program, showing(texture, prim));
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, 12, 20), red_texel));
+    CHECK(matches(pixel(*image, 87, 20), red_texel));
+    CHECK(matches(pixel(*image, 50, 80), blue_texel));
+  }
+  {
     // Turned over: the bottom row on top.
     auto prim = texture_prim(5, 5, 40, 40);
     prim.radii[1] = 1;
@@ -1324,6 +1339,16 @@ TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
   CHECK(references(layers_view) == 1);
   layers_view->Release();
   layers->Release();
+  // Nor is one of integers, which the shader's float sampler cannot read.
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
+  desc.ArraySize = 1;
+  ID3D11Texture2D *integers = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &integers)));
+  ID3D11ShaderResourceView *integers_view = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(integers, nullptr, &integers_view)));
+  CHECK(!ui::d3d11_texture(integers_view));
+  integers_view->Release();
+  integers->Release();
 }
 
 namespace
@@ -1474,5 +1499,125 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
   CHECK(references(second) == 1);
   first->Release();
   second->Release();
+  check_quiet(program);
+}
+
+// A video program draws on a thread of its own. Direct3D 11 has one immediate context, so the two
+// take turns inside the device's multithread lock: the renderer holds it for a frame, the program
+// for a draw. Here the program's thread does nothing but bind its target, clear it and unbind,
+// as fast as it can; one of those landing inside a frame would leave the frame's own target
+// unbound and its boxes undrawn.
+TEST_CASE("d3d11: a program that draws from another thread takes turns with the frames")
+{
+  program_device_t program;
+  if (!program)
+  {
+    MESSAGE("no Direct3D 11 device here, skipped");
+    return;
+  }
+  ID3D11Multithread *lock = nullptr;
+  program.context->QueryInterface(__uuidof(ID3D11Multithread), reinterpret_cast<void **>(&lock));
+  if (!lock)
+  {
+    MESSAGE("no ID3D11Multithread on this system, skipped");
+    return;
+  }
+  lock->SetMultithreadProtected(TRUE);
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = desc.Height = 64;
+  desc.MipLevels = desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  ID3D11Texture2D *texture = nullptr;
+  ID3D11RenderTargetView *target = nullptr;
+  ID3D11ShaderResourceView *view = nullptr;
+  REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &texture)));
+  REQUIRE(SUCCEEDED(program.device->CreateRenderTargetView(texture, nullptr, &target)));
+  REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(texture, nullptr, &view)));
+  const float first[4] = {1, 0, 0, 1};
+  program.context->ClearRenderTargetView(target, first);
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> draws{0};
+  std::thread painter([&]
+                      {
+                        const float colours[2][4] = {{1, 0, 0, 1}, {0, 1, 0, 1}};
+                        while (!stop.load())
+                        {
+                          lock->Enter();
+                          program.context->OMSetRenderTargets(1, &target, nullptr);
+                          program.context->ClearRenderTargetView(target, colours[draws.load() % 2]);
+                          program.context->OMSetRenderTargets(0, nullptr, nullptr);
+                          lock->Leave();
+                          ++draws;
+                          std::this_thread::yield();
+                        }
+                      });
+
+  struct seen_t
+  {
+    std::vector<std::string> reports;
+    int frames = 0;
+    int checked = 0;
+    int broken = 0;
+  } seen;
+  vio::event_loop_t loop;
+  run_gui_test(loop,
+               [](vio::event_loop_t &loop, seen_t &seen, const program_device_t &program, ID3D11ShaderResourceView *view) -> vio::task_t<void>
+               {
+                 auto display = vui::display_t::open(loop);
+                 REQUIRE(display.has_value());
+                 {
+                   auto window = vui::window_t::create(*display, {.title = "d3d11, two threads", .size = {240, 160}});
+                   REQUIRE(window.has_value());
+                   shows_texture_t root;
+                   root.texture = ui::d3d11_texture(view);
+                   root.next = root.texture;
+                   ui::run_config_t config;
+                   config.d3d11_device = program.lent();
+                   config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+                   config.on_display_list = [&seen, &program](const ui::display_list_t &list)
+                   {
+                     if (list.textures.size() != 1)
+                       return;
+                     // The same list through the same pipeline, read back: a frame the other
+                     // thread broke into is missing its boxes or its texture.
+                     std::string why;
+                     const auto lent = program.lent();
+                     const auto image = ui::detail::render_offscreen_d3d11(list, why, &lent);
+                     if (!image)
+                       return;
+                     const float pixels = float(list.framebuffer.width) / float(list.logical.width);
+                     const auto at = [&](float x, float y) { return pixel(*image, int(x * pixels), int(y * pixels)); };
+                     const auto shown = at(20, 30);
+                     const bool whole = matches(at(20, 5), black_pixel) && matches(at(20, 55), black_pixel) && (matches(shown, red_texel) || matches(shown, green_texel));
+                     ++seen.checked;
+                     seen.broken += whole ? 0 : 1;
+                   };
+                   config.on_stats = [&seen](const ui::frame_stats_t &stats) { seen.frames += stats.prims > 0 ? 1 : 0; };
+                   auto running = ui::run(*window, root, std::move(config));
+                   co_await wait_for(loop, [&] { return seen.checked >= 25; });
+                   window->close();
+                   co_await std::move(running);
+                 }
+                 loop.stop();
+               }(loop, seen, program, view));
+  stop = true;
+  painter.join();
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front() << ": " << seen.frames << " frames, " << seen.checked << " read back, while the other thread drew " << draws.load() << " times");
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.checked >= 25);
+  CHECK(seen.broken == 0);
+  // The other thread was not kept out either.
+  CHECK(draws.load() > seen.checked);
+  program.context->ClearState();
+  program.context->Flush();
+  CHECK(references(view) == 1);
+  view->Release();
+  target->Release();
+  texture->Release();
+  lock->Release();
   check_quiet(program);
 }

@@ -668,6 +668,12 @@ bool samples_linear(MTLPixelFormat format) noexcept
   {
   case MTLPixelFormatRGBA8Unorm_sRGB:
   case MTLPixelFormatBGRA8Unorm_sRGB:
+  case MTLPixelFormatBC1_RGBA_sRGB:
+  case MTLPixelFormatBC2_RGBA_sRGB:
+  case MTLPixelFormatBC3_RGBA_sRGB:
+  case MTLPixelFormatBC7_RGBAUnorm_sRGB:
+  case MTLPixelFormatBC6H_RGBFloat:
+  case MTLPixelFormatBC6H_RGBUfloat:
   case MTLPixelFormatRGBA32Float:
   case MTLPixelFormatRGBA16Float:
   case MTLPixelFormatRG11B10Float:
@@ -677,6 +683,38 @@ bool samples_linear(MTLPixelFormat format) noexcept
   case MTLPixelFormatR32Float:
   case MTLPixelFormatR16Float: return true;
   default: return false;
+  }
+}
+
+// What the shader's texture2d<float> may not read: integer formats, and depth and stencil.
+bool samples_as_float(MTLPixelFormat format) noexcept
+{
+  switch (format)
+  {
+  case MTLPixelFormatR8Uint:
+  case MTLPixelFormatR8Sint:
+  case MTLPixelFormatR16Uint:
+  case MTLPixelFormatR16Sint:
+  case MTLPixelFormatRG8Uint:
+  case MTLPixelFormatRG8Sint:
+  case MTLPixelFormatR32Uint:
+  case MTLPixelFormatR32Sint:
+  case MTLPixelFormatRG16Uint:
+  case MTLPixelFormatRG16Sint:
+  case MTLPixelFormatRGBA8Uint:
+  case MTLPixelFormatRGBA8Sint:
+  case MTLPixelFormatRGB10A2Uint:
+  case MTLPixelFormatRG32Uint:
+  case MTLPixelFormatRG32Sint:
+  case MTLPixelFormatRGBA16Uint:
+  case MTLPixelFormatRGBA16Sint:
+  case MTLPixelFormatRGBA32Uint:
+  case MTLPixelFormatRGBA32Sint:
+  case MTLPixelFormatDepth32Float:
+  case MTLPixelFormatStencil8:
+  case MTLPixelFormatDepth32Float_Stencil8:
+  case MTLPixelFormatX32_Stencil8: return false;
+  default: return true;
   }
 }
 } // namespace
@@ -689,7 +727,7 @@ native_texture_t metal_texture(void *texture)
   id<MTLTexture> object = (__bridge id<MTLTexture>)texture;
   // The shader samples a plain 2D texture; one that cannot be sampled, or is anything else, is
   // shown as nothing rather than handed to Metal to refuse.
-  if ([object textureType] != MTLTextureType2D || [object isFramebufferOnly] || ([object usage] & MTLTextureUsageShaderRead) == 0)
+  if ([object textureType] != MTLTextureType2D || [object isFramebufferOnly] || ([object usage] & MTLTextureUsageShaderRead) == 0 || !samples_as_float([object pixelFormat]))
     return out;
   out.api = render_api_t::metal;
   out.handle = texture;

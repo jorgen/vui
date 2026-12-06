@@ -273,8 +273,10 @@ float4 fragmentMain(Varyings v) : SV_Target
         const float2 half_texel = 0.5 / float2(float(width), float(height));
         const float2 first = v.border.xy;
         const float2 last = v.border.xy + v.border.zw;
-        const float2 low = min(first, last) + half_texel;
-        const float2 high = max(max(first, last) - half_texel, low);
+        // A part narrower than a texel has no such inside: it is read at its middle.
+        const float2 middle = 0.5 * (first + last);
+        const float2 low = min(min(first, last) + half_texel, middle);
+        const float2 high = max(max(first, last) - half_texel, middle);
         const float4 c = images.SampleLevel(linear_sampler, clamp(first + uv * v.border.zw, low, high), 0.0);
         // params.x is how alpha is read: 0 opaque, 1 premultiplied, 2 straight. params.y is 1 when
         // the colour is still sRGB-encoded, which is decoded with alpha taken out of it.

@@ -2034,8 +2034,8 @@ environment's `VUI_RENDER_API`), and a pointer read as the wrong API's object wo
 A renderer draws only its own API's textures, only on the lent device where it can tell (Direct3D
 and Metal ask the object for its device; Vulkan cannot, so there it is any view while the device
 is lent), and nothing where it cannot. A view of the wrong kind (a texture array, a multisampled
-one, one a shader may not read) is refused when the `native_texture_t` is made: it is empty and
-shows nothing.
+one, one a shader may not read, one of integers or depth, which the shader's float sampler
+cannot read) is refused when the `native_texture_t` is made: it is empty and shows nothing.
 
 **How it is read.** Two things a texture does not say for itself:
 
@@ -2066,30 +2066,47 @@ that one binding for the run's draw and puts the atlas back: a slot on Direct3D 
 descriptor set per distinct view on Vulkan, a two-descriptor table on Direct3D 12.
 
 **Who keeps it alive.** `native_texture_t::keep`, a shared pointer. The functions put a counted
-reference to the object there (a COM reference, a Metal retain), the node holds it while a view
-shows the texture, the display list for the frame after, and a renderer whose API does not hold
-what a queued frame uses (Direct3D 12, Vulkan) until that frame's fence. So a program that
-replaces its texture, at a resize say, lets go of the old one at once and need not ask what is
-still shown. Vulkan counts nothing: the program destroys the view itself once nothing shows it,
-or puts an owner in `keep` whose end does.
+reference to the object there (a COM reference, a Metal retain). The node, the chunk it was
+flattened into and the frame's display list hold it for as long as a frame names the texture,
+and a renderer whose API does not hold what a queued frame uses (Direct3D 12, Vulkan) holds it
+until that frame's fence. So a program that replaces its texture, at a resize say, lets go of
+the old one at once and need not ask what is still shown. A chunk that is out of view is not
+flattened again when its view changes, so it lets go of what it kept when it is passed over.
+Vulkan counts nothing: the program destroys the view itself once nothing shows it, or puts an
+owner in `keep` whose end does.
 
 **When it is drawn.** The texture is read when a frame is drawn, and a frame is drawn when the
 component is woken. A program draws into its texture from a behaviour, on the loop thread, and
-the resume shows it: no new node is needed for a new picture in the same texture. Drawing from
-another thread is the program's to arrange with its API (Direct3D 11's immediate context is not
-shared between threads, G98).
+the resume shows it: no new node is needed for a new picture in the same texture.
 
-**At the size it is shown.** `pressable_t::bounds()` times `scope_t::scale()` is the box's size
-in pixels. A behaviour could read it but not hear of a change, so a paused picture stayed at
-its old size, stretched, until something else woke it. `bounds_event_t` is sent to a pressable's
-subscribers when the box that shows it moved or changed size, after the layout that placed it.
+**From another thread.** A video program decodes and composites on threads of its own, and
+Direct3D 11 has one immediate context, whose state a frame sets call by call. Direct3D's own
+answer is the device's multithread lock: when the lent device is multithread-protected
+(`ID3D11Multithread`), the renderer holds that lock for each frame it draws and for the
+unbinding at a resize and at its end, and a program that brackets its own drawing with `Enter`
+and `Leave`, setting its state each time, takes turns with it from any thread. Asked each
+frame, so protection may be turned on after lending. On the other APIs the program orders its
+own work: Direct3D 12 and Vulkan by submitting to the lent queue, Metal by committing first.
+
+**At the size it is shown.** `pressable_t::laid_out()` times `scope_t::scale()` is the box's
+size in pixels (`bounds()` is only the part a clipping box around it leaves, and would make the
+picture shrink as it scrolls out). A behaviour could read it but not hear of a change, so a
+paused picture stayed at its old size, stretched, until something else woke it. `bounds_event_t`
+is sent to a pressable's subscribers when the box that shows it moved or changed size, after
+the layout that placed it, and when the window's scale changed, which changes every box's size
+in pixels and none in layout. The box itself must not take its size from what is in it, or it
+never shrinks: a clipping box with a size of its own, however small, grown by its parent.
 
 **Per renderer.**
 
 - *Direct3D 11.* The view is bound at slot 1 for its draw and the atlas put back straight
   after, so the program's view is bound nowhere when the frame is done and the program can bind
-  the texture as a target again without Direct3D first taking it out of a slot.
-- *Metal.* `setFragmentTexture:atIndex:1` for the draw. The command buffer retains it.
+  the texture as a target again without Direct3D first taking it out of a slot. The program in
+  turn leaves it bound for writing nowhere, an unordered access view included: Direct3D reads a
+  texture that is bound for writing as empty.
+- *Metal.* `setFragmentTexture:atIndex:1` for the draw. The command buffer retains it. The
+  renderer has a command queue of its own, so the program commits what drew the texture before
+  the frame; whether Metal orders the two queues by itself was not checked.
 - *Vulkan.* A group of descriptor sets per frame in flight, touched only while that slot is
   recorded, which is after its fence: each frame writes the sets it uses afresh, glyph atlas
   included, so they follow the atlas when it is made again. One set per distinct view in a frame;
@@ -2112,13 +2129,16 @@ texel where it alone reaches, in a UNORM format and in an sRGB one; the three al
 against values worked out in linear light; a part, turned over, rounded, faded, clipped and
 scaled; in order among other runs, with the atlas back after; nothing for another API's
 texture, another device's, or a device of the renderer's own. Direct3D 11 runs with the debug
-layer where it is installed and the layer says nothing. On Direct3D 11 a window on a lent device
-shows a node through the whole path, its texture swapped part way, the same list read back
-through the offscreen pipeline, and the first texture's reference count is the test's own again
-two frames later; on Direct3D 12 a window shows one for some frames and gives it back. The toolkit's side (the run
-of its own, clip, scale, an inlined child, `keep`, `bounds_event_t`) is tested with no renderer,
-on every platform. Metal's code and tests were written without a compiler at hand: macOS CI is
-their first build.
+layer where it is installed and the layer says nothing. On Direct3D 11 and on Vulkan a window on
+a lent device shows a node through the whole path, its texture swapped part way, the same list
+read back through the offscreen pipeline, and the first texture let go of a frame or two later;
+on Direct3D 12 a window shows one for some frames and gives it back. With a second thread that
+does nothing but bind its target, clear it and unbind, 200,000 times while 25 frames are drawn,
+every frame is whole inside the lock; without the lock 22 of 25 were missing their boxes. The
+toolkit's side (the run of its own, clip, scale, an inlined child, `keep`, a chunk out of view,
+`bounds_event_t` for a box and for a scale) is tested with no renderer, on every platform.
+Metal's code and tests were written without a compiler at hand, and read by a second pair of
+eyes that found nothing that should not compile: macOS CI is their first build.
 
 Not done: a callback that lets the program draw straight into the window's frame, which would
 save the copy but hand the program the renderer's state, target and render pass to respect; a

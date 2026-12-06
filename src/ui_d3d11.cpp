@@ -48,6 +48,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <windows.h>
 
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 
 #include "shaders/ui_dxbc.h"
@@ -201,6 +202,8 @@ struct device_t
   com_t<ID3D11DeviceContext> context;
   com_t<IDXGIFactory2> factory;
   com_t<ID3D11InfoQueue> messages;
+  // The lock of a lent device (G107), where the system has one: see locked_t.
+  com_t<ID3D11Multithread> lock;
   std::string name;
   bool warp = false;
   // The program's device (G98): only what the renderer made on it is the renderer's to undo.
@@ -245,6 +248,7 @@ struct device_t
     lent->AddRef();
     *device.put() = lent;
     lent->GetImmediateContext(context.put());
+    lock = context.as<ID3D11Multithread>();
     borrowed = true;
     return find_factory(why);
   }
@@ -326,6 +330,32 @@ struct device_t
 
 // What the window and the offscreen image share: the shaders, the state, the atlases, and how a
 // display list becomes draws.
+// Holds the lock of a lent device that is multithread-protected for as long as it lives (G107). A
+// program that draws its texture from another thread does so inside the same lock
+// (ID3D11Multithread::Enter), setting its own state each time, and so takes turns with a frame
+// instead of having its calls land between a frame's. Whether the device is protected is asked
+// each time: the program may turn it on after lending.
+class locked_t
+{
+public:
+  explicit locked_t(const device_t &d)
+    : _lock(d.lock && d.lock->GetMultithreadProtected() ? d.lock.get() : nullptr)
+  {
+    if (_lock)
+      _lock->Enter();
+  }
+  locked_t(const locked_t &) = delete;
+  locked_t &operator=(const locked_t &) = delete;
+  ~locked_t()
+  {
+    if (_lock)
+      _lock->Leave();
+  }
+
+private:
+  ID3D11Multithread *_lock;
+};
+
 class pipeline_t
 {
 public:
@@ -411,6 +441,7 @@ public:
   // draw per run with the run's constants written before it. False when the device fails.
   bool draw(ID3D11RenderTargetView *target, extent_t extent, const display_list_t &list)
   {
+    const locked_t locked(_d);
     auto *context = _d.context.get();
     if (!upload(_coverage, list.atlas) || !upload(_images, list.images))
       return false;
@@ -500,9 +531,10 @@ private:
     if (texture.api != render_api_t::d3d11 || !texture.handle)
       return nullptr;
     auto *view = static_cast<ID3D11ShaderResourceView *>(texture.handle);
+    // One object is one IUnknown, whichever of its interfaces was asked for.
     com_t<ID3D11Device> owner;
     view->GetDevice(owner.put());
-    return owner.get() == _d.device.get() ? view : nullptr;
+    return owner.as<IUnknown>().get() == _d.device.as<IUnknown>().get() ? view : nullptr;
   }
 
   struct texture_t
@@ -626,7 +658,10 @@ public:
     // the device last.
     _target.reset();
     if (_d.context)
+    {
+      const locked_t locked(_d);
       unbind();
+    }
   }
 
   bool open(window_t &window, const std::optional<d3d11_device_t> &shared, std::string &why)
@@ -683,10 +718,14 @@ public:
     }
     else if (wanted != _extent)
     {
-      // Every reference to the old buffers goes before they are resized.
-      _target.reset();
-      unbind();
-      _d.context->Flush();
+      // Every reference to the old buffers goes before they are resized. Inside the program's lock
+      // where it has one, as a frame is: unbinding is a change of state like any other.
+      {
+        const locked_t locked(_d);
+        _target.reset();
+        unbind();
+        _d.context->Flush();
+      }
       const HRESULT hr = _swapchain->ResizeBuffers(0, UINT(wanted.width), UINT(wanted.height), DXGI_FORMAT_UNKNOWN, 0);
       if (FAILED(hr))
         return false;
@@ -883,10 +922,16 @@ native_texture_t d3d11_texture(void *shader_resource_view)
   auto *view = static_cast<ID3D11ShaderResourceView *>(shader_resource_view);
   if (!view)
     return out;
-  // The shader reads a plain 2D texture; a view of anything else is shown as nothing.
+  // The shader samples a plain 2D texture as floats; a view of anything else, or in a format that
+  // cannot be sampled so (an integer one, say), is shown as nothing.
   D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
   view->GetDesc(&desc);
   if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+    return out;
+  detail::com_t<ID3D11Device> device;
+  view->GetDevice(device.put());
+  UINT support = 0;
+  if (FAILED(device->CheckFormatSupport(desc.Format, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE))
     return out;
   out.api = render_api_t::d3d11;
   out.handle = view;
