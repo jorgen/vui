@@ -187,9 +187,10 @@ if(VUI_SLANGC)
         COMMAND ${CMAKE_COMMAND} -DINPUT=${shader_dir}/ui.metal -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_msl.h
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_msl.cmake
         # GLSL 4.10 core for the GL renderer, compiled at run time (G106).
-        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target glsl
+        # VUI_QUADS_IN_TARGET keeps every quad's corners inside the target, so no driver clips one.
+        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -DVUI_QUADS_IN_TARGET -target glsl
                 -entry vertexMain -stage vertex -o ${shader_dir}/ui.vert.glsl
-        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -target glsl
+        COMMAND ${VUI_SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui.slang -DVUI_CLIP_Y_UP -DVUI_QUADS_IN_TARGET -target glsl
                 -entry fragmentMain -stage fragment -o ${shader_dir}/ui.frag.glsl
         COMMAND ${CMAKE_COMMAND} -DVERTEX=${shader_dir}/ui.vert.glsl -DFRAGMENT=${shader_dir}/ui.frag.glsl
                 -DOUTPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/ui_glsl.h -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_glsl.cmake

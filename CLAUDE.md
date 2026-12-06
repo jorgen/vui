@@ -116,7 +116,9 @@ readme.
   (`src/shaders/ui_glsl.h`), which `cmake/embed_glsl.cmake` makes from slangc's Vulkan GLSL: a
   uniform block for the push block, combined samplers, gl_VertexID, the varyings renamed to match,
   since GL links them by name. GL 4.1 has no base instance, so each run points the attributes at
-  its first prim. It draws into an sRGB texture and blits that to the window.
+  its first prim. It draws into an sRGB texture and blits that to the window. Its vertex stage
+  keeps every quad's corners inside the target (`VUI_QUADS_IN_TARGET`), so no driver has to clip
+  one: macOS CI's software GL lost a triangle it had to.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
   `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows and Metal on macOS;
   Direct3D 12 is asked for by name: `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`

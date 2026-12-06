@@ -430,6 +430,15 @@ void main()
 
     Varyings_0 out_1 = vertex_of_0(_S12, uint(gl_VertexID));
     out_1.position_0[1] = - out_1.position_0.y;
+
+    if(prim_kind_0 != 2U)
+    {
+
+        out_1.position_0.xy = clamp(out_1.position_0.xy, vec2(-1.0), vec2(1.0));
+
+    }
+
+
     Varyings_0 _S13 = out_1;
 
     gl_Position = out_1.position_0;

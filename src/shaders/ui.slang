@@ -82,6 +82,14 @@ Varyings vertexMain(Prim prim, uint vertex : SV_VertexID)
 {
     Varyings out = vertex_of(prim, vertex);
     out.position.y = -out.position.y;
+#if defined(VUI_QUADS_IN_TARGET)
+    // GL (G106): no corner lies outside the target. Every quad but a segment's is an upright
+    // rectangle and nothing is interpolated across a prim, so cut to the target it covers the same
+    // pixels and gives them the same colour, and no triangle is left for the driver to clip. Apple's
+    // software GL, which CI draws with, lost one of the two triangles of a quad that it had to clip.
+    if (prim.kind != 2)
+        out.position.xy = clamp(out.position.xy, -1.0, 1.0);
+#endif
     return out;
 }
 

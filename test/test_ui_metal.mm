@@ -139,6 +139,37 @@ void compare_with_gl(std::span<const ui::display_list_t> lists, const ui::detail
       ++different;
   }
   MESSAGE("gl (" << gl->device << ") against metal: worst channel difference " << worst << ", " << different << " channels off by more than 2");
+  if (different > metal.rgba.size() / 200)
+  {
+    // Where the two disagree, for whoever reads this in a CI log with no Mac at hand.
+    int left = metal.extent.width, top = metal.extent.height, right = -1, bottom = -1;
+    std::size_t pixels = 0;
+    std::string first;
+    for (int y = 0; y < metal.extent.height; ++y)
+    {
+      for (int x = 0; x < metal.extent.width; ++x)
+      {
+        const auto m = pixel(metal, x, y);
+        const auto g = pixel(*gl, x, y);
+        if (matches(m, g))
+          continue;
+        left = std::min(left, x);
+        top = std::min(top, y);
+        right = std::max(right, x);
+        bottom = std::max(bottom, y);
+        if (++pixels <= 4)
+        {
+          first += " (" + std::to_string(x) + "," + std::to_string(y) + ") metal";
+          for (const int c : m)
+            first += " " + std::to_string(c);
+          first += " gl";
+          for (const int c : g)
+            first += " " + std::to_string(c);
+        }
+      }
+    }
+    MESSAGE("they differ in " << pixels << " pixels, all inside x " << left << ".." << right << ", y " << top << ".." << bottom << "; the first:" << first);
+  }
   CHECK(different <= metal.rgba.size() / 200);
 }
 

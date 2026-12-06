@@ -25,8 +25,11 @@ test/run_linux.sh build/vui_tests        # Linux: X11 and Wayland, tests and exa
 
 **The GL renderer is new (G106)**: the same shader as GLSL 4.10 core, where it used to be a
 scissored clear. It matched Metal to the byte on the Mac. On Linux run `VUI_RENDER_API=gl` with
-the widgets and the explorer on X11 and on Wayland, and see the `gl:` test compare it with Vulkan;
-on Windows check a driver that has GL 4.1 at all.
+the widgets and the explorer on X11 and on Wayland, and see the `gl:` tests compare it with Vulkan.
+On Windows it now starts and draws the examples on a Radeon (a pixel format fix, G106). On the
+Mac, look at whether macOS CI's software GL still loses a triangle that has to be clipped: the GL
+shader keeps corners inside the target now, which was the fix tried from Windows without seeing
+it, and `compare_with_gl` in `test/test_ui_metal.mm` prints where GL and Metal differ if they do.
 
 **The frame clock (G96) is shared by X11, macOS and the null backend.** The first frame after a
 pause is now due at once and the next an interval after the last; it used to wait for a grid.

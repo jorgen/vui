@@ -632,6 +632,54 @@ TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
 // The GL renderer (G106): the same list as above, through the same shader made GLSL 4.10, in a
 // context on a window that is never shown. Where Vulkan is here too, the two images agree but for
 // rounding. Skipped where the window system or the driver has no GL 4.1 core context.
+namespace
+{
+// The GL image of `list`, through a context on a window that is never shown, or nothing, with the
+// reason, where no GL 4.1 context can be made.
+std::optional<ui::detail::offscreen_image_t> draw_with_gl(const ui::display_list_t &list, std::string &why)
+{
+  vio::event_loop_t loop;
+  std::optional<ui::detail::offscreen_image_t> image;
+  run_gui_test(loop, [](vio::event_loop_t &loop, const ui::display_list_t &list, std::optional<ui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    if (display)
+    {
+      auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
+      if (window)
+        image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), why);
+      else
+        why = window.error().msg;
+    }
+    else
+      why = display.error().msg;
+    loop.stop();
+    co_return;
+  }(loop, list, image, why));
+  return image;
+}
+
+// GL's image of `list` against Vulkan's, where there is a Vulkan to draw it.
+void compare_gl_with_vulkan(const ui::display_list_t &list, const ui::detail::offscreen_image_t &image)
+{
+  std::string why;
+  auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
+  if (!vulkan)
+  {
+    MESSAGE("no Vulkan to compare with: " << why);
+    return;
+  }
+  REQUIRE(vulkan->rgba.size() == image.rgba.size());
+  std::size_t different = 0;
+  for (std::size_t i = 0; i < image.rgba.size(); ++i)
+  {
+    if (std::abs(int(image.rgba[i]) - int(vulkan->rgba[i])) > 2)
+      ++different;
+  }
+  MESSAGE("gl against vulkan (" << vulkan->device << "): " << different << " channels off by more than 2");
+  CHECK(different <= image.rgba.size() / 200);
+}
+} // namespace
+
 TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vulkan does")
 {
   std::vector<ui::prim_t> prims(3);
@@ -664,24 +712,8 @@ TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vu
   list.framebuffer = {100, 100};
   list.scale = 2;
 
-  vio::event_loop_t loop;
-  std::optional<ui::detail::offscreen_image_t> image;
   std::string why;
-  run_gui_test(loop, [](vio::event_loop_t &loop, const ui::display_list_t &list, std::optional<ui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
-    auto display = vui::display_t::open(loop);
-    if (display)
-    {
-      auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
-      if (window)
-        image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), why);
-      else
-        why = window.error().msg;
-    }
-    else
-      why = display.error().msg;
-    loop.stop();
-    co_return;
-  }(loop, list, image, why));
+  const auto image = draw_with_gl(list, why);
   if (!image)
   {
     MESSAGE("no GL 4.1 here, skipped: " << why);
@@ -701,22 +733,70 @@ TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vu
   CHECK(edge[0] > shadow[0]);
   CHECK(edge[0] < 255);
   CHECK(matches(pixel(*image, 50, 95), white));
+  compare_gl_with_vulkan(list, *image);
+}
 
-  auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
-  if (!vulkan)
+// A box that fills the window is a quad a pixel larger than the target on every side, so each of
+// its two triangles has all three corners outside what is drawn. A driver has to clip them, or the
+// renderer must not ask it to: the software GL that macOS CI draws with lost one of the two inside
+// a run's clip, and the GL vertex stage now keeps every corner in the target (G106).
+TEST_CASE("gl: a prim larger than the target is whole inside a run's clip, and in the window's corners")
+{
+  std::vector<ui::prim_t> prims(1);
+  prims[0].width = 40;
+  prims[0].height = 40;
+  prims[0].fill = blue;
+  // Once clipped to x 10..20, y 5..25 in logical units, at scale 2, and once not at all.
+  std::vector<ui::run_t> runs(1);
+  runs[0].count = 1;
+  runs[0].clip[0] = 10;
+  runs[0].clip[1] = 5;
+  runs[0].clip[2] = 20;
+  runs[0].clip[3] = 25;
+  ui::display_list_t list;
+  list.prims = prims;
+  list.runs = runs;
+  list.background = {1, 1, 1, 1};
+  list.logical = {40, 40};
+  list.framebuffer = {80, 80};
+  list.scale = 2;
+  std::string why;
+  const auto clipped = draw_with_gl(list, why);
+  if (!clipped)
   {
-    MESSAGE("no Vulkan to compare with: " << why);
+    MESSAGE("no GL 4.1 here, skipped: " << why);
     return;
   }
-  REQUIRE(vulkan->rgba.size() == image->rgba.size());
-  std::size_t different = 0;
-  for (std::size_t i = 0; i < image->rgba.size(); ++i)
+  const std::array<int, 4> white{255, 255, 255, 255};
+  const std::array<int, 4> filled{0, 0, 255, 255};
+  // Both triangles of the quad reach into the clip: its corners on either side of the diagonal.
+  CHECK(matches(pixel(*clipped, 20, 10), filled));
+  CHECK(matches(pixel(*clipped, 39, 10), filled));
+  CHECK(matches(pixel(*clipped, 20, 49), filled));
+  CHECK(matches(pixel(*clipped, 39, 49), filled));
+  CHECK(matches(pixel(*clipped, 30, 30), filled));
+  CHECK(matches(pixel(*clipped, 19, 10), white));
+  CHECK(matches(pixel(*clipped, 40, 10), white));
+  CHECK(matches(pixel(*clipped, 20, 9), white));
+  CHECK(matches(pixel(*clipped, 20, 50), white));
+  std::size_t painted = 0;
+  for (int y = 0; y < 80; ++y)
   {
-    if (std::abs(int(image->rgba[i]) - int(vulkan->rgba[i])) > 2)
-      ++different;
+    for (int x = 0; x < 80; ++x)
+      painted += matches(pixel(*clipped, x, y), filled) ? 1 : 0;
   }
-  MESSAGE("gl against vulkan (" << vulkan->device << "): " << different << " channels off by more than 2");
-  CHECK(different <= image->rgba.size() / 200);
+  CHECK(painted == 20 * 40);
+  compare_gl_with_vulkan(list, *clipped);
+
+  // Unclipped it covers every pixel, the four corners of the target included.
+  std::vector<ui::run_t> open(1);
+  open[0].count = 1;
+  list.runs = open;
+  const auto whole = draw_with_gl(list, why);
+  REQUIRE(whole.has_value());
+  for (const auto [x, y] : {std::pair{0, 0}, std::pair{79, 0}, std::pair{0, 79}, std::pair{79, 79}, std::pair{40, 40}})
+    CHECK(matches(pixel(*whole, x, y), filled));
+  compare_gl_with_vulkan(list, *whole);
 }
 
 TEST_CASE("ui image: pixels go into the image atlas with a border of their own edge, once per version")

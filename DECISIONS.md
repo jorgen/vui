@@ -2012,6 +2012,23 @@ on the screen read back from the window server, and a test beside the Vulkan pip
 compares GL with Vulkan where both are (Linux CI) and skips where there is no GL 4.1. Not run on
 Linux or Windows by hand.
 
+**No corner outside the target.** macOS CI has no GPU and draws GL with Apple's software
+renderer, and there the clip scene differed from Metal's in 1490 channels: 745 pixels, which is
+to the pixel one of the two triangles of the quad inside the clip, less the diagonal. The quad
+was a box filling the target, so a pixel larger than it on every side, and each triangle had all
+three corners outside: the triangle the driver had to clip was gone. Read off the count, not
+seen. The GL vertex stage now keeps every corner inside the target (`VUI_QUADS_IN_TARGET`, set
+for the GLSL only): every quad but a segment's is an upright rectangle and nothing is
+interpolated across a prim, so the pixels are the same and no driver is asked to clip one. A
+segment's quad is turned and stays as it was. The other shaders are unchanged; Metal's differs
+in its `#line` numbers.
+
+**GL on Windows** did not start on a Radeon: the pixel format was asked for with
+`WGL_FRAMEBUFFER_SRGB_CAPABLE` 0, which is matched exactly and so refused every format that can
+encode, there every accelerated one. It is asked for only when wanted. With it GL draws the
+examples on Windows, the two `gl:` tests agree with Vulkan to the channel, and the explorer's UI
+test passes through GL.
+
 ## G107. A view shows a texture of the program's own
 
 A program could lend its device (G31, G98) and still not put its picture in the UI, which is
