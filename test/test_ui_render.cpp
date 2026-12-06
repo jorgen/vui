@@ -28,7 +28,9 @@ Copyright (c) 2026 Jørgen Lind
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -45,6 +47,21 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 #include "ui_renderer.h"
 #include "ui_text.h"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
 
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
@@ -810,4 +827,738 @@ TEST_CASE("vulkan: an image is sampled from the image atlas, rounded and faded a
   CHECK(faded[0] > 240);
   CHECK(faded[1] > 100);
   CHECK(faded[1] < 230);
+}
+
+// ---- a texture of the program's own (G107), on a Vulkan device the test makes and lends.
+
+namespace
+{
+// A Vulkan instance and device of the test's own, as a program would lend them (G31), and 2x2
+// textures made on it, uploaded and left in SHADER_READ_ONLY_OPTIMAL. `why` says what failed.
+struct lent_vulkan_t
+{
+  std::string why;
+  PFN_vkGetInstanceProcAddr gipa = nullptr;
+  VkInstance instance = VK_NULL_HANDLE;
+  VkPhysicalDevice physical = VK_NULL_HANDLE;
+  VkDevice device = VK_NULL_HANDLE;
+  VkQueue queue = VK_NULL_HANDLE;
+  std::uint32_t family = 0;
+  VkPhysicalDeviceMemoryProperties memory{};
+  VkCommandPool pool = VK_NULL_HANDLE;
+
+  PFN_vkDestroyInstance vkDestroyInstance = nullptr;
+  PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr = nullptr;
+  PFN_vkDestroyDevice vkDestroyDevice = nullptr;
+  PFN_vkDeviceWaitIdle vkDeviceWaitIdle = nullptr;
+  PFN_vkCreateImage vkCreateImage = nullptr;
+  PFN_vkDestroyImage vkDestroyImage = nullptr;
+  PFN_vkGetImageMemoryRequirements vkGetImageMemoryRequirements = nullptr;
+  PFN_vkBindImageMemory vkBindImageMemory = nullptr;
+  PFN_vkCreateImageView vkCreateImageView = nullptr;
+  PFN_vkDestroyImageView vkDestroyImageView = nullptr;
+  PFN_vkCreateBuffer vkCreateBuffer = nullptr;
+  PFN_vkDestroyBuffer vkDestroyBuffer = nullptr;
+  PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements = nullptr;
+  PFN_vkBindBufferMemory vkBindBufferMemory = nullptr;
+  PFN_vkAllocateMemory vkAllocateMemory = nullptr;
+  PFN_vkFreeMemory vkFreeMemory = nullptr;
+  PFN_vkMapMemory vkMapMemory = nullptr;
+  PFN_vkCreateCommandPool vkCreateCommandPool = nullptr;
+  PFN_vkDestroyCommandPool vkDestroyCommandPool = nullptr;
+  PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers = nullptr;
+  PFN_vkFreeCommandBuffers vkFreeCommandBuffers = nullptr;
+  PFN_vkBeginCommandBuffer vkBeginCommandBuffer = nullptr;
+  PFN_vkEndCommandBuffer vkEndCommandBuffer = nullptr;
+  PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier = nullptr;
+  PFN_vkCmdCopyBufferToImage vkCmdCopyBufferToImage = nullptr;
+  PFN_vkQueueSubmit vkQueueSubmit = nullptr;
+  PFN_vkQueueWaitIdle vkQueueWaitIdle = nullptr;
+
+  struct texture_t
+  {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+  };
+  std::vector<texture_t> textures;
+
+  lent_vulkan_t()
+  {
+#if defined(_WIN32)
+    HMODULE library = LoadLibraryW(L"vulkan-1.dll");
+    if (library)
+      gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void *>(GetProcAddress(library, "vkGetInstanceProcAddr")));
+#else
+#if defined(__APPLE__)
+    const char *names[] = {"libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"};
+#else
+    const char *names[] = {"libvulkan.so.1", "libvulkan.so"};
+#endif
+    for (const char *name : names)
+    {
+      if (void *library = dlopen(name, RTLD_NOW | RTLD_LOCAL))
+      {
+        gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
+        break;
+      }
+    }
+#endif
+    if (!gipa)
+    {
+      why = "no Vulkan loader";
+      return;
+    }
+    if (!make_device())
+    {
+      if (why.empty())
+        why = "the device could not be made";
+    }
+  }
+  lent_vulkan_t(const lent_vulkan_t &) = delete;
+  lent_vulkan_t &operator=(const lent_vulkan_t &) = delete;
+  ~lent_vulkan_t()
+  {
+    if (device)
+    {
+      vkDeviceWaitIdle(device);
+      for (auto &t : textures)
+      {
+        vkDestroyImageView(device, t.view, nullptr);
+        vkDestroyImage(device, t.image, nullptr);
+        vkFreeMemory(device, t.memory, nullptr);
+      }
+      if (pool)
+        vkDestroyCommandPool(device, pool, nullptr);
+      vkDestroyDevice(device, nullptr);
+    }
+    if (instance && vkDestroyInstance)
+      vkDestroyInstance(instance, nullptr);
+  }
+
+  [[nodiscard]] explicit operator bool() const noexcept
+  {
+    return pool != VK_NULL_HANDLE;
+  }
+
+  [[nodiscard]] ui::vulkan_device_t lent() const
+  {
+    ui::vulkan_device_t out;
+    out.instance = instance;
+    out.physical_device = physical;
+    out.device = device;
+    out.queue = queue;
+    out.queue_family = family;
+    out.get_instance_proc_addr = reinterpret_cast<void (*(*)(void *, const char *))()>(gipa);
+    return out;
+  }
+
+  // A 2x2 texture of `format` holding `rgba`, rows top to bottom, as vulkan_texture names it.
+  ui::native_texture_t texture(VkFormat format, const std::array<std::uint8_t, 16> &rgba)
+  {
+    texture_t t;
+    VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = format;
+    image_info.extent = {2, 2, 1};
+    image_info.mipLevels = 1;
+    image_info.arrayLayers = 1;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    REQUIRE(vkCreateImage(device, &image_info, nullptr, &t.image) == VK_SUCCESS);
+    VkMemoryRequirements requirements;
+    vkGetImageMemoryRequirements(device, t.image, &requirements);
+    t.memory = allocate(requirements, 0);
+    REQUIRE(t.memory);
+    vkBindImageMemory(device, t.image, t.memory, 0);
+    VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view_info.image = t.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = format;
+    view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    REQUIRE(vkCreateImageView(device, &view_info, nullptr, &t.view) == VK_SUCCESS);
+    textures.push_back(t);
+
+    VkBufferCreateInfo buffer_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    buffer_info.size = rgba.size();
+    buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VkBuffer staging = VK_NULL_HANDLE;
+    REQUIRE(vkCreateBuffer(device, &buffer_info, nullptr, &staging) == VK_SUCCESS);
+    vkGetBufferMemoryRequirements(device, staging, &requirements);
+    VkDeviceMemory staging_memory = allocate(requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    REQUIRE(staging_memory);
+    vkBindBufferMemory(device, staging, staging_memory, 0);
+    void *mapped = nullptr;
+    REQUIRE(vkMapMemory(device, staging_memory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS);
+    std::memcpy(mapped, rgba.data(), rgba.size());
+
+    VkCommandBufferAllocateInfo allocate_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    allocate_info.commandPool = pool;
+    allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocate_info.commandBufferCount = 1;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    REQUIRE(vkAllocateCommandBuffers(device, &allocate_info, &cmd) == VK_SUCCESS);
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &begin);
+    VkImageMemoryBarrier to_copy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    to_copy.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    to_copy.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    to_copy.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    to_copy.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_copy.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_copy.image = t.image;
+    to_copy.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_copy);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {2, 2, 1};
+    vkCmdCopyBufferToImage(cmd, staging, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    VkImageMemoryBarrier to_read = to_copy;
+    to_read.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    to_read.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    to_read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    to_read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_read);
+    vkEndCommandBuffer(cmd);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &cmd;
+    REQUIRE(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS);
+    vkQueueWaitIdle(queue);
+    vkFreeCommandBuffers(device, pool, 1, &cmd);
+    vkDestroyBuffer(device, staging, nullptr);
+    vkFreeMemory(device, staging_memory, nullptr);
+
+    std::uint64_t view = 0;
+    static_assert(sizeof(view) == sizeof(t.view));
+    std::memcpy(&view, &t.view, sizeof(view));
+    return ui::vulkan_texture(view, std::uint32_t(format));
+  }
+
+private:
+  template <typename F>
+  bool load(F &f, const char *name)
+  {
+    f = reinterpret_cast<F>(device ? reinterpret_cast<PFN_vkVoidFunction>(vkGetDeviceProcAddr(device, name)) : gipa(instance, name));
+    if (!f)
+      why = std::string("missing ") + name;
+    return f != nullptr;
+  }
+
+  VkDeviceMemory allocate(const VkMemoryRequirements &requirements, VkMemoryPropertyFlags wanted)
+  {
+    for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+    {
+      if ((requirements.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted)
+      {
+        VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        info.allocationSize = requirements.size;
+        info.memoryTypeIndex = i;
+        VkDeviceMemory out = VK_NULL_HANDLE;
+        return vkAllocateMemory(device, &info, nullptr, &out) == VK_SUCCESS ? out : VK_NULL_HANDLE;
+      }
+    }
+    return VK_NULL_HANDLE;
+  }
+
+  bool make_device()
+  {
+    auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
+    auto instance_extensions = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(gipa(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"));
+    if (!create_instance || !instance_extensions)
+      return false;
+    std::uint32_t count = 0;
+    instance_extensions(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    instance_extensions(nullptr, &count, available.data());
+    const auto has = [](const std::vector<VkExtensionProperties> &list, const char *name)
+    { return std::any_of(list.begin(), list.end(), [name](const VkExtensionProperties &p) { return std::strcmp(p.extensionName, name) == 0; }); };
+    VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    application.apiVersion = VK_API_VERSION_1_0;
+    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    info.pApplicationInfo = &application;
+    // MoltenVK is a portability implementation and is enumerated only when asked for.
+    const char *portability = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+    if (has(available, portability))
+    {
+      info.enabledExtensionCount = 1;
+      info.ppEnabledExtensionNames = &portability;
+      info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    }
+    if (create_instance(&info, nullptr, &instance) != VK_SUCCESS)
+    {
+      why = "vkCreateInstance failed";
+      return false;
+    }
+    PFN_vkEnumeratePhysicalDevices enumerate = nullptr;
+    PFN_vkGetPhysicalDeviceProperties properties = nullptr;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties family_properties = nullptr;
+    PFN_vkGetPhysicalDeviceMemoryProperties memory_properties = nullptr;
+    PFN_vkEnumerateDeviceExtensionProperties device_extensions = nullptr;
+    PFN_vkCreateDevice create_device = nullptr;
+    PFN_vkGetDeviceQueue get_queue = nullptr;
+    if (!load(vkDestroyInstance, "vkDestroyInstance") || !load(enumerate, "vkEnumeratePhysicalDevices") || !load(properties, "vkGetPhysicalDeviceProperties") ||
+        !load(family_properties, "vkGetPhysicalDeviceQueueFamilyProperties") || !load(memory_properties, "vkGetPhysicalDeviceMemoryProperties") ||
+        !load(device_extensions, "vkEnumerateDeviceExtensionProperties") || !load(create_device, "vkCreateDevice") || !load(vkGetDeviceProcAddr, "vkGetDeviceProcAddr"))
+      return false;
+    enumerate(instance, &count, nullptr);
+    std::vector<VkPhysicalDevice> devices(count);
+    enumerate(instance, &count, devices.data());
+    // A GPU before a software rasterizer, as the renderer itself picks.
+    const auto rank = [&](VkPhysicalDevice candidate)
+    {
+      VkPhysicalDeviceProperties p;
+      properties(candidate, &p);
+      return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 0 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 2;
+    };
+    std::stable_sort(devices.begin(), devices.end(), [&](VkPhysicalDevice a, VkPhysicalDevice b) { return rank(a) < rank(b); });
+    for (auto candidate : devices)
+    {
+      std::uint32_t families = 0;
+      family_properties(candidate, &families, nullptr);
+      std::vector<VkQueueFamilyProperties> list(families);
+      family_properties(candidate, &families, list.data());
+      for (std::uint32_t i = 0; i < families && !physical; ++i)
+      {
+        if (list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+        {
+          physical = candidate;
+          family = i;
+        }
+      }
+      if (physical)
+        break;
+    }
+    if (!physical)
+    {
+      why = "no Vulkan device draws";
+      return false;
+    }
+    memory_properties(physical, &memory);
+    device_extensions(physical, nullptr, &count, nullptr);
+    available.resize(count);
+    device_extensions(physical, nullptr, &count, available.data());
+    const char *subset = "VK_KHR_portability_subset";
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    queue_info.queueFamilyIndex = family;
+    queue_info.queueCount = 1;
+    queue_info.pQueuePriorities = &priority;
+    VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    device_info.queueCreateInfoCount = 1;
+    device_info.pQueueCreateInfos = &queue_info;
+    if (has(available, subset))
+    {
+      device_info.enabledExtensionCount = 1;
+      device_info.ppEnabledExtensionNames = &subset;
+    }
+    if (create_device(physical, &device_info, nullptr, &device) != VK_SUCCESS)
+    {
+      why = "vkCreateDevice failed";
+      return false;
+    }
+    if (!load(vkDestroyDevice, "vkDestroyDevice") || !load(vkDeviceWaitIdle, "vkDeviceWaitIdle") || !load(get_queue, "vkGetDeviceQueue") || !load(vkCreateImage, "vkCreateImage") ||
+        !load(vkDestroyImage, "vkDestroyImage") || !load(vkGetImageMemoryRequirements, "vkGetImageMemoryRequirements") || !load(vkBindImageMemory, "vkBindImageMemory") ||
+        !load(vkCreateImageView, "vkCreateImageView") || !load(vkDestroyImageView, "vkDestroyImageView") || !load(vkCreateBuffer, "vkCreateBuffer") ||
+        !load(vkDestroyBuffer, "vkDestroyBuffer") || !load(vkGetBufferMemoryRequirements, "vkGetBufferMemoryRequirements") || !load(vkBindBufferMemory, "vkBindBufferMemory") ||
+        !load(vkAllocateMemory, "vkAllocateMemory") || !load(vkFreeMemory, "vkFreeMemory") || !load(vkMapMemory, "vkMapMemory") || !load(vkCreateCommandPool, "vkCreateCommandPool") ||
+        !load(vkDestroyCommandPool, "vkDestroyCommandPool") || !load(vkAllocateCommandBuffers, "vkAllocateCommandBuffers") || !load(vkFreeCommandBuffers, "vkFreeCommandBuffers") ||
+        !load(vkBeginCommandBuffer, "vkBeginCommandBuffer") || !load(vkEndCommandBuffer, "vkEndCommandBuffer") || !load(vkCmdPipelineBarrier, "vkCmdPipelineBarrier") ||
+        !load(vkCmdCopyBufferToImage, "vkCmdCopyBufferToImage") || !load(vkQueueSubmit, "vkQueueSubmit") || !load(vkQueueWaitIdle, "vkQueueWaitIdle"))
+      return false;
+    get_queue(device, family, 0, &queue);
+    VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool_info.queueFamilyIndex = family;
+    return vkCreateCommandPool(device, &pool_info, nullptr, &pool) == VK_SUCCESS;
+  }
+};
+
+// One display list of runs drawn by hand at scale 1 over a white background, with its storage.
+struct texture_scene_t
+{
+  std::vector<ui::prim_t> prims;
+  std::vector<ui::run_t> runs;
+  std::vector<ui::native_texture_t> textures;
+  vui::extent_t size{42, 42};
+
+  [[nodiscard]] ui::display_list_t list() const
+  {
+    ui::display_list_t out;
+    out.prims = prims;
+    out.runs = runs;
+    out.textures = textures;
+    out.background = {1, 1, 1, 1};
+    out.logical = size;
+    out.framebuffer = size;
+    out.scale = 1;
+    return out;
+  }
+
+  void shape(float x, float y, float width, float height, ui::color_t fill)
+  {
+    ui::prim_t p;
+    p.x = x;
+    p.y = y;
+    p.width = width;
+    p.height = height;
+    p.fill = fill;
+    runs.push_back({std::uint32_t(prims.size()), 1, 0, 0});
+    prims.push_back(p);
+  }
+
+  // textures[index] drawn at x, y, the prim the toolkit would make for it, alone in its run.
+  void texture(std::size_t index, float x, float y, float width, float height, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+  {
+    const auto &shown = textures[index];
+    ui::prim_t p;
+    p.kind = ui::prim_kind_t::texture;
+    p.x = x;
+    p.y = y;
+    p.width = width;
+    p.height = height;
+    p.radii[0] = source.x;
+    p.radii[1] = source.y;
+    p.radii[2] = source.width;
+    p.radii[3] = source.height;
+    p.fill = {1, 1, 1, opacity};
+    p.border_color = {float(shown.alpha), shown.encoded ? 1.0f : 0.0f, 0, 0};
+    p.border_width = radius;
+    ui::run_t run{std::uint32_t(prims.size()), 1, 0, 0};
+    run.texture = std::uint32_t(index + 1);
+    runs.push_back(run);
+    prims.push_back(p);
+  }
+};
+
+// Four distinct texels, red-ish, green-ish, blue-ish and grey, with no channel at 0 or 255 alone,
+// so that a texel decoded once too often or too few times shows.
+constexpr std::array<std::uint8_t, 16> quadrants{200, 40, 40, 255, 40, 200, 90, 255, 60, 80, 220, 255, 128, 128, 128, 255};
+constexpr std::array<int, 4> top_left{200, 40, 40, 255};
+constexpr std::array<int, 4> top_right{40, 200, 90, 255};
+constexpr std::array<int, 4> bottom_left{60, 80, 220, 255};
+constexpr std::array<int, 4> bottom_right{128, 128, 128, 255};
+// In a 42-pixel square, pixels 10 and 31 have their centres a quarter in from each edge: the
+// texels' own centres, where bilinear filtering gives the texel exactly.
+constexpr int near_edge = 10;
+constexpr int far_edge = 31;
+
+float srgb_to_linear(float c)
+{
+  return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+int linear_to_srgb_byte(float c)
+{
+  c = std::clamp(c, 0.0f, 1.0f);
+  const float encoded = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+  return int(std::lround(encoded * 255.0f));
+}
+
+// One linear channel at `alpha` over white, as the sRGB target holds the result.
+int over_white(float linear, float alpha)
+{
+  return linear_to_srgb_byte(linear * alpha + (1.0f - alpha));
+}
+
+std::optional<ui::detail::offscreen_image_t> draw_lent(const texture_scene_t &scene, lent_vulkan_t &lent)
+{
+  std::string why;
+  const auto device = lent.lent();
+  auto image = ui::detail::render_offscreen_vulkan(scene.list(), why, &device);
+  if (!image)
+    FAIL_CHECK("not drawn on the lent device: " << why);
+  return image;
+}
+} // namespace
+
+TEST_CASE("vulkan: vulkan_texture names the view, and reads from its format how a sample is encoded")
+{
+  const auto plain = ui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_UNORM);
+  CHECK(plain.api == ui::render_api_t::vulkan);
+  CHECK(plain.handle == reinterpret_cast<void *>(std::uintptr_t(0x1234)));
+  CHECK(plain.encoded);
+  CHECK(plain.alpha == ui::texture_alpha_t::opaque);
+  CHECK_FALSE(plain.keep);
+  CHECK(ui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_UNORM).encoded);
+  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_SRGB).encoded);
+  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_SRGB).encoded);
+  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_R16G16B16A16_SFLOAT).encoded);
+  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_B10G11R11_UFLOAT_PACK32).encoded);
+  CHECK_FALSE(ui::vulkan_texture(0, VK_FORMAT_R8G8B8A8_UNORM));
+}
+
+TEST_CASE("vulkan: a texture of the program's own shows each texel exactly, encoded or not")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  // The same bytes as a UNORM texture, still sRGB-encoded, and as an sRGB one the sampler decodes.
+  for (const VkFormat format : {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB})
+  {
+    CAPTURE(int(format));
+    texture_scene_t scene;
+    scene.textures.push_back(lent.texture(format, quadrants));
+    CHECK(scene.textures[0].encoded == (format == VK_FORMAT_R8G8B8A8_UNORM));
+    scene.texture(0, 0, 0, 42, 42);
+    auto image = draw_lent(scene, lent);
+    if (!image)
+      return;
+    CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
+    CHECK(matches(pixel(*image, far_edge, near_edge), top_right));
+    CHECK(matches(pixel(*image, near_edge, far_edge), bottom_left));
+    CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
+  }
+}
+
+TEST_CASE("vulkan: a texture's alpha is ignored, premultiplied or straight, as it says")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  // Every texel the same, half transparent; one view shown three ways, side by side.
+  const std::array<std::uint8_t, 4> texel{100, 60, 20, 128};
+  std::array<std::uint8_t, 16> bytes{};
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    bytes[i] = texel[i % 4];
+  texture_scene_t scene;
+  scene.size = {126, 42};
+  const auto made = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, bytes);
+  for (const auto mode : {ui::texture_alpha_t::opaque, ui::texture_alpha_t::straight, ui::texture_alpha_t::premultiplied})
+  {
+    auto shown = made;
+    shown.alpha = mode;
+    scene.textures.push_back(shown);
+    scene.texture(scene.textures.size() - 1, float(42 * (scene.textures.size() - 1)), 0, 42, 42);
+  }
+  auto image = draw_lent(scene, lent);
+  if (!image)
+    return;
+  const float alpha = 128.0f / 255.0f;
+  std::array<int, 4> straight{0, 0, 0, 255};
+  std::array<int, 4> premultiplied{0, 0, 0, 255};
+  for (std::size_t c = 0; c < 3; ++c)
+  {
+    // Straight: the colour decoded as it is; premultiplied: alpha taken out of it first. Either
+    // is then blended over white in linear light.
+    straight[c] = over_white(srgb_to_linear(texel[c] / 255.0f), alpha);
+    premultiplied[c] = over_white(srgb_to_linear(texel[c] / 255.0f / alpha), alpha);
+  }
+  CHECK(matches(pixel(*image, 21, 21), {100, 60, 20, 255}));
+  CHECK(matches(pixel(*image, 63, 21), straight));
+  CHECK(matches(pixel(*image, 105, 21), premultiplied));
+}
+
+TEST_CASE("vulkan: a texture shows the part asked for, turned over, rounded and faded")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  const auto made = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants);
+  SUBCASE("the right half")
+  {
+    texture_scene_t scene;
+    scene.textures.push_back(made);
+    scene.texture(0, 0, 0, 42, 42, {0.5f, 0, 0.5f, 1});
+    auto image = draw_lent(scene, lent);
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, near_edge, near_edge), top_right));
+    CHECK(matches(pixel(*image, far_edge, near_edge), top_right));
+    CHECK(matches(pixel(*image, near_edge, far_edge), bottom_right));
+    CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
+  }
+  SUBCASE("the right half turned over")
+  {
+    texture_scene_t scene;
+    scene.textures.push_back(made);
+    scene.texture(0, 0, 0, 42, 42, {0.5f, 1, 0.5f, -1});
+    auto image = draw_lent(scene, lent);
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, near_edge, near_edge), bottom_right));
+    CHECK(matches(pixel(*image, near_edge, far_edge), top_right));
+  }
+  SUBCASE("rounded corners and half opacity")
+  {
+    texture_scene_t scene;
+    scene.textures.push_back(made);
+    scene.texture(0, 0, 0, 42, 42, {}, 10, 0.5f);
+    auto image = draw_lent(scene, lent);
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, 0, 0), {255, 255, 255, 255}));
+    CHECK(matches(pixel(*image, 41, 41), {255, 255, 255, 255}));
+    std::array<int, 4> faded{0, 0, 0, 255};
+    for (std::size_t c = 0; c < 3; ++c)
+      faded[c] = over_white(srgb_to_linear(float(top_left[c]) / 255.0f), 0.5f);
+    CHECK(matches(pixel(*image, near_edge, near_edge), faded));
+  }
+}
+
+TEST_CASE("vulkan: a texture run is drawn in order between the runs around it")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  // Black under everything, the texture on it, and a green box over the texture's top right.
+  texture_scene_t scene;
+  scene.size = {60, 42};
+  scene.textures.push_back(lent.texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants));
+  scene.shape(0, 0, 60, 42, {0, 0, 0, 1});
+  scene.texture(0, 0, 0, 42, 42);
+  scene.shape(30, 0, 30, 20, green);
+  auto image = draw_lent(scene, lent);
+  if (!image)
+    return;
+  CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
+  CHECK(matches(pixel(*image, near_edge, far_edge), bottom_left));
+  CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
+  CHECK(matches(pixel(*image, far_edge, near_edge), {0, 255, 0, 255}));
+  CHECK(matches(pixel(*image, 50, far_edge), {0, 0, 0, 255}));
+}
+
+TEST_CASE("vulkan: a texture that is not the renderer's own draws nothing")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  const std::array<int, 4> white{255, 255, 255, 255};
+  texture_scene_t scene;
+  scene.size = {84, 42};
+  scene.textures.push_back(lent.texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants));
+  // The same view tagged for Direct3D 11, and one tagged for no renderer at all.
+  auto other = scene.textures[0];
+  other.api = ui::render_api_t::d3d11;
+  scene.textures.push_back(other);
+  scene.textures.push_back(ui::native_texture_t{});
+  scene.texture(1, 0, 0, 42, 42);
+  scene.texture(2, 42, 0, 42, 42);
+  // A run naming a texture past the end of the list.
+  scene.runs.push_back(scene.runs.back());
+  scene.runs.back().texture = 9;
+  auto image = draw_lent(scene, lent);
+  if (!image)
+    return;
+  CHECK(matches(pixel(*image, near_edge, near_edge), white));
+  CHECK(matches(pixel(*image, 42 + near_edge, near_edge), white));
+
+  // Drawn on a device of the renderer's own, not even a Vulkan texture is: it cannot be of that
+  // device. The run is passed over and the rest still drawn.
+  texture_scene_t own;
+  own.size = {84, 42};
+  own.textures.push_back(scene.textures[0]);
+  own.texture(0, 0, 0, 42, 42);
+  own.shape(42, 0, 42, 42, green);
+  std::string why;
+  auto drawn = ui::detail::render_offscreen_vulkan(own.list(), why);
+  REQUIRE_MESSAGE(drawn, why);
+  CHECK(matches(pixel(*drawn, near_edge, near_edge), white));
+  CHECK(matches(pixel(*drawn, 42 + near_edge, near_edge), {0, 255, 0, 255}));
+}
+
+TEST_CASE("vulkan: frames show different textures, the same one twice, and more than one pool holds")
+{
+  lent_vulkan_t lent;
+  if (!lent)
+  {
+    MESSAGE("no Vulkan device here, skipped: " << lent.why);
+    return;
+  }
+  const auto device = lent.lent();
+  const auto first = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants);
+  std::array<std::uint8_t, 16> swapped{};
+  // The quadrants the other way round: bottom right first.
+  for (std::size_t i = 0; i < 4; ++i)
+    std::copy_n(quadrants.begin() + std::ptrdiff_t(4 * (3 - i)), 4, swapped.begin() + std::ptrdiff_t(4 * i));
+  const auto second = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, swapped);
+
+  SUBCASE("two frames in a row, each its own texture")
+  {
+    std::vector<texture_scene_t> scenes(3);
+    for (std::size_t i = 0; i < scenes.size(); ++i)
+    {
+      scenes[i].textures.push_back(i % 2 == 0 ? first : second);
+      scenes[i].texture(0, 0, 0, 42, 42);
+    }
+    std::vector<ui::display_list_t> lists;
+    for (const auto &each : scenes)
+      lists.push_back(each.list());
+    std::string why;
+    auto image = ui::detail::render_offscreen_vulkan(std::span(lists).first(2), why, &device);
+    REQUIRE_MESSAGE(image, why);
+    CHECK(matches(pixel(*image, near_edge, near_edge), bottom_right));
+    CHECK(matches(pixel(*image, far_edge, far_edge), top_left));
+    image = ui::detail::render_offscreen_vulkan(lists, why, &device);
+    REQUIRE_MESSAGE(image, why);
+    CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
+    CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
+  }
+  SUBCASE("the same texture twice in one frame, and the other beside it")
+  {
+    texture_scene_t scene;
+    scene.size = {126, 42};
+    scene.textures = {first, second, first};
+    scene.texture(0, 0, 0, 42, 42);
+    scene.texture(1, 42, 0, 42, 42);
+    scene.texture(2, 84, 0, 42, 42);
+    // Drawn twice by one run's index too, in a run of its own.
+    scene.texture(0, 84, 0, 21, 21);
+    auto image = draw_lent(scene, lent);
+    REQUIRE(image);
+    CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
+    CHECK(matches(pixel(*image, 42 + near_edge, near_edge), bottom_right));
+    CHECK(matches(pixel(*image, 84 + far_edge, far_edge), bottom_right));
+    // The small copy's corner: nearer the edge than its first texel's centre, which is what it shows.
+    CHECK(matches(pixel(*image, 84 + 2, 2), top_left));
+  }
+  SUBCASE("more textures in one frame than the first pool holds, each held until the frame is done")
+  {
+    texture_scene_t scene;
+    scene.size = {42 * 6, 42};
+    std::weak_ptr<int> watched;
+    for (int i = 0; i < 6; ++i)
+    {
+      std::array<std::uint8_t, 16> solid{};
+      for (std::size_t t = 0; t < 4; ++t)
+      {
+        solid[t * 4 + 0] = std::uint8_t(40 * i);
+        solid[t * 4 + 1] = std::uint8_t(250 - 40 * i);
+        solid[t * 4 + 2] = 100;
+        solid[t * 4 + 3] = 255;
+      }
+      auto made = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, solid);
+      if (i == 5)
+      {
+        auto owner = std::make_shared<int>(5);
+        watched = owner;
+        made.keep = owner;
+      }
+      scene.textures.push_back(made);
+      scene.texture(std::size_t(i), float(42 * i), 0, 42, 42);
+    }
+    auto image = draw_lent(scene, lent);
+    REQUIRE(image);
+    for (int i = 0; i < 6; ++i)
+    {
+      CAPTURE(i);
+      CHECK(matches(pixel(*image, 42 * i + 21, 21), {40 * i, 250 - 40 * i, 100, 255}));
+    }
+    // The renderer let go of what it kept; the scene's own copy is the only one left.
+    CHECK(watched.use_count() == 1);
+  }
 }

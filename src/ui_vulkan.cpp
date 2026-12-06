@@ -439,7 +439,8 @@ void finish_device(device_t &d)
 }
 
 // Borrow the program's device (G31): its instance, device and queue, our own everything else.
-bool borrow_device(device_t &d, const vulkan_device_t &shared, std::string &why)
+// `presents` is false offscreen, where the program's device need not have a swapchain.
+bool borrow_device(device_t &d, const vulkan_device_t &shared, bool presents, std::string &why)
 {
   if (!shared.instance || !shared.physical_device || !shared.device || !shared.queue || !shared.get_instance_proc_addr)
   {
@@ -453,7 +454,7 @@ bool borrow_device(device_t &d, const vulkan_device_t &shared, std::string &why)
   d.queue = static_cast<VkQueue>(shared.queue);
   d.family = shared.queue_family;
   d.owned = false;
-  d.presents = true;
+  d.presents = presents;
   return d.load_instance(why) && d.load_device(why);
 }
 
@@ -533,6 +534,11 @@ public:
   pipeline_t &operator=(const pipeline_t &) = delete;
   ~pipeline_t()
   {
+    for (auto &slot : _texture_sets)
+    {
+      for (auto pool : slot.pools)
+        _d.vkDestroyDescriptorPool(_d.device, pool, nullptr);
+    }
     destroy(_coverage);
     destroy(_images);
     if (_sampler)
@@ -891,9 +897,16 @@ public:
   }
 
   // Record one frame: the atlas's changes, a clear, then one instanced draw per run with the run's
-  // origin pushed.
-  bool record(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list, bool encode_srgb)
+  // origin pushed. `slot` names the frame in flight it is recorded for; the caller records a slot
+  // only once the GPU has finished the last frame recorded for it.
+  bool record(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list, bool encode_srgb, std::size_t slot)
   {
+    if (_texture_sets.size() <= slot)
+      _texture_sets.resize(slot + 1);
+    auto &shown_sets = _texture_sets[slot];
+    // The frame that last used this slot is done: its textures may go, and its sets be written again.
+    shown_sets.views.clear();
+    shown_sets.keep.clear();
     if (!prepare_atlases(cmd, staging, list))
       return false;
     const auto &bg = list.background;
@@ -935,8 +948,12 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        // A texture of the program's own is not drawn yet (G107).
-        if (x1 <= x0 || y1 <= y0 || run.texture != 0)
+        if (x1 <= x0 || y1 <= y0 || run.count == 0)
+          continue;
+        // A texture of the program's own takes the image atlas's place for its draw (G107). One that
+        // is not this renderer's to read is not drawn.
+        const VkDescriptorSet shown = run.texture != 0 ? texture_set(shown_sets, list, run) : VK_NULL_HANDLE;
+        if (run.texture != 0 && !shown)
           continue;
         const VkRect2D cut{{std::int32_t(x0), std::int32_t(y0)}, {std::uint32_t(x1 - x0), std::uint32_t(y1 - y0)}};
         if (cut.offset.x != current.offset.x || cut.offset.y != current.offset.y || cut.extent.width != current.extent.width || cut.extent.height != current.extent.height)
@@ -948,7 +965,11 @@ public:
         push.origin[1] = run.y;
         push.zoom = run.scale;
         _d.vkCmdPushConstants(cmd, _layout, stages, 0, sizeof(push), &push);
+        if (shown)
+          _d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, _layout, 0, 1, &shown, 0, nullptr);
         _d.vkCmdDraw(cmd, 6, run.count, 0, run.first);
+        if (shown)
+          _d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, _layout, 0, 1, &_set, 0, nullptr);
       }
     }
     _d.vkCmdEndRenderPass(cmd);
@@ -965,6 +986,95 @@ public:
   }
 
 private:
+  // The descriptor sets that bind the program's textures (G107), one group per frame in flight. A
+  // group is touched only while its slot is recorded, which is after the GPU finished the frame
+  // that last used it, so none of its sets is in use: each frame writes the sets it needs afresh,
+  // binding 0 included, which also makes them follow the glyph atlas when it is made again. The
+  // sets are kept from frame to frame, and the pools grow to the most textures one frame showed.
+  struct texture_sets_t
+  {
+    std::vector<VkDescriptorPool> pools;
+    std::vector<VkDescriptorSet> sets;
+    // What this frame shows, sets[i] binding views[i], and what the frame holds until it is done.
+    std::vector<VkImageView> views;
+    std::vector<std::shared_ptr<const void>> keep;
+  };
+
+  static VkImageView image_view(const void *handle) noexcept
+  {
+    // A non-dispatchable handle is 64 bits everywhere, a pointer only on 64-bit hosts.
+    const std::uint64_t bits = std::uint64_t(reinterpret_cast<std::uintptr_t>(handle));
+    VkImageView view = VK_NULL_HANDLE;
+    static_assert(sizeof(view) == sizeof(bits));
+    std::memcpy(&view, &bits, sizeof(view));
+    return view;
+  }
+
+  // The set a texture run draws with, or null when it is not this renderer's to draw: one made for
+  // another API, or any at all while the renderer draws on a device of its own, which cannot have
+  // made the program's view.
+  VkDescriptorSet texture_set(texture_sets_t &group, const display_list_t &list, const run_t &run)
+  {
+    if (_d.owned || run.texture == 0 || run.texture > list.textures.size())
+      return VK_NULL_HANDLE;
+    const auto &texture = list.textures[run.texture - 1];
+    if (texture.api != render_api_t::vulkan || !texture.handle)
+      return VK_NULL_HANDLE;
+    const VkImageView view = image_view(texture.handle);
+    for (std::size_t i = 0; i < group.views.size(); ++i)
+    {
+      if (group.views[i] == view)
+        return group.sets[i];
+    }
+    if (group.views.size() == group.sets.size() && !grow(group))
+      return VK_NULL_HANDLE;
+    const VkDescriptorSet set = group.sets[group.views.size()];
+    const VkDescriptorImageInfo coverage{VK_NULL_HANDLE, _coverage.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo shown{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo sampler{_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    VkWriteDescriptorSet writes[3]{};
+    const VkDescriptorImageInfo *infos[3] = {&coverage, &shown, &sampler};
+    for (std::uint32_t i = 0; i < 3; ++i)
+    {
+      writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      writes[i].dstSet = set;
+      writes[i].dstBinding = i;
+      writes[i].descriptorCount = 1;
+      writes[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_SAMPLER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+      writes[i].pImageInfo = infos[i];
+    }
+    _d.vkUpdateDescriptorSets(_d.device, 3, writes, 0, nullptr);
+    group.views.push_back(view);
+    if (texture.keep)
+      group.keep.push_back(texture.keep);
+    return set;
+  }
+
+  // Twice the sets, from a new pool the size of all before it: sets are never freed one by one.
+  bool grow(texture_sets_t &group)
+  {
+    const std::uint32_t count = std::max<std::uint32_t>(4, std::uint32_t(group.sets.size()));
+    const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * count}, {VK_DESCRIPTOR_TYPE_SAMPLER, count}};
+    VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool_info.maxSets = count;
+    pool_info.poolSizeCount = 2;
+    pool_info.pPoolSizes = sizes;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    if (_d.vkCreateDescriptorPool(_d.device, &pool_info, nullptr, &pool) != VK_SUCCESS)
+      return false;
+    group.pools.push_back(pool);
+    const std::vector<VkDescriptorSetLayout> layouts(count, _set_layout);
+    std::vector<VkDescriptorSet> made(count);
+    VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocate.descriptorPool = pool;
+    allocate.descriptorSetCount = count;
+    allocate.pSetLayouts = layouts.data();
+    if (_d.vkAllocateDescriptorSets(_d.device, &allocate, made.data()) != VK_SUCCESS)
+      return false;
+    group.sets.insert(group.sets.end(), made.begin(), made.end());
+    return true;
+  }
+
   bool create(texture_t &t, VkExtent2D extent)
   {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -1054,6 +1164,7 @@ private:
   VkSampler _sampler = VK_NULL_HANDLE;
   texture_t _coverage;
   texture_t _images;
+  std::vector<texture_sets_t> _texture_sets;
 };
 
 bool is_srgb(VkFormat format)
@@ -1095,7 +1206,7 @@ public:
     const auto extensions = vulkan::required_instance_extensions(platform);
     if (shared)
     {
-      if (!borrow_device(_d, *shared, why))
+      if (!borrow_device(_d, *shared, true, why))
         return false;
     }
     else if (!create_instance(_d, extensions, why))
@@ -1197,7 +1308,7 @@ public:
       VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
       begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
       _d.vkBeginCommandBuffer(frame.cmd, &begin);
-      skipped.recorded = _pipeline->record(frame.cmd, _framebuffers[image], _extent, frame.prims, frame.staging, list, !is_srgb(_pipeline->format()));
+      skipped.recorded = _pipeline->record(frame.cmd, _framebuffers[image], _extent, frame.prims, frame.staging, list, !is_srgb(_pipeline->format()), _index);
       _d.vkEndCommandBuffer(frame.cmd);
       if (!skipped.recorded)
         return false;
@@ -1424,8 +1535,9 @@ std::unique_ptr<renderer_t> make_vulkan_renderer(window_t &window, const std::op
 
 // Render display lists one after another into an image of our own, through one pipeline as a window
 // renderer would, and read back the last: no window, no surface, which is what lets the pipeline be
-// tested headless on lavapipe.
-std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display_list_t> lists, std::string &why)
+// tested headless on lavapipe. With `shared` it draws on the program's device, so a list can show
+// textures made on it (G107).
+std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display_list_t> lists, std::string &why, const vulkan_device_t *shared)
 {
   if (lists.empty() || lists.back().framebuffer.width <= 0 || lists.back().framebuffer.height <= 0)
   {
@@ -1442,7 +1554,7 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     }
   }
   device_t d;
-  if (!create_instance(d, {}, why) || !create_device(d, VK_NULL_HANDLE, why))
+  if (shared ? !borrow_device(d, *shared, false, why) : (!create_instance(d, {}, why) || !create_device(d, VK_NULL_HANDLE, why)))
     return std::nullopt;
   finish_device(d);
 
@@ -1536,7 +1648,7 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     for (std::size_t i = 0; i + 1 < lists.size(); ++i)
     {
       d.vkBeginCommandBuffer(cmd, &begin);
-      if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, lists[i], false))
+      if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, lists[i], false, 0))
       {
         why = "an earlier frame could not be recorded";
         return;
@@ -1551,7 +1663,7 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
       d.vkResetFences(d.device, 1, &fence);
     }
     d.vkBeginCommandBuffer(cmd, &begin);
-    if (!pipeline.upload(prims, list.prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, list, false))
+    if (!pipeline.upload(prims, list.prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, list, false, 0))
     {
       why = "the frame could not be recorded";
       return;
@@ -1604,3 +1716,59 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
   return result;
 }
 } // namespace vui::ui::detail
+
+namespace vui::ui
+{
+namespace
+{
+// Whether sampling `format` gives linear light: an sRGB format, which the sampler decodes, or a
+// float one, which is taken to hold it. Any other holds what a screen is sent.
+bool samples_linear(VkFormat format) noexcept
+{
+  switch (format)
+  {
+  case VK_FORMAT_R8_SRGB:
+  case VK_FORMAT_R8G8_SRGB:
+  case VK_FORMAT_R8G8B8_SRGB:
+  case VK_FORMAT_B8G8R8_SRGB:
+  case VK_FORMAT_R8G8B8A8_SRGB:
+  case VK_FORMAT_B8G8R8A8_SRGB:
+  case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+  case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+  case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+  case VK_FORMAT_BC2_SRGB_BLOCK:
+  case VK_FORMAT_BC3_SRGB_BLOCK:
+  case VK_FORMAT_BC7_SRGB_BLOCK:
+  case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:
+  case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:
+  case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:
+  case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
+  case VK_FORMAT_ASTC_8x8_SRGB_BLOCK:
+  case VK_FORMAT_R16_SFLOAT:
+  case VK_FORMAT_R16G16_SFLOAT:
+  case VK_FORMAT_R16G16B16_SFLOAT:
+  case VK_FORMAT_R16G16B16A16_SFLOAT:
+  case VK_FORMAT_R32_SFLOAT:
+  case VK_FORMAT_R32G32_SFLOAT:
+  case VK_FORMAT_R32G32B32_SFLOAT:
+  case VK_FORMAT_R32G32B32A32_SFLOAT:
+  case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
+  case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32:
+  case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+  case VK_FORMAT_BC6H_SFLOAT_BLOCK: return true;
+  default: return false;
+  }
+}
+} // namespace
+
+native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format)
+{
+  native_texture_t out;
+  if (!image_view)
+    return out;
+  out.api = render_api_t::vulkan;
+  out.handle = reinterpret_cast<void *>(std::uintptr_t(image_view));
+  out.encoded = !samples_linear(VkFormat(format));
+  return out;
+}
+} // namespace vui::ui

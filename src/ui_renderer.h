@@ -78,10 +78,12 @@ struct offscreen_image_t
   extent_t extent;
   std::string device;
 };
-std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display_list_t> lists, std::string &why);
-inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_list_t &list, std::string &why)
+// With `shared` it draws on that device, as a program's lent one, so a list can show textures made
+// on it (G107).
+std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display_list_t> lists, std::string &why, const vulkan_device_t *shared = nullptr);
+inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_list_t &list, std::string &why, const vulkan_device_t *shared = nullptr)
 {
-  return render_offscreen_vulkan(std::span<const display_list_t>(&list, 1), why);
+  return render_offscreen_vulkan(std::span<const display_list_t>(&list, 1), why, shared);
 }
 // The same through the GL renderer's pipeline (G106), in a GL 4.1 context made on `window`, which
 // need not be shown.
