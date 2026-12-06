@@ -21,14 +21,16 @@ Copyright (c) 2026 Jørgen Lind
 */
 
 // The Metal renderer (G94): its pipeline offscreen, against fixed pixels and against the Vulkan
-// renderer's image of the same list, and a window drawn through it. Every test is skipped, with the
-// reason printed, where there is no Metal device.
+// renderer's image of the same list, a window drawn through it, and a texture of the program's own
+// shown on a lent device (G107). Every test is skipped, with the reason printed, where there is no
+// Metal device.
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
@@ -708,4 +710,322 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
   const int top = image.extent.height - int(float(seen.after.height) * s);
   CHECK(matches(pixel(image, int(float(seen.after.width - 20) * s), top + int(float(seen.after.height - 20) * s)), {255, 0, 0, 255}, 8));
   CHECK(matches(pixel(image, int(float(seen.after.width / 2) * s), top + int(float(seen.after.height / 2) * s)), {255, 0, 0, 255}, 8));
+}
+
+// ---- a texture of the program's own (G107).
+
+namespace
+{
+double to_linear(double c)
+{
+  return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+// Linear light as the byte an sRGB target stores.
+int encoded8(double linear)
+{
+  const double c = linear <= 0.0031308 ? linear * 12.92 : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+  return int(std::lround(std::clamp(c, 0.0, 1.0) * 255.0));
+}
+
+// A texture of `texels` on `device`, four bytes each and rows from the top, that a shader can read.
+id<MTLTexture> texture_of(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height, const std::vector<std::uint8_t> &texels)
+{
+  MTLTextureDescriptor *info = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
+  info.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> texture = [device newTextureWithDescriptor:info];
+  [texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:texels.data() bytesPerRow:width * 4];
+  return texture;
+}
+
+// Red and green over blue and a brown no channel of which survives a wrong decode.
+const std::vector<std::uint8_t> four_texels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 64, 32, 255};
+constexpr std::array<int, 4> red_texel{255, 0, 0, 255};
+constexpr std::array<int, 4> green_texel{0, 255, 0, 255};
+constexpr std::array<int, 4> blue_texel{0, 0, 255, 255};
+constexpr std::array<int, 4> brown_texel{128, 64, 32, 255};
+
+// A texture prim as the toolkit makes one: the whole texture, opaque, its colour encoded.
+ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture_alpha_t alpha = ui::texture_alpha_t::opaque, bool is_encoded = true)
+{
+  ui::prim_t p;
+  p.kind = ui::prim_kind_t::texture;
+  p.x = x;
+  p.y = y;
+  p.width = width;
+  p.height = height;
+  p.radii[2] = 1;
+  p.radii[3] = 1;
+  p.fill = {1, 1, 1, 1};
+  p.border_color = {float(alpha), is_encoded ? 1.0f : 0.0f, 0, 0};
+  return p;
+}
+
+// Draw `prims`, each a run of its own showing the texture of the same index, 50 by 50 at twice the
+// size on white, on the device the textures were made on.
+std::optional<ui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device, const std::vector<ui::prim_t> &prims, const std::vector<ui::native_texture_t> &textures)
+{
+  std::vector<ui::run_t> runs;
+  for (std::uint32_t i = 0; i < prims.size(); ++i)
+  {
+    ui::run_t run{i, 1, 0, 0};
+    run.texture = i + 1;
+    runs.push_back(run);
+  }
+  ui::display_list_t list;
+  list.prims = prims;
+  list.runs = runs;
+  list.textures = textures;
+  list.background = {1, 1, 1, 1};
+  list.logical = {50, 50};
+  list.framebuffer = {100, 100};
+  list.scale = 2;
+  const ui::metal_device_t lent{(__bridge void *)device};
+  std::string why;
+  auto image = ui::detail::render_offscreen_metal(list, why, &lent);
+  if (!image)
+    FAIL("the program's device did not draw: " << why);
+  return image;
+}
+} // namespace
+
+TEST_CASE("metal: a texture of the program's own is drawn texel for texel")
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (!device)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  // The same bytes in a plain format, which the shader decodes, and in an sRGB one, which the
+  // sampler does: one picture.
+  for (const MTLPixelFormat format : {MTLPixelFormatRGBA8Unorm, MTLPixelFormatRGBA8Unorm_sRGB})
+  {
+    CAPTURE(int(format));
+    id<MTLTexture> made = texture_of(device, format, 2, 2, four_texels);
+    REQUIRE(made != nil);
+    const auto texture = ui::metal_texture((__bridge void *)made);
+    REQUIRE(bool(texture));
+    CHECK(texture.api == ui::render_api_t::metal);
+    CHECK(texture.encoded == (format == MTLPixelFormatRGBA8Unorm));
+    auto image = draw_textures(device, {texture_prim(5, 5, 40, 40, texture.alpha, texture.encoded)}, {texture});
+    REQUIRE(image.has_value());
+    // Pixels 10 to 90. The filter blends between the centres of two texels, so each is read in
+    // its outer quarter, where it alone reaches.
+    CHECK(matches(pixel(*image, 20, 20), red_texel));
+    CHECK(matches(pixel(*image, 80, 20), green_texel));
+    CHECK(matches(pixel(*image, 20, 80), blue_texel));
+    CHECK(matches(pixel(*image, 80, 80), brown_texel));
+    CHECK(matches(pixel(*image, 10, 10), red_texel));
+    CHECK(matches(pixel(*image, 89, 89), brown_texel));
+    CHECK(matches(pixel(*image, 9, 20), white));
+    CHECK(matches(pixel(*image, 90, 80), white));
+  }
+  // Told that plain bytes are linear light, the shader does not decode them: brighter.
+  id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
+  auto image = draw_textures(device, {texture_prim(5, 5, 40, 40, ui::texture_alpha_t::opaque, false)}, {ui::metal_texture((__bridge void *)made)});
+  REQUIRE(image.has_value());
+  CHECK(matches(pixel(*image, 80, 80), {encoded8(128 / 255.0), encoded8(64 / 255.0), encoded8(32 / 255.0), 255}));
+}
+
+TEST_CASE("metal: a texture's alpha is ignored, straight or premultiplied, as it says")
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (!device)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  // One texel, half red at half alpha.
+  id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 1, 1, {128, 0, 0, 128});
+  const auto texture = ui::metal_texture((__bridge void *)made);
+  auto image = draw_textures(device,
+                             {texture_prim(0, 0, 10, 10, ui::texture_alpha_t::opaque), texture_prim(10, 0, 10, 10, ui::texture_alpha_t::straight),
+                              texture_prim(20, 0, 10, 10, ui::texture_alpha_t::premultiplied)},
+                             {texture, texture, texture});
+  REQUIRE(image.has_value());
+  const double alpha = 128 / 255.0;
+  const int rest = encoded8(1.0 - alpha);
+  CHECK(matches(pixel(*image, 10, 10), {128, 0, 0, 255}));
+  // Straight: half red in linear light over white.
+  CHECK(matches(pixel(*image, 30, 10), {encoded8(to_linear(alpha) * alpha + 1.0 - alpha), rest, rest, 255}));
+  // Premultiplied: 128 at alpha 128 is full red.
+  CHECK(matches(pixel(*image, 50, 10), {255, rest, rest, 255}));
+}
+
+TEST_CASE("metal: a part of a texture, turned over, and a texture that is not this renderer's")
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (!device)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
+  const auto texture = ui::metal_texture((__bridge void *)made);
+  {
+    // The right half: green over brown, and no red or blue even at its left edge.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.radii[0] = 0.5f;
+    prim.radii[2] = 0.5f;
+    auto image = draw_textures(device, {prim}, {texture});
+    REQUIRE(image.has_value());
+    CHECK(matches(pixel(*image, 10, 20), green_texel));
+    CHECK(matches(pixel(*image, 80, 20), green_texel));
+    CHECK(matches(pixel(*image, 10, 80), brown_texel));
+    CHECK(matches(pixel(*image, 80, 80), brown_texel));
+  }
+  {
+    // Turned over: the bottom row on top.
+    auto prim = texture_prim(5, 5, 40, 40);
+    prim.radii[1] = 1;
+    prim.radii[3] = -1;
+    auto image = draw_textures(device, {prim}, {texture});
+    REQUIRE(image.has_value());
+    CHECK(matches(pixel(*image, 20, 20), blue_texel));
+    CHECK(matches(pixel(*image, 80, 20), brown_texel));
+    CHECK(matches(pixel(*image, 20, 80), red_texel));
+    CHECK(matches(pixel(*image, 80, 80), green_texel));
+  }
+  {
+    // Made for another renderer, or nothing at all: the background shows.
+    auto for_vulkan = texture;
+    for_vulkan.api = ui::render_api_t::vulkan;
+    auto image = draw_textures(device, {texture_prim(5, 5, 20, 40), texture_prim(25, 5, 20, 40)}, {for_vulkan, ui::native_texture_t{}});
+    REQUIRE(image.has_value());
+    CHECK(matches(pixel(*image, 20, 20), white));
+    CHECK(matches(pixel(*image, 80, 80), white));
+  }
+}
+
+TEST_CASE("metal: metal_texture reads the texture's format and holds the texture")
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (!device)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  CHECK(!ui::metal_texture(nullptr));
+  __weak id<MTLTexture> watch = nil;
+  @autoreleasepool
+  {
+    ui::native_texture_t held;
+    @autoreleasepool
+    {
+      id<MTLTexture> made = texture_of(device, MTLPixelFormatBGRA8Unorm, 2, 2, four_texels);
+      watch = made;
+      held = ui::metal_texture((__bridge void *)made);
+      CHECK(held.handle == (__bridge void *)made);
+      CHECK(held.encoded);
+      CHECK(held.alpha == ui::texture_alpha_t::opaque);
+    }
+    // The program has let go; the texture lives by what `held` keeps.
+    CHECK(watch != nil);
+  }
+  CHECK(watch == nil);
+  @autoreleasepool
+  {
+    // A float format is taken to hold linear light.
+    MTLTextureDescriptor *floats = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:2 height:2 mipmapped:NO];
+    floats.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> linear = [device newTextureWithDescriptor:floats];
+    REQUIRE(linear != nil);
+    CHECK(!ui::metal_texture((__bridge void *)linear).encoded);
+    // A texture no shader may read is no texture to show.
+    MTLTextureDescriptor *target = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:2 height:2 mipmapped:NO];
+    target.usage = MTLTextureUsageRenderTarget;
+    target.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> unread = [device newTextureWithDescriptor:target];
+    REQUIRE(unread != nil);
+    CHECK(!ui::metal_texture((__bridge void *)unread));
+  }
+}
+
+// The whole way: a node in a view, the device lent, the window drawn, and the same display list
+// read back through the offscreen pipeline on the same device.
+TEST_CASE("metal: a view shows a texture the program made on the device it lent")
+{
+  id<MTLDevice> lent = MTLCreateSystemDefaultDevice();
+  if (!lent)
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  struct shows_texture_t
+  {
+    ui::native_texture_t texture;
+    ui::node_t view() const
+    {
+      return ui::column_t{.children = {
+                            ui::box_t{.size = {40, 10}, .color = blue},
+                            ui::texture_t{.size = {40, 40}, .texture = texture},
+                            ui::box_t{.size = {40, 10}, .color = blue},
+                          }};
+    }
+  };
+  struct seen_t
+  {
+    std::vector<std::string> reports;
+    int frames = 0;
+    bool shape_checked = false;
+    float pixels_per_unit = 1;
+    std::optional<ui::detail::offscreen_image_t> image;
+  };
+  id<MTLTexture> made = texture_of(lent, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
+  REQUIRE(made != nil);
+  vio::event_loop_t loop;
+  seen_t seen;
+  void *device = (__bridge void *)lent;
+  void *texture = (__bridge void *)made;
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen, void *device, void *texture) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "metal, a texture", .size = {200, 120}});
+      REQUIRE(window.has_value());
+      shows_texture_t root;
+      root.texture = ui::metal_texture(texture);
+      ui::run_config_t config;
+      config.metal_device = ui::metal_device_t{device};
+      config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+      config.on_display_list = [&seen, device, texture](const ui::display_list_t &list) {
+        if (seen.shape_checked || list.textures.size() != 1)
+          return;
+        // The box, the texture alone in a run that names it, the box.
+        seen.shape_checked = true;
+        REQUIRE(list.runs.size() == 3);
+        CHECK(list.runs[1].texture == 1);
+        CHECK(list.runs[1].count == 1);
+        CHECK(list.textures[0].handle == texture);
+        seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
+        const ui::metal_device_t shared{device};
+        std::string why;
+        seen.image = ui::detail::render_offscreen_metal(list, why, &shared);
+      };
+      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
+      auto running = ui::run(*window, root, std::move(config));
+      for (int i = 0; i < 100 && seen.frames < 3; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      window->close();
+      co_await std::move(running);
+    }
+    loop.stop();
+  }(loop, seen, device, texture));
+  REQUIRE(!seen.reports.empty());
+  MESSAGE("renderer: " << seen.reports.front());
+  CHECK(seen.reports.front().starts_with("metal: "));
+  CHECK(seen.reports.front().ends_with("(the program's device)"));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.frames >= 1);
+  CHECK(seen.shape_checked);
+  REQUIRE(seen.image.has_value());
+  // The texture is 40 by 40 under a box 10 tall: each texel where it alone reaches.
+  const auto at = [&seen](float x, float y) { return std::pair{int(x * seen.pixels_per_unit), int(y * seen.pixels_per_unit)}; };
+  const auto [x0, y0] = at(5, 15);
+  const auto [x1, y1] = at(35, 45);
+  CHECK(matches(pixel(*seen.image, x0, y0), red_texel));
+  CHECK(matches(pixel(*seen.image, x1, y0), green_texel));
+  CHECK(matches(pixel(*seen.image, x0, y1), blue_texel));
+  CHECK(matches(pixel(*seen.image, x1, y1), brown_texel));
 }

@@ -294,6 +294,12 @@ public:
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
         if (x1 <= x0 || y1 <= y0 || run.count == 0)
           continue;
+        // A texture of the program's own takes the image atlas's place for its draw (G107). One
+        // that is not this device's to read is not drawn. The command buffer retains it, so it
+        // lives until the GPU has drawn the frame.
+        id<MTLTexture> shown = run.texture != 0 ? program_texture(list, run) : nil;
+        if (run.texture != 0 && !shown)
+          continue;
         const MTLScissorRect cut{NSUInteger(x0), NSUInteger(y0), NSUInteger(x1 - x0), NSUInteger(y1 - y0)};
         [encoder setScissorRect:cut];
         push.origin[0] = run.x;
@@ -301,7 +307,11 @@ public:
         push.zoom = run.scale;
         [encoder setVertexBytes:&push length:sizeof(push) atIndex:push_index];
         [encoder setFragmentBytes:&push length:sizeof(push) atIndex:push_index];
+        if (shown)
+          [encoder setFragmentTexture:shown atIndex:1];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:run.count baseInstance:run.first];
+        if (shown)
+          [encoder setFragmentTexture:_images.texture atIndex:1];
       }
     }
     [encoder endEncoding];
@@ -309,6 +319,19 @@ public:
   }
 
 private:
+  // The texture a texture run shows, or nil when it is not this renderer's to draw: one made for
+  // another API, or on another device.
+  [[nodiscard]] id<MTLTexture> program_texture(const display_list_t &list, const run_t &run) const
+  {
+    if (run.texture == 0 || run.texture > list.textures.size())
+      return nil;
+    const auto &texture = list.textures[run.texture - 1];
+    if (texture.api != render_api_t::metal || !texture.handle)
+      return nil;
+    id<MTLTexture> object = (__bridge id<MTLTexture>)texture.handle;
+    return [object device] == _device ? object : nil;
+  }
+
   // One of the two atlases on the GPU: the glyph atlas (one byte a texel) or the image atlas (four).
   struct texture_t
   {
@@ -538,7 +561,7 @@ std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, const std::opt
 
 // Render display lists one after another into a texture of our own, through the pipeline the
 // window uses, and read back the last.
-std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_list_t> lists, std::string &why)
+std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_list_t> lists, std::string &why, const metal_device_t *shared)
 {
   if (lists.empty() || lists.back().framebuffer.width <= 0 || lists.back().framebuffer.height <= 0)
   {
@@ -556,7 +579,7 @@ std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_
   }
   @autoreleasepool
   {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = shared && shared->device ? (__bridge id<MTLDevice>)shared->device : MTLCreateSystemDefaultDevice();
     if (!device)
     {
       why = "no Metal device";
@@ -632,3 +655,47 @@ std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_
   }
 }
 } // namespace vui::ui::detail
+
+namespace vui::ui
+{
+namespace
+{
+// Whether sampling `format` gives linear light: an sRGB format, which the sampler decodes, or a
+// float one, which is taken to hold it. Any other holds what a screen is sent.
+bool samples_linear(MTLPixelFormat format) noexcept
+{
+  switch (format)
+  {
+  case MTLPixelFormatRGBA8Unorm_sRGB:
+  case MTLPixelFormatBGRA8Unorm_sRGB:
+  case MTLPixelFormatRGBA32Float:
+  case MTLPixelFormatRGBA16Float:
+  case MTLPixelFormatRG11B10Float:
+  case MTLPixelFormatRGB9E5Float:
+  case MTLPixelFormatRG32Float:
+  case MTLPixelFormatRG16Float:
+  case MTLPixelFormatR32Float:
+  case MTLPixelFormatR16Float: return true;
+  default: return false;
+  }
+}
+} // namespace
+
+native_texture_t metal_texture(void *texture)
+{
+  native_texture_t out;
+  if (!texture)
+    return out;
+  id<MTLTexture> object = (__bridge id<MTLTexture>)texture;
+  // The shader samples a plain 2D texture; one that cannot be sampled, or is anything else, is
+  // shown as nothing rather than handed to Metal to refuse.
+  if ([object textureType] != MTLTextureType2D || [object isFramebufferOnly] || ([object usage] & MTLTextureUsageShaderRead) == 0)
+    return out;
+  out.api = render_api_t::metal;
+  out.handle = texture;
+  out.encoded = !samples_linear([object pixelFormat]);
+  // Retained here and released when the last copy of `out` goes.
+  out.keep = std::shared_ptr<const void>(CFBridgingRetain(object), [](const void *held) { CFRelease(held); });
+  return out;
+}
+} // namespace vui::ui

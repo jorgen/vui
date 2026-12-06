@@ -98,11 +98,12 @@ inline std::optional<offscreen_image_t> render_offscreen_d3d11(const display_lis
 std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_list_t> lists, std::string &why);
 #endif
 #if defined(__APPLE__)
-// The same through the Metal renderer's pipeline, on the system's default Metal device.
-std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_list_t> lists, std::string &why);
-inline std::optional<offscreen_image_t> render_offscreen_metal(const display_list_t &list, std::string &why)
+// The same through the Metal renderer's pipeline, on the system's default Metal device, or on
+// `shared`, as a program's lent one, so a list can show textures made on it (G107).
+std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_list_t> lists, std::string &why, const metal_device_t *shared = nullptr);
+inline std::optional<offscreen_image_t> render_offscreen_metal(const display_list_t &list, std::string &why, const metal_device_t *shared = nullptr)
 {
-  return render_offscreen_metal(std::span<const display_list_t>(&list, 1), why);
+  return render_offscreen_metal(std::span<const display_list_t>(&list, 1), why, shared);
 }
 #endif
 } // namespace vui::ui::detail
