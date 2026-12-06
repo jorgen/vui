@@ -1807,7 +1807,8 @@ the block's. Run between two processes with the real pointer: `vui_drop_echo` of
 Not done: the names other programs use for the common kinds (Windows calls HTML `HTML Format`
 and wraps it in a header), which a program must write itself for now; and no other window system
 has drag and drop with other programs yet (G95), where these names are MIME types as they stand.
-What a drag offers, and a view's own say in what is read, came with G102.
+What a drag offers, and a view's own say in what is read, came with G102; macOS with G103, X11
+and Wayland with G104 and G105.
 
 ## G102. A view names the formats it takes, and a drag says what it offers
 
@@ -1885,3 +1886,100 @@ the test's own put there, with the object and the format's bytes. A drag into an
 cannot be driven that way, since the other process is told of the drag asynchronously and the
 drop comes first, so `vui_drop_echo` between two processes and against the Finder is checked by
 hand.
+
+## G104. Drag and drop with other programs on X11: XDND
+
+X11 had no drag and drop with other programs (G95). It now speaks XDND version 5 both ways, in
+`src/backend_x11.cpp`; what it shares with Wayland (G105) is in `src/drag_linux.h`: the names,
+`text/uri-list` to paths and back, which formats to read, and the action to propose.
+
+**As a target.** A window sets `XdndAware`. On `XdndEnter` it reads what the program wants before
+it reports anything: `text/uri-list`, the first text name offered, and each format a view asked
+for (G102) that the drag offers; every name goes in `drag_data_t::offered`. So `enter` carries
+the data, as on Windows. Qt serves a conversion before the drop only when its time is
+`CurrentTime`, so that is what is asked; each read goes to the next of eight properties, so a
+late answer to an old read cannot be taken for a new one, and INCR is read for large data. A
+source that does not answer in 500 ms gets its `enter` reported without that data, and the read
+is tried again at the drop with the drop's time. `allowed` is the source's `XdndActionList` when
+it has one, else what it proposes and copy. Modifiers and the position come from `XQueryPointer`.
+
+**The answer is the answer to this event**, as G95 found it must be. `XdndStatus` is not sent
+from the handler: the display's `flush` sends it once the loop has nothing ready
+(`vio::loop_next_timeout`), eight turns at most, so the program has answered; and
+`drop_answer_changed` sends another when the answer changes later. It tells the action the source
+proposed when the answer has it, else the first of copy, move, link the answer has. The drop does
+the action last told (`drop_event_t::action`); a drop that was told none is a `leave`, and
+`XdndFinished` says so.
+
+**As a source.** `start_drag` wants the left button held on that window, as Wayland and OLE do;
+without one it returns false and the toolkit carries the drag. It grabs the pointer and the
+keyboard, owns `XdndSelection`, and sets `XdndTypeList` and `XdndActionList`. The window under the
+pointer is found from the root down, by `XdndAware` or `XdndProxy`. A position is not sent while
+the last waits for its `XdndStatus`; a release that comes first waits for the status up to a
+second, then for `XdndFinished` up to ten, longer while data is still being served. Escape ends
+the drag with none. A window of this display gets the `drag_data_t` the drag was started with,
+object included (G100). When it ends the window hears `drag_end_event_t` and then a left button
+up, as on Windows.
+
+**Copy unless the keys say otherwise.** `one_of` puts move first, as Windows does. Here a drag
+with no key held proposes copy, then move, then link; Shift, Control and both ask as `by_keys`
+does. Qt and GTK do the
+same, and KWin's bridge between X11 and Wayland programs refuses a drag whose proposal the target
+has not got: with move proposed first, a drag from an X11 `vui_drop_echo` to a Wayland one that
+takes copy was refused every time.
+
+**A move of files is reported as a move.** Dolphin and Nautilus, as targets, move the files
+themselves and say move; as sources they delete nothing. So the target moves, as on Windows
+(G91), and nothing is hidden from the program: it must not delete files it dragged out. Data that
+is not files follows GTK: after a move the target converts `DELETE`, and the source is told move.
+
+Tested with a raw Xlib client as the other side (`test/test_x11.cpp`: a drag in, a move and a
+refusal, a drag out with every message checked, 700,000 bytes between two displays through INCR,
+and a drag onto its own window), and with the real pointer through XTEST in a nested KWin:
+`vui_drop_echo` to `vui_drop_echo`, and a file each way with Dolphin and with Nautilus, as X11
+programs and through KWin's bridge as Wayland ones. A drop let go 10 ms after jumping onto the
+target was taken.
+
+Not done: a picture under the pointer (the cursor shows the action), shaped windows (the lookup
+goes by the window's box), and XDND below version 3. Under Xwayland, KWin takes Escape itself
+during a drag and the X11 program never sees it, and a drag from a Wayland program reaches an X11
+one with copy as its only action; both are KWin's.
+
+## G105. Drag and drop with other programs on Wayland: wl_data_device
+
+Wayland bound `wl_data_device` for the clipboard and destroyed a drag's offer. It now keeps it,
+and starts drags, in `src/backend_wayland.cpp`, with `wl_data_device_manager` version 3; below
+that there is neither.
+
+**As a target.** On `enter` the same things are read as on X11 (G104), each through a pipe, and
+`enter` is reported when they have arrived and the offer's `source_actions` is known; after 500
+ms it is reported with what came, and a drop waits for the rest. `drop_answer_changed` sends
+`accept` and `set_actions`, with copy before move as the preferred action. The compositor picks
+the action and says so in the offer's `action` event; that is `drop_event_t::action`, and
+`finish` follows the drop. Modifiers are the keyboard's, as the seat last gave them.
+
+**Only our end of a pipe is non-blocking.** The pipe handed to the dragging program was made
+non-blocking at both ends, the clipboard's too, so a program that just writes stopped at the 64 KB
+a pipe holds. The test compositor writes that way, and found it.
+
+**As a source.** `start_drag` needs the serial of a held press on that window and returns false
+without one. The source offers each name; `send` is answered by a writer that waits for the pipe
+without blocking the loop. `dnd_finished` ends the drag with the action last told, `cancelled`
+with none, and a button release that arrives while a drag is thought to be running means the
+compositor never started it. The cursor follows the source's `action` event. A window of this
+display gets the original `drag_data_t` (G100) and nothing is read back.
+
+**There is no link.** Wayland has copy, move and ask. A link is not offered to other programs and
+not taken from them. Between windows of one display it still works: the compositor is told an
+action the drag has, and the window is told link. A drag that carries only an object, or allows
+only link, offers `application/x-vui-object` with no bytes, so there is something to accept.
+
+Tested with a compositor of its own in the tests (`test/wayland_mock.cpp`, libwayland-server on a
+thread, reached through `WAYLAND_SOCKET`), which is the other program and the pointer: a drag in
+with 300,000 bytes, a drag out with 700,000, and a drag onto its own window. No real compositor
+is needed, so the cases run wherever the tests are built with wayland-server. And with the real
+pointer in the nested KWin of G104: between two `vui_drop_echo`, to and from X11 ones, and a file
+each way with Dolphin and Nautilus. Escape and a drop on the desktop end with none.
+
+Not done: the drag's icon surface, which is where a picture would go, and a run with a real
+pointer on weston, whose headless backend takes no input.

@@ -4,10 +4,11 @@ Written at the end of a Windows session (5 and 6 December 2026) that added G92 t
 `DECISIONS.md`: three renderers, the frame timing fix, the drag and drop samples and fixes. Read
 `CLAUDE.md` first for how to build and test, then the entries named below for the why.
 
-Everything here was built and run on Windows. Linux has seen it only through CI (a local Linux
-ASan run covered it up to G98) and has not been looked at on a real desktop. That is the first job
-there, before any new code. A Mac session (6 December 2026, G103) built and tested on an M3 and
-did the macOS items below; what it left is marked.
+Everything here was built and run on Windows. A Mac session (6 December 2026, G103) built and
+tested on an M3 and did the macOS items below; what it left is marked. A Linux session the same
+day did drag and drop on X11 and Wayland (G104, G105) in a nested KWin; the other Linux items in
+section 1 have still been seen only through CI, and looking at them on a real desktop is the
+first job there.
 
 ## 1. Check what already landed
 
@@ -48,13 +49,11 @@ stutter or doubled frames. Two things were done for Windows only and are open qu
   another thread really redraws.
 - The frame clock items above (stutter, the timer test) were not looked at on the Mac.
 
-## 2. Drag and drop with other programs: the main work
+## 2. Drag and drop with other programs: what is left to check
 
-On Windows a drag goes through OLE, and on macOS through AppKit's dragging session (G103). On X11
-and Wayland **nothing reaches other programs**: `window_t::start_drag` returns false and the
-toolkit carries the drag inside its own window, and nothing can be dropped in from a file manager.
-X11 has no XDND code at all; Wayland binds `wl_data_device` for the clipboard only and throws a
-drag's offer away.
+A drag goes through OLE on Windows, AppKit's dragging session on macOS (G103), XDND on X11 (G104)
+and `wl_data_device` on Wayland (G105). The web has none. What is left is checking by hand, listed
+per window system below.
 
 ### The interface a backend fills in
 
@@ -80,35 +79,34 @@ drag's offer away.
    Win32 drop target turns the loop inside the callback until the program has answered
    (`turn_until_idle`, G95); returned a turn late, a quick drop was refused 3 times in 4. Cocoa's
    `draggingEntered:` / `draggingUpdated:` return the operation the same way and need the same
-   (`cocoa_thread_t::nested_turn` exists). XDND and Wayland are asynchronous: send `XdndStatus`,
-   or `wl_data_offer.accept` and `set_actions`, from `drop_answer_changed()`, and check what the
-   source does with a drop that comes before the first answer.
+   (`cocoa_thread_t::nested_turn` exists). XDND and Wayland are asynchronous: X11 sends
+   `XdndStatus` from the display's `flush` once the loop is idle, and again from
+   `drop_answer_changed()`; Wayland sends `wl_data_offer.accept` and `set_actions` from there.
 2. **A drop does the one action the dragging side was told** (`drop_event_t::action`), not an
    answer looked up again after the drop.
-3. **A move of files is done by the target**, and the source must not delete them (G91). Find out
-   what the file managers on each system expect before choosing what to report.
+3. **A move of files is done by the target**, and the source must not delete them (G91). Dolphin
+   and Nautilus do the same, so X11 and Wayland report a move as a move (G104).
 4. **Names map straight across.** `formats` are MIME types on X11 (the `XdndTypeList`) and Wayland
    (`wl_data_source.offer`), and pasteboard types on macOS. `text` is `text/plain;charset=utf-8`
    (and `UTF8_STRING` on X11); `paths` are `text/uri-list` with `file://` URIs, or file URLs on the
    macOS pasteboard.
-5. **When the data is there.** Windows has it at `enter`. Where the window system gives it only
-   later (an X11 selection conversion, a Wayland pipe), `drop_event_t::data` may be empty until
-   the drop; the header already says so.
+5. **When the data is there.** Windows has it at `enter`. X11 and Wayland read it before they
+   report `enter`, and report without it only when the dragging program takes more than 500 ms;
+   the rest then comes with the drop.
+6. **`start_drag` wants the left button held** on the window, everywhere. A test presses first.
 
 ### Per window system
 
-- **X11** (`src/backend_x11.cpp`). Target: set `XdndAware` on the window, handle the `XdndEnter`,
-  `XdndPosition`, `XdndLeave` and `XdndDrop` client messages, answer with `XdndStatus` and
-  `XdndFinished`, fetch the data with `XConvertSelection` on `XdndSelection` (INCR for large
-  data). Source: own `XdndSelection`, grab the pointer, find the `XdndAware` window under it
-  (mind `XdndProxy`), send the messages, serve `SelectionRequest`, set the cursor by action. The
-  clipboard code in the same file already owns and converts selections.
-- **Wayland** (`src/backend_wayland.cpp`). Target: keep the offer from `wl_data_device.enter`
-  instead of destroying it, `accept` a MIME type and `set_actions` (version 3), `receive` through
-  a pipe, `finish` after the drop. Source: `wl_data_device.start_drag` with a `wl_data_source`
-  that offers each name, answer its `send` by writing to the fd, and take the result from
-  `dnd_finished`, `cancelled` and `action`. The drag's icon surface is where a picture of the
-  program's own would go.
+- **X11** (`src/backend_x11.cpp`): done, G104. Tested with a raw Xlib client as the other program,
+  and with the real pointer through XTEST in a nested KWin, under Xwayland: between two
+  `vui_drop_echo`, and a file each way with Dolphin and Nautilus. **Still to check by hand:** a
+  real X server with its own window manager, where the pointer grab and Escape are the program's
+  (KWin takes Escape itself under Xwayland), and a GNOME session.
+- **Wayland** (`src/backend_wayland.cpp`): done, G105. Tested against a compositor of the tests'
+  own (`test/wayland_mock.cpp`) and with the real pointer in the same KWin, the same pairs.
+  **Still to check by hand:** Mutter, and weston or a wlroots compositor with a real pointer
+  (weston's headless backend takes no input). Wayland has no link action, and nothing is drawn
+  under the pointer: the drag's icon surface is where a picture would go.
 - **macOS** (`src/backend_cocoa.mm`): done, G103. Tested in process, and with a real drag through
   the window server onto a window of the test's own (`VUI_REAL_DRAG=1`). **Still to check by
   hand:** a drag between two `vui_drop_echo` processes, from and to the Finder (copy, move with
@@ -124,14 +122,21 @@ drag's offer away.
   `application/x-vui-drop-echo`. Two of them prove a drag between two processes; one against the
   file manager proves the rest.
 - Unit tests in the Windows style call the protocol's handlers directly (`test/test_win32.cpp`,
-  the `drop target` cases). `test/test_x11.cpp` and `test/test_wayland.cpp` are where theirs go.
-- `vui_ui_dragdrop --real-drag-test` moves the real pointer and is Windows only. On X11 under
-  Xvfb `xdotool` can do the same; for Wayland an input-injecting protocol is needed and none is
-  set up.
+  the `drop target` cases). The `x11:` and `wayland:` drag cases play the other program instead.
+- `vui_ui_dragdrop --real-drag-test` moves the real pointer and is Windows only. XTEST does the
+  same on X11, and in KWin on Wayland too, through Xwayland with `XwaylandEisNoPrompt=true` in
+  `kwinrc`; nothing in the repository does it yet.
 
 ## 3. Smaller things left open
 
-- A drag's own picture (`drag_data_t` has none; on Windows the shell's picture of the first file).
+- A drag's own picture (`drag_data_t` has none; on Windows the shell's picture of the first file,
+  on X11 and Wayland nothing).
+- **`XOpenDisplay` fails now and then under Xvfb in the CI image**, and the X11 test that asked
+  aborts: 6 of 150 runs of `vui_tests -tc="x11:*"` with ASan on epoll, measured on the commit
+  before the Linux drag work (eaefe82) with a second ASan loop running beside it. Cause unknown.
+- `portal: a bus with no portal on it, or no bus at all, is not_supported` fails on a desktop that
+  has `xdg-desktop-portal` installed: the test's private bus starts the real portal by D-Bus
+  activation. CI has none, so it passes there.
 - The names other programs use for common kinds: on Windows HTML is `HTML Format` with a header
   and rich text `Rich Text Format`; vui passes names through as given.
 - **A view that shows a texture of the program's own.** A program can now lend its Direct3D 11,

@@ -78,11 +78,13 @@ readme.
   file only compiles in CI; `vui_task_manager --probe` checks the layer there and on Linux.
 - The window keeps only the latest pointer move queued in one turn: a test that sends several must
   let each through (settle) before the next.
-- Drag and drop (G72, G91, G95, G103) is OLE on Windows, AppKit's dragging session on macOS, and
-  carried by the runtime inside one window on X11 and Wayland. OLE and AppKit want the answer to a
-  drag event from the call that reports it, so the Win32 drop target turns the loop inside
-  `DragEnter`/`DragOver`, and the Cocoa view inside `draggingEntered:`/`draggingUpdated:`, which
-  AppKit calls from inside the loop's wait, until the program has answered. On the pasteboard a
+- Drag and drop (G72, G91, G95, G103 to G105) is OLE on Windows, AppKit's dragging session on
+  macOS, XDND on X11 and `wl_data_device` on Wayland; on the web the runtime carries it inside one
+  window. OLE and AppKit want the answer to a drag event from the call that reports it, so the
+  Win32 drop target turns the loop inside `DragEnter`/`DragOver`, and the Cocoa view inside
+  `draggingEntered:`/`draggingUpdated:`, which AppKit calls from inside the loop's wait, until the
+  program has answered; X11 sends `XdndStatus` from the display's `flush` once the loop is idle,
+  for the same reason. On the pasteboard a
   MIME name is the UTI that declares it, or the dynamic UTI that carries it; a name that is neither
   is refused by `NSPasteboard`. `VUI_REAL_DRAG=1 ./build/vui_tests -tc="cocoa: a real drag*"`
   runs a drag through the window server from a posted press, so it drops at once under the real
@@ -92,6 +94,11 @@ readme.
   desktop left alone while it runs. `vui_drop_echo` prints the window layer's drop events. A drag
   carries the program's object (in the process only) and named formats (G100, G101); a view names
   the formats it takes with `take_formats` and answers by `drop.data->offers(name)` (G102).
+- The Linux backends share `src/drag_linux.h`. Their drag tests need no pointer: `test/test_x11.cpp`
+  plays the other program with a raw Xlib client, and `test/wayland_mock.cpp` is a small compositor
+  on a thread (libwayland-server), built into `vui_tests` when wayland-server is found.
+  `start_drag` is false without a left press held on the window, so a test presses first. Wayland
+  has no link action; a drag with no key held proposes copy first on Linux.
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
   is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;

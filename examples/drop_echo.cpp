@@ -192,7 +192,7 @@ vio::task_t<void> presses(vui::window_t &window, const options_t &options, const
     data.formats.push_back({"application/x-vui-drop-echo", std::vector<std::byte>(reinterpret_cast<const std::byte *>(own.data()), reinterpret_cast<const std::byte *>(own.data()) + own.size())});
     const auto allowed = vui::drop_action_t::copy | vui::drop_action_t::move | vui::drop_action_t::link;
     const bool started = window.start_drag(data, allowed);
-    std::println("{:8.3f} start_drag {} allowed={} -> {}", seconds(start), options.drag, actions(allowed), started ? "started" : "refused (no system drag here)");
+    std::println("{:8.3f} start_drag {} allowed={} -> {}", seconds(start), options.drag, actions(allowed), started ? "started" : "refused");
     std::fflush(stdout);
   }
 }

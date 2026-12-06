@@ -347,7 +347,8 @@ public:
     return false;
   }
   // window_impl_t::drop_answer changed. Windows asks for the answer on every move and needs no
-  // telling; a window system that is told only when it changes is told from here (G91).
+  // telling; a window system that is told only when it changes is told from here (G91), as X11
+  // and Wayland are (G104, G105).
   virtual void drop_answer_changed()
   {
   }

@@ -24,9 +24,12 @@ Copyright (c) 2026 Jørgen Lind
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,6 +40,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/operation/fd_watch.h>
 
+#include "drag_linux.h"
 #include "portal_linux.h"
 #include "vui/backends.h"
 #include "vui/vui.h"
@@ -55,6 +59,37 @@ namespace vui::detail
 namespace
 {
 constexpr const char *text_mime = "text/plain;charset=utf-8";
+constexpr const char *object_mime = "application/x-vui-object";
+constexpr std::uint32_t drag_version = 3;
+constexpr auto drag_read_wait = std::chrono::milliseconds(500);
+
+std::uint32_t wayland_actions(drop_action_t actions) noexcept
+{
+  std::uint32_t out = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+  if (has(actions, drop_action_t::copy))
+    out |= WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+  if (has(actions, drop_action_t::move))
+    out |= WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+  return out;
+}
+
+bool read_pipe(int fds[2]) noexcept
+{
+  if (::pipe2(fds, O_CLOEXEC) < 0)
+    return false;
+  ::fcntl(fds[0], F_SETFL, ::fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+  return true;
+}
+
+drop_action_t actions_of(std::uint32_t actions) noexcept
+{
+  auto out = drop_action_t::none;
+  if (actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY)
+    out = out | drop_action_t::copy;
+  if (actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE)
+    out = out | drop_action_t::move;
+  return out;
+}
 
 key_t translate_key(std::uint32_t code)
 {
@@ -231,6 +266,8 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   void frame_delivered() override;
+  bool start_drag(drag_data_t data, drop_action_t allowed) override;
+  void drop_answer_changed() override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
   [[nodiscard]] native_window_t native() const override;
 
@@ -285,21 +322,51 @@ private:
   bool _shown = false;
 };
 
-class clipboard_read_t
+class pipe_read_t
 {
 public:
-  clipboard_read_t(wayland_display_t &display, int fd, selection_t which);
-  ~clipboard_read_t();
+  using done_t = std::function<void(std::expected<std::string, int>)>;
+
+  pipe_read_t(wayland_display_t &display, int fd, done_t done);
+  ~pipe_read_t();
 
   static void on_readable(void *context);
   void finish(std::expected<std::string, int> result);
+  void abandon() noexcept;
 
   wayland_display_t &display;
   std::optional<vio::fd_watch_t> watch;
-  std::string text;
+  std::string bytes;
+  done_t done;
   int fd;
-  selection_t which;
-  bool done = false;
+  bool finished = false;
+};
+
+class pipe_write_t
+{
+public:
+  pipe_write_t(wayland_display_t &display, int fd, std::shared_ptr<const std::string> bytes);
+  ~pipe_write_t();
+
+  static void on_writable(void *context);
+  void finish() noexcept;
+
+  wayland_display_t &display;
+  std::optional<vio::fd_watch_t> watch;
+  std::shared_ptr<const std::string> bytes;
+  std::size_t sent = 0;
+  int fd;
+  bool finished = false;
+};
+
+struct offer_t
+{
+  wayland_display_t *display = nullptr;
+  wl_data_offer *offer = nullptr;
+  std::vector<std::string> names;
+  std::uint32_t source_actions = 0;
+  std::uint32_t action = 0;
+  bool actions_known = false;
 };
 
 class wayland_display_t final : public display_backend_t
@@ -308,20 +375,29 @@ public:
   explicit wayland_display_t(display_impl_t &display)
     : impl(display)
     , _repeat(make_timer(*display.loop))
-    , _reap(*display.loop, [this] { std::erase_if(reads, [](const auto &read) { return read->done; }); })
+    , _drag_read_timer(make_timer(*display.loop))
+    , _reap(*display.loop, [this] {
+      std::erase_if(reads, [](const auto &read) { return read->finished; });
+      std::erase_if(writes, [](const auto &write) { return write->finished; });
+    })
   {
     vio::timer_set_keeps_loop_alive(_repeat, false);
     vio::timer_on_fire(_repeat, [this] { on_repeat(); });
+    vio::timer_set_keeps_loop_alive(_drag_read_timer, false);
+    vio::timer_on_fire(_drag_read_timer, [this] { drag_reads_timed_out(); });
   }
 
   ~wayland_display_t() override
   {
     _watch.reset();
     reads.clear();
+    writes.clear();
+    if (_out)
+      wl_data_source_destroy(_out->source);
     if (_source)
       wl_data_source_destroy(_source);
-    if (_offer)
-      wl_data_offer_destroy(_offer);
+    for (auto &offer : _offers)
+      wl_data_offer_destroy(offer->offer);
     if (_data_device)
       wl_data_device_destroy(_data_device);
     if (_data_manager)
@@ -458,21 +534,21 @@ public:
       impl.clipboard_arrived(_clipboard_text);
       return;
     }
-    if (!_offer || !_offer_has_text)
+    if (!_selection || std::find(_selection->names.begin(), _selection->names.end(), text_mime) == _selection->names.end())
     {
       impl.clipboard_arrived(std::string());
       return;
     }
     int fds[2];
-    if (::pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0)
+    if (!read_pipe(fds))
     {
       impl.clipboard_arrived(std::unexpected(vio::errc::too_many_open_files));
       return;
     }
-    wl_data_offer_receive(_offer, text_mime, fds[1]);
+    wl_data_offer_receive(_selection->offer, text_mime, fds[1]);
     ::close(fds[1]);
     wl_display_flush(display);
-    reads.push_back(std::make_unique<clipboard_read_t>(*this, fds[0], selection_t::clipboard));
+    reads.push_back(std::make_unique<pipe_read_t>(*this, fds[0], [this](std::expected<std::string, int> text) { impl.clipboard_arrived(std::move(text), selection_t::clipboard); }));
   }
 
   // The primary selection (G79), through zwp_primary_selection_device_manager_v1 where the
@@ -511,7 +587,7 @@ public:
       return;
     }
     int fds[2];
-    if (::pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0)
+    if (!read_pipe(fds))
     {
       impl.clipboard_arrived(std::unexpected(vio::errc::too_many_open_files), selection_t::primary);
       return;
@@ -519,7 +595,7 @@ public:
     zwp_primary_selection_offer_v1_receive(_primary_offer, text_mime, fds[1]);
     ::close(fds[1]);
     wl_display_flush(display);
-    reads.push_back(std::make_unique<clipboard_read_t>(*this, fds[0], selection_t::primary));
+    reads.push_back(std::make_unique<pipe_read_t>(*this, fds[0], [this](std::expected<std::string, int> text) { impl.clipboard_arrived(std::move(text), selection_t::primary); }));
   }
 
   [[nodiscard]] void *native_display() const noexcept override
@@ -531,10 +607,10 @@ public:
   {
     _portal.reset();
     for (auto &read : reads)
-    {
-      read->done = true;
-      read->watch.reset();
-    }
+      read->abandon();
+    for (auto &write : writes)
+      write->finish();
+    vio::timer_disarm(_drag_read_timer);
     _watch.reset();
   }
 
@@ -549,6 +625,15 @@ public:
   void remove(wayland_window_t *window)
   {
     std::erase(windows, window);
+    if (_in && _in->window == window)
+      end_incoming(false);
+    if (_out && _out->origin == window)
+    {
+      if (_in && _in->own)
+        end_incoming(true);
+      wl_data_source_destroy(_out->source);
+      _out.reset();
+    }
     if (_pointer_window == window)
       _pointer_window = nullptr;
     if (_keyboard_window == window)
@@ -587,13 +672,23 @@ public:
       wl_pointer_set_cursor(_pointer, _pointer_serial, nullptr, 0, 0);
       return;
     }
+    show_cursor({cursor_name(window.cursor), cursor_fallback(window.cursor)});
+  }
+
+  void show_cursor(std::initializer_list<const char *> names)
+  {
+    if (!_pointer)
+      return;
     if (!_cursor_theme && _shm)
       _cursor_theme = wl_cursor_theme_load(nullptr, 24, _shm);
     if (!_cursor_theme)
       return;
-    wl_cursor *shape = wl_cursor_theme_get_cursor(_cursor_theme, cursor_name(window.cursor));
-    if (!shape)
-      shape = wl_cursor_theme_get_cursor(_cursor_theme, cursor_fallback(window.cursor));
+    wl_cursor *shape = nullptr;
+    for (const char *name : names)
+    {
+      if (!shape)
+        shape = wl_cursor_theme_get_cursor(_cursor_theme, name);
+    }
     if (!shape || shape->image_count == 0)
       return;
     wl_cursor_image *image = shape->images[0];
@@ -613,6 +708,53 @@ public:
     _reap.schedule();
   }
 
+  bool start_drag(wayland_window_t &origin, drag_data_t data, drop_action_t allowed)
+  {
+    if (_out || !_data_device || _data_version < drag_version || _pressed == 0 || _press_window != &origin)
+      return false;
+    auto &out = _out.emplace();
+    out.origin = &origin;
+    out.allowed = allowed;
+    out.data = std::make_shared<const drag_data_t>(std::move(data));
+    out.actions = wayland_actions(allowed);
+    if (out.actions != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+      out.payloads = drag_payloads(*out.data);
+    else
+      out.actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+    out.source = wl_data_device_manager_create_data_source(_data_manager);
+    wl_data_source_add_listener(out.source, &drag_source_listener, this);
+    for (const auto &payload : out.payloads)
+      wl_data_source_offer(out.source, payload.name.c_str());
+    if (out.payloads.empty())
+      wl_data_source_offer(out.source, object_mime);
+    wl_data_source_set_actions(out.source, out.actions);
+    wl_data_device_start_drag(_data_device, out.source, origin.surface, nullptr, _press_serial);
+    return true;
+  }
+
+  void answer_drag(wayland_window_t &window)
+  {
+    if (!_in || _in->window != &window || !_in->entered)
+      return;
+    auto &in = *_in;
+    const auto answer = window.window.drop_answer & in.allowed;
+    if (answer == in.answered)
+      return;
+    in.answered = answer;
+    const auto plain = answer & (drop_action_t::copy | drop_action_t::move);
+    std::uint32_t actions = wayland_actions(plain);
+    std::uint32_t preferred = wayland_actions(first_of(plain));
+    in.linking = in.own && plain == drop_action_t::none && has(answer, drop_action_t::link);
+    if (in.linking)
+    {
+      const std::uint32_t carried = _out->actions;
+      actions = preferred = carried & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    }
+    const bool taken = actions != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE && !in.offer->names.empty();
+    wl_data_offer_accept(in.offer->offer, in.serial, taken ? in.offer->names.front().c_str() : nullptr);
+    wl_data_offer_set_actions(in.offer->offer, actions, preferred);
+  }
+
   display_impl_t &impl;
   wl_display *display = nullptr;
   wl_compositor *compositor = nullptr;
@@ -620,10 +762,137 @@ public:
   zxdg_decoration_manager_v1 *decoration_manager = nullptr;
   std::vector<output_t> outputs;
   std::vector<wayland_window_t *> windows;
-  std::vector<std::unique_ptr<clipboard_read_t>> reads;
+  std::vector<std::unique_ptr<pipe_read_t>> reads;
+  std::vector<std::unique_ptr<pipe_write_t>> writes;
   std::uint32_t compositor_version = 0;
 
 private:
+  struct incoming_t
+  {
+    offer_t *offer = nullptr;
+    wayland_window_t *window = nullptr;
+    std::uint32_t serial = 0;
+    std::uint64_t generation = 0;
+    bool own = false;
+    std::shared_ptr<drag_data_t> reading;
+    std::shared_ptr<const drag_data_t> data;
+    std::size_t pending = 0;
+    point_t position;
+    drop_action_t allowed = drop_action_t::none;
+    drop_action_t answered = drop_action_t::none;
+    bool linking = false;
+    bool entered = false;
+    bool dropped = false;
+  };
+
+  struct outgoing_t
+  {
+    wl_data_source *source = nullptr;
+    wayland_window_t *origin = nullptr;
+    std::shared_ptr<const drag_data_t> data;
+    std::vector<drag_payload_t> payloads;
+    drop_action_t allowed = drop_action_t::none;
+    std::uint32_t actions = 0;
+    std::uint32_t action = 0;
+    std::optional<drop_action_t> settled;
+  };
+
+  offer_t *offer_of(wl_data_offer *offer) noexcept
+  {
+    for (auto &entry : _offers)
+    {
+      if (entry->offer == offer)
+        return entry.get();
+    }
+    return nullptr;
+  }
+
+  void release(offer_t *entry) noexcept
+  {
+    if (!entry)
+      return;
+    wl_data_offer_destroy(entry->offer);
+    std::erase_if(_offers, [entry](const auto &each) { return each.get() == entry; });
+  }
+
+  [[nodiscard]] drop_action_t told() const noexcept
+  {
+    const auto action = actions_of(_in->offer->action);
+    if (_in->linking)
+      return action == drop_action_t::none ? drop_action_t::none : drop_action_t::link;
+    return action & _in->allowed;
+  }
+
+  void drag_event(drop_phase_t phase, drop_action_t action = drop_action_t::none)
+  {
+    _in->window->window.on_input(drop_event_t{phase, _in->position, _modifiers, _in->allowed, _in->data, action});
+  }
+
+  void drag_ready()
+  {
+    auto &in = *_in;
+    if (in.dropped)
+    {
+      if (in.pending == 0)
+        finish_drop();
+      return;
+    }
+    if (in.entered || !in.data || !in.offer->actions_known)
+      return;
+    in.allowed = in.own ? _out->allowed : actions_of(in.offer->source_actions);
+    in.entered = true;
+    drag_event(drop_phase_t::enter);
+  }
+
+  void drag_reads_timed_out()
+  {
+    if (!_in || _in->pending == 0)
+      return;
+    auto &in = *_in;
+    if (in.dropped)
+    {
+      in.pending = 0;
+      in.data = std::move(in.reading);
+    }
+    else if (!in.data)
+      in.data = std::make_shared<const drag_data_t>(*in.reading);
+    drag_ready();
+  }
+
+  void finish_drop()
+  {
+    auto &in = *_in;
+    vio::timer_disarm(_drag_read_timer);
+    const auto action = told();
+    if (in.own)
+      _out->settled = action;
+    drag_event(drop_phase_t::drop, action);
+    wl_data_offer_finish(in.offer->offer);
+    end_incoming(false);
+  }
+
+  void end_incoming(bool leave)
+  {
+    const incoming_t in = std::move(*_in);
+    _in.reset();
+    vio::timer_disarm(_drag_read_timer);
+    release(in.offer);
+    if (leave && in.entered)
+      in.window->window.on_input(drop_event_t{drop_phase_t::leave, in.position, _modifiers, in.allowed, in.data, drop_action_t::none});
+  }
+
+  void end_drag(drop_action_t action)
+  {
+    if (_in && _in->own)
+      end_incoming(true);
+    const outgoing_t out = std::move(*_out);
+    _out.reset();
+    _pressed = 0;
+    wl_data_source_destroy(out.source);
+    out.origin->window.on_input(drag_end_event_t{action});
+    out.origin->window.on_input(pointer_button_event_t{button_t::left, false, _pointer_position, _modifiers});
+  }
+
   static void on_global(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t version)
   {
     auto *self = static_cast<wayland_display_t *>(data);
@@ -661,7 +930,8 @@ private:
     }
     else if (kind == wl_data_device_manager_interface.name)
     {
-      self->_data_manager = static_cast<wl_data_device_manager *>(wl_registry_bind(registry, name, &wl_data_device_manager_interface, std::min(version, 3u)));
+      self->_data_version = std::min(version, drag_version);
+      self->_data_manager = static_cast<wl_data_device_manager *>(wl_registry_bind(registry, name, &wl_data_device_manager_interface, self->_data_version));
       self->create_data_device();
     }
     else if (kind == zwp_primary_selection_device_manager_v1_interface.name)
@@ -768,6 +1038,7 @@ private:
   static void on_pointer_leave(void *data, wl_pointer *, std::uint32_t, wl_surface *)
   {
     auto *self = static_cast<wayland_display_t *>(data);
+    self->_pressed = 0;
     if (self->_pointer_window)
       self->_pointer_window->window.on_input(pointer_enter_event_t{false, self->_pointer_position});
     self->_pointer_window = nullptr;
@@ -783,6 +1054,24 @@ private:
   {
     auto *self = static_cast<wayland_display_t *>(data);
     self->_serial = serial;
+    const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed)
+    {
+      ++self->_pressed;
+      self->_press_serial = serial;
+      self->_press_window = self->_pointer_window;
+    }
+    else if (self->_pressed > 0)
+      --self->_pressed;
+    if (!pressed && self->_out)
+    {
+      if (self->_in && self->_in->own)
+        self->end_incoming(true);
+      const outgoing_t refused = std::move(*self->_out);
+      self->_out.reset();
+      wl_data_source_destroy(refused.source);
+      refused.origin->window.on_input(drag_end_event_t{drop_action_t::none});
+    }
     if (!self->_pointer_window)
       return;
     button_t button = button_t::other;
@@ -796,7 +1085,7 @@ private:
       button = button_t::back;
     else if (code == BTN_EXTRA)
       button = button_t::forward;
-    self->_pointer_window->window.on_input(pointer_button_event_t{button, state == WL_POINTER_BUTTON_STATE_PRESSED, self->_pointer_position, self->_modifiers});
+    self->_pointer_window->window.on_input(pointer_button_event_t{button, pressed, self->_pointer_position, self->_modifiers});
   }
   static void on_pointer_axis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)
   {
@@ -943,45 +1232,132 @@ private:
   static void on_data_offer(void *data, wl_data_device *, wl_data_offer *offer)
   {
     auto *self = static_cast<wayland_display_t *>(data);
-    wl_data_offer_add_listener(offer, &offer_listener, self);
+    auto &entry = self->_offers.emplace_back(std::make_unique<offer_t>());
+    entry->display = self;
+    entry->offer = offer;
+    wl_data_offer_add_listener(offer, &offer_listener, entry.get());
   }
-  static void on_drag_enter(void *, wl_data_device *, std::uint32_t, wl_surface *, wl_fixed_t, wl_fixed_t, wl_data_offer *offer)
+  static void on_drag_enter(void *data, wl_data_device *, std::uint32_t serial, wl_surface *surface, wl_fixed_t x, wl_fixed_t y, wl_data_offer *offer)
   {
-    if (offer)
-      wl_data_offer_destroy(offer);
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_in)
+      self->end_incoming(true);
+    auto *entry = self->offer_of(offer);
+    auto *window = self->find(surface);
+    if (!entry || !window || self->_data_version < drag_version)
+    {
+      self->release(entry);
+      return;
+    }
+    auto &in = self->_in.emplace();
+    in.offer = entry;
+    in.window = window;
+    in.serial = serial;
+    in.generation = ++self->_drag_generation;
+    in.position = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
+    if (self->_out)
+    {
+      in.own = true;
+      in.data = self->_out->data;
+    }
+    else
+    {
+      in.reading = std::make_shared<drag_data_t>();
+      in.reading->offered = offered_names(entry->names);
+      const auto wanted = drag_reads(entry->names, window->window.drop_formats);
+      in.pending = wanted.size();
+      for (const auto &read : wanted)
+        self->read_drag(read);
+      if (in.pending > 0)
+        (void)vio::timer_rearm(self->_drag_read_timer, drag_read_wait);
+      else if (!in.data)
+        in.data = std::move(in.reading);
+    }
+    self->drag_ready();
   }
-  static void on_drag_leave(void *, wl_data_device *)
+  void read_drag(const drag_read_t &read)
   {
+    int fds[2];
+    if (!read_pipe(fds))
+    {
+      --_in->pending;
+      return;
+    }
+    wl_data_offer_receive(_in->offer->offer, read.name.c_str(), fds[1]);
+    ::close(fds[1]);
+    wl_display_flush(display);
+    reads.push_back(std::make_unique<pipe_read_t>(*this, fds[0], [this, read, generation = _in->generation](std::expected<std::string, int> bytes) {
+      if (!_in || _in->generation != generation || _in->pending == 0)
+        return;
+      auto &in = *_in;
+      if (bytes)
+        store_drag_read(*in.reading, read, std::move(*bytes));
+      if (--in.pending > 0)
+        return;
+      vio::timer_disarm(_drag_read_timer);
+      in.data = std::move(in.reading);
+      drag_ready();
+    }));
   }
-  static void on_drag_motion(void *, wl_data_device *, std::uint32_t, wl_fixed_t, wl_fixed_t)
+  static void on_drag_leave(void *data, wl_data_device *)
   {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_in)
+      self->end_incoming(true);
   }
-  static void on_drop(void *, wl_data_device *)
+  static void on_drag_motion(void *data, wl_data_device *, std::uint32_t, wl_fixed_t x, wl_fixed_t y)
   {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (!self->_in || self->_in->dropped)
+      return;
+    self->_in->position = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
+    if (self->_in->entered)
+      self->drag_event(drop_phase_t::over);
+  }
+  static void on_drop(void *data, wl_data_device *)
+  {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (!self->_in)
+      return;
+    auto &in = *self->_in;
+    if (!in.entered || self->told() == drop_action_t::none)
+    {
+      self->end_incoming(true);
+      return;
+    }
+    in.dropped = true;
+    if (in.pending > 0)
+      (void)vio::timer_rearm(self->_drag_read_timer, drag_read_wait);
+    else
+      self->finish_drop();
   }
   static void on_selection(void *data, wl_data_device *, wl_data_offer *offer)
   {
     auto *self = static_cast<wayland_display_t *>(data);
-    if (self->_offer && self->_offer != offer)
-      wl_data_offer_destroy(self->_offer);
-    self->_offer = offer;
-    self->_offer_has_text = offer && wl_data_offer_get_user_data(offer) == self->text_marker();
+    auto *entry = self->offer_of(offer);
+    if (self->_selection && self->_selection != entry)
+      self->release(self->_selection);
+    self->_selection = entry;
   }
-  static void on_offer_mime(void *data, wl_data_offer *offer, const char *mime)
+  static void on_offer_mime(void *data, wl_data_offer *, const char *mime)
   {
-    auto *self = static_cast<wayland_display_t *>(data);
-    if (std::strcmp(mime, text_mime) == 0)
-      wl_data_offer_set_user_data(offer, self->text_marker());
+    static_cast<offer_t *>(data)->names.emplace_back(mime);
   }
-  static void on_offer_actions(void *, wl_data_offer *, std::uint32_t)
+  static void on_offer_actions(void *data, wl_data_offer *, std::uint32_t actions)
   {
+    auto *entry = static_cast<offer_t *>(data);
+    auto *self = entry->display;
+    entry->source_actions = actions;
+    entry->actions_known = true;
+    if (!self->_in || self->_in->offer != entry)
+      return;
+    if (self->_in->entered && !self->_in->own)
+      self->_in->allowed = actions_of(actions);
+    self->drag_ready();
   }
-  static void on_offer_action(void *, wl_data_offer *, std::uint32_t)
+  static void on_offer_action(void *data, wl_data_offer *, std::uint32_t action)
   {
-  }
-  void *text_marker() noexcept
-  {
-    return &_offer_has_text;
+    static_cast<offer_t *>(data)->action = action;
   }
 
   static void on_source_target(void *, wl_data_source *, const char *)
@@ -1059,6 +1435,56 @@ private:
   {
   }
 
+  static void on_drag_target(void *, wl_data_source *, const char *)
+  {
+  }
+  static void on_drag_send(void *data, wl_data_source *source, const char *mime, std::int32_t fd)
+  {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_out && self->_out->source == source)
+    {
+      for (const auto &payload : self->_out->payloads)
+      {
+        if (payload.name != mime)
+          continue;
+        self->writes.push_back(std::make_unique<pipe_write_t>(*self, fd, payload.bytes));
+        return;
+      }
+    }
+    ::close(fd);
+  }
+  static void on_drag_cancelled(void *data, wl_data_source *source)
+  {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_out && self->_out->source == source)
+      self->end_drag(drop_action_t::none);
+  }
+  static void on_drag_dropped(void *, wl_data_source *)
+  {
+  }
+  static void on_drag_finished(void *data, wl_data_source *source)
+  {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_out && self->_out->source == source)
+      self->end_drag(self->_out->settled ? *self->_out->settled : actions_of(self->_out->action) & self->_out->allowed);
+  }
+  static void on_drag_action(void *data, wl_data_source *source, std::uint32_t action)
+  {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (!self->_out || self->_out->source != source)
+      return;
+    self->_out->action = action;
+    const bool linking = self->_in && self->_in->own && self->_in->linking;
+    if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+      self->show_cursor({"no-drop", "dnd-no-drop", "not-allowed"});
+    else if (linking)
+      self->show_cursor({"alias", "dnd-link", "link"});
+    else if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE)
+      self->show_cursor({"dnd-move", "grabbing"});
+    else
+      self->show_cursor({"copy", "dnd-copy"});
+  }
+
   static constexpr wl_registry_listener registry_listener{&on_global, &on_global_remove};
   static constexpr xdg_wm_base_listener wm_base_listener{&on_ping};
   static constexpr wl_output_listener output_listener{&on_output_geometry, &on_output_mode, &on_output_done, &on_output_scale};
@@ -1068,6 +1494,7 @@ private:
   static constexpr wl_data_device_listener data_device_listener{&on_data_offer, &on_drag_enter, &on_drag_leave, &on_drag_motion, &on_drop, &on_selection};
   static constexpr wl_data_offer_listener offer_listener{&on_offer_mime, &on_offer_actions, &on_offer_action};
   static constexpr wl_data_source_listener source_listener{&on_source_target, &on_source_send, &on_source_cancelled, &on_source_dnd_drop, &on_source_dnd_finished, &on_source_action};
+  static constexpr wl_data_source_listener drag_source_listener{&on_drag_target, &on_drag_send, &on_drag_cancelled, &on_drag_dropped, &on_drag_finished, &on_drag_action};
   static constexpr zwp_primary_selection_device_v1_listener primary_device_listener{&on_primary_offer, &on_primary_selection};
   static constexpr zwp_primary_selection_offer_v1_listener primary_offer_listener{&on_primary_offer_mime};
   static constexpr zwp_primary_selection_source_v1_listener primary_source_listener{&on_primary_send, &on_primary_cancelled};
@@ -1081,7 +1508,15 @@ private:
   wl_keyboard *_keyboard = nullptr;
   wl_data_device_manager *_data_manager = nullptr;
   wl_data_device *_data_device = nullptr;
-  wl_data_offer *_offer = nullptr;
+  std::vector<std::unique_ptr<offer_t>> _offers;
+  offer_t *_selection = nullptr;
+  std::optional<incoming_t> _in;
+  std::optional<outgoing_t> _out;
+  wayland_window_t *_press_window = nullptr;
+  std::uint64_t _drag_generation = 0;
+  std::uint32_t _data_version = 0;
+  std::uint32_t _press_serial = 0;
+  int _pressed = 0;
   wl_data_source *_source = nullptr;
   zwp_primary_selection_device_manager_v1 *_primary_manager = nullptr;
   zwp_primary_selection_device_v1 *_primary_device = nullptr;
@@ -1098,6 +1533,7 @@ private:
   point_t _pointer_position;
   modifier_t _modifiers = modifier_t::none;
   vio::timer_t _repeat;
+  vio::timer_t _drag_read_timer;
   vio::deferred_call_t _reap;
   std::string _clipboard_text;
   std::string _primary_text;
@@ -1106,13 +1542,12 @@ private:
   std::uint32_t _repeat_code = 0;
   std::int32_t _repeat_rate = 0;
   std::int32_t _repeat_delay = 0;
-  bool _offer_has_text = false;
 };
 
-clipboard_read_t::clipboard_read_t(wayland_display_t &display, int fd, selection_t which)
+pipe_read_t::pipe_read_t(wayland_display_t &display, int fd, done_t done)
   : display(display)
+  , done(std::move(done))
   , fd(fd)
-  , which(which)
 {
   auto created = vio::fd_watch_create(*display.impl.loop, fd);
   if (!created)
@@ -1126,16 +1561,22 @@ clipboard_read_t::clipboard_read_t(wayland_display_t &display, int fd, selection
   on_readable(this);
 }
 
-clipboard_read_t::~clipboard_read_t()
+pipe_read_t::~pipe_read_t()
 {
   watch.reset();
   ::close(fd);
 }
 
-void clipboard_read_t::on_readable(void *context)
+void pipe_read_t::abandon() noexcept
 {
-  auto *self = static_cast<clipboard_read_t *>(context);
-  if (self->done)
+  finished = true;
+  watch.reset();
+}
+
+void pipe_read_t::on_readable(void *context)
+{
+  auto *self = static_cast<pipe_read_t *>(context);
+  if (self->finished)
     return;
   char buffer[4096];
   for (;;)
@@ -1143,12 +1584,12 @@ void clipboard_read_t::on_readable(void *context)
     const auto count = ::read(self->fd, buffer, sizeof(buffer));
     if (count > 0)
     {
-      self->text.append(buffer, static_cast<std::size_t>(count));
+      self->bytes.append(buffer, static_cast<std::size_t>(count));
       continue;
     }
     if (count == 0)
     {
-      self->finish(std::move(self->text));
+      self->finish(std::move(self->bytes));
       return;
     }
     if (errno == EINTR)
@@ -1163,11 +1604,67 @@ void clipboard_read_t::on_readable(void *context)
   }
 }
 
-void clipboard_read_t::finish(std::expected<std::string, int> result)
+void pipe_read_t::finish(std::expected<std::string, int> result)
 {
-  done = true;
-  display.impl.clipboard_arrived(std::move(result), which);
+  finished = true;
   watch.reset();
+  display.read_finished();
+  done(std::move(result));
+}
+
+pipe_write_t::pipe_write_t(wayland_display_t &display, int fd, std::shared_ptr<const std::string> bytes)
+  : display(display)
+  , bytes(std::move(bytes))
+  , fd(fd)
+{
+  ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+  auto created = vio::fd_watch_create(*display.impl.loop, fd);
+  if (!created)
+  {
+    finish();
+    return;
+  }
+  watch.emplace(std::move(*created));
+  vio::fd_watch_set_keeps_loop_alive(*watch, false);
+  vio::fd_watch_on_ready(*watch, [this](vio::fd_interest) { on_writable(this); });
+  on_writable(this);
+}
+
+pipe_write_t::~pipe_write_t()
+{
+  finish();
+}
+
+void pipe_write_t::on_writable(void *context)
+{
+  auto *self = static_cast<pipe_write_t *>(context);
+  while (!self->finished && self->sent < self->bytes->size())
+  {
+    const auto count = ::write(self->fd, self->bytes->data() + self->sent, self->bytes->size() - self->sent);
+    if (count > 0)
+    {
+      self->sent += static_cast<std::size_t>(count);
+      continue;
+    }
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count < 0 && errno == EAGAIN)
+    {
+      vio::fd_watch_arm(*self->watch, vio::fd_interest::write);
+      return;
+    }
+    break;
+  }
+  self->finish();
+}
+
+void pipe_write_t::finish() noexcept
+{
+  if (finished)
+    return;
+  finished = true;
+  watch.reset();
+  ::close(fd);
   display.read_finished();
 }
 
@@ -1368,6 +1865,16 @@ void wayland_window_t::frame_wanted()
 {
   if (!_frame_callback)
     _clock.request();
+}
+
+bool wayland_window_t::start_drag(drag_data_t data, drop_action_t allowed)
+{
+  return _display.start_drag(*this, std::move(data), allowed);
+}
+
+void wayland_window_t::drop_answer_changed()
+{
+  _display.answer_drag(*this);
 }
 
 void wayland_window_t::frame_delivered()
