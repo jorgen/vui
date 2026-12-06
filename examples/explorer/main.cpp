@@ -3889,9 +3889,29 @@ struct explorer_t
 #pragma optimize("", off)
 #endif
 
+// How far past its time the longest pause ran since a check last failed. A frame that holds the
+// loop for longer than a pause is what lets a check run before the input it follows was taken.
+int ui_test_overrun = 0;
+
 vio::task_t<void> ui_test_pause(vio::event_loop_t &loop, int milliseconds)
 {
+  const auto before = std::chrono::steady_clock::now();
   (void)co_await vio::sleep(loop, std::chrono::milliseconds(milliseconds));
+  const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count();
+  ui_test_overrun = std::max(ui_test_overrun, int(took) - milliseconds);
+  // When a frame took longer than the pause, the pause's timer fires as the frame lets go of the
+  // loop, ahead of the input that was queued behind the frame. A few turns more, so that what was
+  // already waiting has been taken before the test looks: macOS CI draws with Metal on a device
+  // slow enough for the frame that first shows a preview to outlast the pause.
+  for (int turn = 0; turn < 3; ++turn)
+    (void)co_await vio::sleep(loop, std::chrono::milliseconds(1));
+}
+
+// What a failed check adds to its line: whether the loop was held up, and for how long.
+std::string ui_test_held()
+{
+  const int late = std::exchange(ui_test_overrun, 0);
+  return late > 20 ? " [a pause ran " + std::to_string(late) + " ms over]" : std::string();
 }
 
 // Layout units to the window system's, which is what input arrives in (G9).
@@ -3946,7 +3966,7 @@ vio::task_t<void> ui_test_drags(vio::event_loop_t &loop, vui::window_t &window, 
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
-    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    std::printf("  %s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok ? "" : ui_test_held().c_str());
     failures += ok ? 0 : 1;
   };
   const auto row = [&](int position)
@@ -4014,7 +4034,7 @@ vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window,
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
-    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    std::printf("  %s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok ? "" : ui_test_held().c_str());
     failures += ok ? 0 : 1;
   };
   struct side_t
@@ -4054,7 +4074,7 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, std::s
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
-    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    std::printf("  %s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok ? "" : ui_test_held().c_str());
     failures += ok ? 0 : 1;
   };
   for (int i = 0; i < 250 && !(ui_test_hook.explorer && ui_test_hook.explorer->table.shown() == 7 && ui_test_hook.explorer->table.body_bounds().height > 0); ++i)
@@ -4220,7 +4240,7 @@ vio::task_t<void> ui_test_small(vio::event_loop_t &loop, vui::window_t &window, 
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
-    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    std::printf("  %s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok ? "" : ui_test_held().c_str());
     failures += ok ? 0 : 1;
   };
   for (int i = 0; i < 250 && !(ui_test_hook.explorer && ui_test_hook.explorer->table.shown() > 0 && ui_test_hook.explorer->sidebar_area.bounds().height > 0); ++i)
@@ -4319,7 +4339,7 @@ int probe_and_check()
   int failures = 0;
   const auto check = [&failures](bool ok, const std::string &what)
   {
-    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    std::printf("  %s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok ? "" : ui_test_held().c_str());
     failures += ok ? 0 : 1;
   };
   const auto h = shell::home();
