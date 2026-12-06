@@ -169,7 +169,9 @@ public:
         wgl_stencil_bits, config.stencil_bits,
         wgl_sample_buffers, config.samples > 0 ? 1 : 0,
         wgl_samples, config.samples,
-        wgl_framebuffer_srgb_capable, config.srgb ? 1 : 0,
+        // Asked for only when wanted. It is matched exactly, so asking for 0 refuses every format
+        // that can encode, which on some drivers is every accelerated one: no GL at all there.
+        config.srgb ? wgl_framebuffer_srgb_capable : 0, config.srgb ? 1 : 0,
         0};
       int format = 0;
       UINT count = 0;
