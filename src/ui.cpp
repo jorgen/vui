@@ -2604,12 +2604,17 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
   else
   {
     // On Windows Direct3D 11 first (G99): every Windows has it, in software where there is no
-    // driver, and it resizes in a third of the time. Then Vulkan, then the GL stopgap (G32), which
-    // is the whole order elsewhere and for a program that lends its Vulkan device. Direct3D 12 and
-    // Metal are still asked for by name.
+    // driver, and it resizes in a third of the time. On Apple Metal first (G103): every Mac has it,
+    // and Vulkan there is MoltenVK, which few have installed, so the order fell to the GL stopgap,
+    // which draws no text. Then Vulkan, then the GL stopgap (G32), which is the whole order
+    // elsewhere and for a program that lends its Vulkan device. Direct3D 12 is still asked for by
+    // name.
 #if defined(_WIN32)
     if (!config.vulkan_device)
       order.push_back(render_api_t::d3d11);
+#elif defined(__APPLE__)
+    if (!config.vulkan_device)
+      order.push_back(render_api_t::metal);
 #endif
     order.push_back(render_api_t::vulkan);
     order.push_back(render_api_t::gl);

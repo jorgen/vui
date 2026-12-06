@@ -766,8 +766,10 @@ bool window_t::start_drag(drag_data_t data, drop_action_t allowed)
 
 void window_t::drop_formats(std::vector<std::string> names)
 {
-  if (*this)
-    _impl->drop_formats = std::move(names);
+  if (!*this || _impl->drop_formats == names)
+    return;
+  _impl->drop_formats = std::move(names);
+  _impl->backend->drop_formats_changed();
 }
 
 void window_t::accept_drop(drop_action_t action) noexcept

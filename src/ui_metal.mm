@@ -46,6 +46,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_msl.h"
 
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -427,6 +428,7 @@ public:
       return false;
     }
     _layer = (__bridge CAMetalLayer *)*layer;
+    _view = (__bridge NSView *)window.native().view;
     _layer.device = _device;
     _layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
     _layer.framebufferOnly = YES;
@@ -482,12 +484,19 @@ public:
       id<CAMetalDrawable> drawable = [_layer nextDrawable];
       // No drawable (the window is hidden, or none came in time) or one of another size: the frame is
       // skipped, and the next one draws.
-      if (drawable && [drawable.texture width] == NSUInteger(list.framebuffer.width) && [drawable.texture height] == NSUInteger(list.framebuffer.height))
-      {
-        if (!_pipeline.draw(commands, drawable.texture, list, slot))
-          return false;
+      const bool drawn = drawable && [drawable.texture width] == NSUInteger(list.framebuffer.width) && [drawable.texture height] == NSUInteger(list.framebuffer.height);
+      if (drawn && !_pipeline.draw(commands, drawable.texture, list, slot))
+        return false;
+      // While the user drags the window's edge, the window server shows the new frame size with
+      // the next Core Animation transaction. A drawable presented on its own shows up a refresh
+      // before or after it, and the picture is stretched or cut against the frame, so during a
+      // live resize the drawable is presented inside the transaction instead, once the GPU has the
+      // frame scheduled.
+      const bool resizing = [_view inLiveResize];
+      if (_layer.presentsWithTransaction != resizing)
+        _layer.presentsWithTransaction = resizing;
+      if (drawn && !resizing)
         [commands presentDrawable:drawable];
-      }
       // A lost GPU -- an external one unplugged -- fails every command buffer from then on (G88).
       auto lost = _lost;
       [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
@@ -496,6 +505,11 @@ public:
       }];
       [commands commit];
       slot.last = commands;
+      if (drawn && resizing)
+      {
+        [commands waitUntilScheduled];
+        [drawable present];
+      }
     }
     return true;
   }
@@ -505,6 +519,7 @@ private:
   bool _borrowed = false;
   id<MTLCommandQueue> _queue = nil;
   CAMetalLayer *_layer = nil;
+  NSView *_view = nil;
   pipeline_t _pipeline;
   std::array<frame_slot_t, 3> _slots;
   std::size_t _next = 0;
@@ -584,6 +599,11 @@ std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_
       if (i + 1 == lists.size())
       {
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+        if (!blit)
+        {
+          why = "the readback could not be recorded";
+          return std::nullopt;
+        }
         [blit copyFromTexture:target
                          sourceSlice:0
                          sourceLevel:0

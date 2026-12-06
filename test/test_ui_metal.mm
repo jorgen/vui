@@ -31,6 +31,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -44,6 +45,9 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 #include "ui_renderer.h"
 
+#include <dlfcn.h>
+
+#import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 
 using namespace std::chrono_literals;
@@ -128,6 +132,34 @@ std::vector<ui::prim_t> shapes()
   prims[2].border_width = 2;
   prims[2].border_color = blue;
   return prims;
+}
+
+// The window as the window server composites it, at the display's own resolution: what is on the
+// screen, not what the renderer meant to draw. A process may read back its own windows without
+// the screen recording permission. CGWindowListCreateImage is gone from the macOS 15 SDK but not
+// from the system, so it is looked up; where it is not there either the caller skips.
+std::optional<ui::detail::offscreen_image_t> capture_window(vui::window_t &window)
+{
+  using capture_t = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
+  static const auto capture = reinterpret_cast<capture_t>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
+  if (!capture)
+    return std::nullopt;
+  NSWindow *ns_window = (__bridge NSWindow *)window.native().handle;
+  CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID([ns_window windowNumber]), kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+  if (!image)
+    return std::nullopt;
+  ui::detail::offscreen_image_t out;
+  out.extent = {int(CGImageGetWidth(image)), int(CGImageGetHeight(image))};
+  out.rgba.resize(std::size_t(out.extent.width) * std::size_t(out.extent.height) * 4);
+  // Drawn into a bitmap of our own layout, whatever the window server's is.
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef context = CGBitmapContextCreate(out.rgba.data(), std::size_t(out.extent.width), std::size_t(out.extent.height), 8, std::size_t(out.extent.width) * 4, srgb,
+                                               uint32_t(kCGImageAlphaPremultipliedLast) | uint32_t(kCGBitmapByteOrder32Big));
+  CGContextDrawImage(context, CGRectMake(0, 0, out.extent.width, out.extent.height), image);
+  CGContextRelease(context);
+  CGColorSpaceRelease(srgb);
+  CGImageRelease(image);
+  return out;
 }
 } // namespace
 
@@ -421,4 +453,200 @@ TEST_CASE("metal: a window draws on a device the program lends")
   CHECK(seen.reports.front().starts_with("metal: "));
   CHECK(seen.reports.front().ends_with("(the program's device)"));
   CHECK(seen.frames >= 1);
+}
+
+// Metal is what a program that leaves the API open gets on a Mac (G103), and what it draws reaches
+// the screen: text, a rounded box and its colour, read back from the window server.
+TEST_CASE("metal: a window left at automatic draws text and boxes on the screen through Metal")
+{
+  if (!have_metal())
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  if (const char *asked = std::getenv("VUI_RENDER_API"); asked && *asked)
+  {
+    MESSAGE("VUI_RENDER_API is set, skipped");
+    return;
+  }
+  struct scene_t
+  {
+    ui::node_t view() const
+    {
+      return ui::row_t{.gap = 10,
+                       .padding = {10, 10},
+                       .children = {ui::box_t{.size = {60, 60}, .color = red, .radius = 12}, ui::text_t{.text = "Hello", .size = 40, .color = {0, 0, 0, 1}}}};
+    }
+  };
+  struct seen_t
+  {
+    std::vector<std::string> reports;
+    int frames = 0;
+    std::optional<ui::detail::offscreen_image_t> image;
+    float scale = 1;
+  };
+  vio::event_loop_t loop;
+  seen_t seen;
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "metal on the screen", .size = {240, 80}});
+      REQUIRE(window.has_value());
+      scene_t root;
+      ui::run_config_t config;
+      config.background = {1, 1, 1, 1};
+      config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
+      auto running = ui::run(*window, root, std::move(config));
+      for (int i = 0; i < 100 && seen.frames < 3; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      // A frame presented is on the screen by the next refresh or two.
+      (void)co_await vio::sleep(loop, 100ms);
+      seen.image = capture_window(*window);
+      seen.scale = window->scale();
+      window->close();
+      co_await std::move(running);
+    }
+    loop.stop();
+  }(loop, seen));
+  REQUIRE(!seen.reports.empty());
+  MESSAGE("renderer: " << seen.reports.front());
+  CHECK(seen.reports.front().starts_with("metal: "));
+  REQUIRE(seen.frames >= 1);
+  if (!seen.image)
+  {
+    MESSAGE("the window could not be read back from the window server, skipped");
+    return;
+  }
+  const auto &image = *seen.image;
+  const float s = seen.scale;
+  // The image is the whole window, title bar and all; the content is its lower part.
+  REQUIRE(image.extent.width == int(240 * s));
+  REQUIRE(image.extent.height >= int(80 * s));
+  const int top = image.extent.height - int(80 * s);
+  const auto at = [&](float x, float y) { return pixel(image, int(x * s), top + int(y * s)); };
+  // The box's middle is red, its rounded corner is the white background, and so is the margin.
+  CHECK(matches(at(40, 40), {255, 0, 0, 255}, 8));
+  CHECK(matches(at(11, 11), white, 8));
+  CHECK(matches(at(5, 40), white, 2));
+  // The text is to the right of the box: dark ink there, and nothing past its end.
+  int ink = 0;
+  int stray = 0;
+  // From below the title bar's dark bottom line, which the window server draws over the
+  // content's first row.
+  for (int y = top + int(2 * s); y < image.extent.height; ++y)
+  {
+    for (int x = int(80 * s); x < image.extent.width; ++x)
+    {
+      // The window's own rounded corners are transparent, not ink.
+      const auto p = pixel(image, x, y);
+      if (p[3] == 255 && p[0] < 100)
+        (x < int(200 * s) ? ink : stray) += 1;
+    }
+  }
+  MESSAGE("dark pixels of the text: " << ink);
+  CHECK(ink > int(200 * s * s));
+  CHECK(stray == 0);
+}
+
+// A live resize, driven by events posted to the application's own queue (the real pointer is not
+// moved): the window's edge is pressed, dragged, held and let go. Metal presents inside the Core
+// Animation transaction while the size changes, and frames go on being drawn at the new sizes.
+TEST_CASE("metal: frames are drawn through a live resize, and the window ends at its new size")
+{
+  if (!have_metal())
+  {
+    MESSAGE("no Metal device here, skipped");
+    return;
+  }
+  struct scene_t
+  {
+    ui::node_t view() const
+    {
+      return ui::box_t{.color = red, .radius = 12};
+    }
+  };
+  struct seen_t
+  {
+    int frames = 0;
+    int frames_resizing = 0;
+    std::vector<std::string> reports;
+    vui::extent_t before;
+    vui::extent_t after;
+    std::optional<ui::detail::offscreen_image_t> image;
+    float scale = 1;
+  };
+  vio::event_loop_t loop;
+  seen_t seen;
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "metal, resized", .size = {200, 120}});
+      REQUIRE(window.has_value());
+      NSWindow *ns_window = (__bridge NSWindow *)window->native().handle;
+      NSView *view = (__bridge NSView *)window->native().view;
+      scene_t root;
+      ui::run_config_t config;
+      config.api = ui::render_api_t::metal;
+      config.background = {1, 1, 1, 1};
+      config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+      config.on_stats = [&seen, view](const ui::frame_stats_t &) {
+        ++seen.frames;
+        if ([view inLiveResize])
+          ++seen.frames_resizing;
+      };
+      auto running = ui::run(*window, root, std::move(config));
+      for (int i = 0; i < 100 && seen.frames < 3; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      seen.before = window->size();
+      // The lower right corner, in the window's own coordinates (origin at the lower left).
+      const NSRect frame = [ns_window frame];
+      NSPoint at = NSMakePoint(frame.size.width - 2, 2);
+      const auto post = [&](NSEventType type, NSPoint where) {
+        NSEvent *event = [NSEvent mouseEventWithType:type location:where modifierFlags:0 timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[ns_window windowNumber] context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+        [NSApp postEvent:event atStart:NO];
+      };
+      post(NSEventTypeLeftMouseDown, at);
+      for (int i = 0; i < 20; ++i)
+      {
+        at.x += 3;
+        at.y -= 2;
+        post(NSEventTypeLeftMouseDragged, at);
+      }
+      // Held there a while, as a hand holds the edge: the loop turns inside AppKit's resize
+      // tracking, and draws, until the release.
+      for (int i = 0; i < 10; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      post(NSEventTypeLeftMouseUp, at);
+      for (int i = 0; i < 50 && !(window->size() != seen.before && ![view inLiveResize]); ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      for (int i = 0; i < 10; ++i)
+        (void)co_await vio::sleep(loop, 20ms);
+      seen.after = window->size();
+      seen.image = capture_window(*window);
+      seen.scale = window->scale();
+      window->close();
+      co_await std::move(running);
+    }
+    loop.stop();
+  }(loop, seen));
+  MESSAGE("size " << seen.before.width << "x" << seen.before.height << " -> " << seen.after.width << "x" << seen.after.height << ", frames " << seen.frames << ", during the resize " << seen.frames_resizing);
+  CHECK(seen.after.width > seen.before.width);
+  CHECK(seen.after.height > seen.before.height);
+  CHECK(seen.frames_resizing > 0);
+  if (!seen.image)
+  {
+    MESSAGE("the window could not be read back from the window server");
+    return;
+  }
+  // The box fills the window at its new size: red well inside its new lower right corner, which
+  // lies outside the size it had.
+  const auto &image = *seen.image;
+  const float s = seen.scale;
+  REQUIRE(image.extent.width == int(float(seen.after.width) * s));
+  const int top = image.extent.height - int(float(seen.after.height) * s);
+  CHECK(matches(pixel(image, int(float(seen.after.width - 20) * s), top + int(float(seen.after.height - 20) * s)), {255, 0, 0, 255}, 8));
+  CHECK(matches(pixel(image, int(float(seen.after.width / 2) * s), top + int(float(seen.after.height / 2) * s)), {255, 0, 0, 255}, 8));
 }

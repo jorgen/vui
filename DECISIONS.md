@@ -1832,3 +1832,56 @@ Every view still gets the whole of what was read, not only its own formats, and 
 read on `enter` for the window, not when a view asks. Tested with a shell data object carrying a
 registered format: the view's answer is what `DragEnter` returns, copy with the format and none
 without it.
+
+## G103. Metal first on macOS, and drag and drop with other programs through AppKit
+
+**Metal is what `automatic` picks on macOS**, then Vulkan, then GL, as Direct3D 11 is on Windows
+(G99). Vulkan on a Mac is MoltenVK, which few have installed, so the order fell to the GL stopgap,
+and the explorer showed boxes and no text. Metal was first seen on a real Mac's screen here (an
+M3): the picture read back from the window server is right, text, rounded corners and colour, and
+a test now checks it so. A program that lends a Vulkan device still gets Vulkan. Not done: the
+comparison with Vulkan's image, which needs MoltenVK and the Vulkan loader installed.
+
+**During a live resize the drawable is presented inside the Core Animation transaction**
+(`presentsWithTransaction`), once the GPU has the frame scheduled. Presented on its own it shows
+up a refresh away from the window's new frame, and the picture is stretched or cut against it. A
+test drives a live resize with events posted to the application's own queue and checks frames are
+drawn during it and the screen shows the new size after it.
+
+**Drag and drop with other programs on macOS.** The view is an `NSDraggingDestination` and an
+`NSDraggingSource`; `start_drag` begins a dragging session from the last press or drag of the
+left button. What Windows taught (NEXT.md) held:
+
+- AppKit takes the answer to `draggingEntered:` and `draggingUpdated:` from the call, as OLE does
+  (G95), and makes those calls from inside the run loop: in the loop's wait, or while `dispatch()`
+  pumps events. The loop turns there until the program has answered, as the Win32 drop target
+  does, and `dispatch()` pumps no events while it does, so no second drag call comes inside the
+  first. Without the turns the answer to entering was none, and the drop was refused.
+- A drop does the operation last answered, which AppKit has already told the dragging side.
+- A move of files is the target's: the Finder moves what is dragged to it itself and reports Move,
+  and does not delete what it drags into a program that answered Move. Dropped on the Trash the
+  operation is Delete, reported as a move. A move allows Generic too, which is the Finder's move.
+- Names map straight across, but a pasteboard type must be a UTI: `NSPasteboard` refuses any
+  other string. A name with a slash is a MIME type and goes by the UTI that declares it
+  (`text/html` is `public.html`) or, where none does, by the dynamic UTI that carries it and gives
+  it back. A drag says it offers both a type's MIME type and its UTI; text is `text/plain` and
+  files `text/uri-list`.
+- AppKit delivers a drag only to a view registered for a type it offers, so the window registers
+  the file URL, text and every name the views take (`window_backend_t::drop_formats_changed`).
+  A drag that carries the program's object also carries a marker type every window is registered
+  for, so the program's own windows get its own drags whatever else they offer.
+- The data is there at `enter`, from the pasteboard; a drag of this program's own hands over what
+  it was started with, object included (G100).
+- The session takes the button's release, so once it has said how it ended the window is told the
+  button is up, as on Windows. A file is drawn as the Finder's icon for it; text as its first line
+  on a plate.
+
+Tested by calling the view's destination methods from the main queue, which AppKit serves from
+the loop's wait as it does a drag, with a pasteboard of the test's own: the answer is the
+answer to entering, a format a view names is read under its UTI and one it does not is refused.
+A real drag through the window server runs by hand (`VUI_REAL_DRAG=1`): begun from a posted
+press, the session finds the button up and drops at once under the real pointer, on a window of
+the test's own put there, with the object and the format's bytes. A drag into another process
+cannot be driven that way, since the other process is told of the drag asynchronously and the
+drop comes first, so `vui_drop_echo` between two processes and against the Finder is checked by
+hand.

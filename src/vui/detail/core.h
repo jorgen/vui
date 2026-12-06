@@ -351,6 +351,11 @@ public:
   virtual void drop_answer_changed()
   {
   }
+  // window_impl_t::drop_formats changed. A window system that delivers a drag only to a window
+  // registered for one of the kinds it offers (Cocoa) registers the new names from here.
+  virtual void drop_formats_changed()
+  {
+  }
   // Show the system's file dialog for this window and finish the request when it is answered
   // (G81). A backend without one finishes it with errc::not_supported, at once.
   virtual void open_file_dialog(std::shared_ptr<file_dialog_request_t> request)

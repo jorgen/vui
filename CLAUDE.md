@@ -78,9 +78,15 @@ readme.
   file only compiles in CI; `vui_task_manager --probe` checks the layer there and on Linux.
 - The window keeps only the latest pointer move queued in one turn: a test that sends several must
   let each through (settle) before the next.
-- Drag and drop (G72, G91, G95) is OLE on Windows and carried by the runtime inside one window
-  everywhere else. OLE wants the answer to a drag event from the call that reports it, so the
-  Win32 drop target turns the loop inside `DragEnter`/`DragOver` until the program has answered.
+- Drag and drop (G72, G91, G95, G103) is OLE on Windows, AppKit's dragging session on macOS, and
+  carried by the runtime inside one window on X11 and Wayland. OLE and AppKit want the answer to a
+  drag event from the call that reports it, so the Win32 drop target turns the loop inside
+  `DragEnter`/`DragOver`, and the Cocoa view inside `draggingEntered:`/`draggingUpdated:`, which
+  AppKit calls from inside the loop's wait, until the program has answered. On the pasteboard a
+  MIME name is the UTI that declares it, or the dynamic UTI that carries it; a name that is neither
+  is refused by `NSPasteboard`. `VUI_REAL_DRAG=1 ./build/vui_tests -tc="cocoa: a real drag*"`
+  runs a drag through the window server from a posted press, so it drops at once under the real
+  pointer; a drag into another process cannot be driven that way and is checked by hand.
   `examples/ui_dragdrop.cpp` shows every case; `vui_ui_dragdrop --ui-test` is in ctest, and
   `--real-drag-test` moves the real pointer between its two windows and is run by hand, with the
   desktop left alone while it runs. `vui_drop_echo` prints the window layer's drop events. A drag
@@ -95,13 +101,16 @@ readme.
   (`ui_spirv.h`, `ui_wgsl.h`, `ui_msl.h`, and `ui_dxbc.h`, which only a Windows host can make):
   `-DVUI_FETCH_SLANG=ON` then `cmake --build build --target vui_shaders`.
 - No graphics library is linked. GL, EGL, Vulkan and Direct3D are loaded at run time (G6, G31). The
-  UI renderer prefers Vulkan and falls back to GL (G32); on Windows Direct3D 11 comes first (G99). Its SPIR-V is committed in
+  UI renderer prefers Vulkan and falls back to GL (G32); on Windows Direct3D 11 comes first (G99),
+  and on macOS Metal (G103): the GL stopgap draws no text. Its SPIR-V is committed in
   `src/shaders/ui_spirv.h`, and only the `vui_shaders` target (slangc) regenerates it.
 - Direct3D 11, Direct3D 12 and Metal renderers (G92 to G94: `src/ui_d3d11.cpp`, `ui_d3d12.cpp`,
-  `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows; the other two are asked for
-  by name, and a program can lend its Direct3D 11 or Metal device (G98): `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal`
-  in the environment for a program that left it at `automatic`. The Metal one is built and tested
-  only in macOS CI. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
+  `ui_metal.mm`). Direct3D 11 is `automatic`'s first choice on Windows and Metal on macOS;
+  Direct3D 12 is asked for by name, and a program can lend its Direct3D 11 or Metal device (G98):
+  `run_config_t::api`, or `VUI_RENDER_API=d3d11|d3d12|metal` in the environment for a program that
+  left it at `automatic`. The Metal tests read the window back from the window server, which a
+  process may do for its own windows without the screen recording permission.
+  `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

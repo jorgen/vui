@@ -28,7 +28,7 @@ Copyright (c) 2026 Jørgen Lind
 // --accept is the answer given to every enter and over: `any` offers all three and lets the window
 // system pick one; `keys` picks as Windows programs do, Ctrl for copy, Shift for move, both for link.
 // --drag starts a drag of some text, or of a small file this program writes to the temp directory,
-// on each left press in the window.
+// on each left press in the window. On entering, the names the drag offers are printed.
 
 #include <chrono>
 #include <cstdio>
@@ -158,6 +158,13 @@ vio::task_t<void> drops(vui::window_t &window, const options_t &options, std::ch
     }
     std::println("{:8.3f} drop {:5} at {:.0f},{:.0f} mods={} allowed={} answer={} data={}", seconds(start), phase_name(drop.phase), drop.position.x, drop.position.y, modifiers(drop.modifiers), actions(drop.allowed),
                  drop.phase == vui::drop_phase_t::enter || drop.phase == vui::drop_phase_t::over ? actions(given) : drop.phase == vui::drop_phase_t::drop ? "dropped as " + actions(drop.action) : "-", data);
+    if (drop.data && drop.phase == vui::drop_phase_t::enter && !drop.data->offered.empty())
+    {
+      std::string names;
+      for (const auto &name : drop.data->offered)
+        names += (names.empty() ? "" : " ") + name;
+      std::println("         offers {}", names);
+    }
     if (drop.data)
     {
       for (const auto &format : drop.data->formats)
@@ -245,10 +252,9 @@ int main(int argc, char **argv)
     }
     std::println("Drag something onto the window{}. Close it to quit.", options.drag.empty() ? "" : ", or press in it to drag from it");
     auto window = vui::window_t::create(*display, {.title = "drop echo", .size = {480, 320}});
-    if (window)
-      window->drop_formats({"application/x-vui-drop-echo"});
     if (!window)
       co_return 1;
+    window->drop_formats({"application/x-vui-drop-echo"});
     const auto start = std::chrono::steady_clock::now();
     bool done = false;
     auto drawing = draw(*window);

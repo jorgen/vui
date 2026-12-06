@@ -114,7 +114,7 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN)
     target_sources(vui_ui PRIVATE src/ui_metal.mm)
     set_source_files_properties(src/ui_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(vui_ui PRIVATE "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics")
+    target_link_libraries(vui_ui PRIVATE "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics" "-framework AppKit")
 endif()
 # FreeType and HarfBuzz stay private: nothing in ui.h names them (G27).
 target_link_libraries(vui_ui PUBLIC vui PRIVATE vui::freetype vui::harfbuzz)

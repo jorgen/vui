@@ -4,9 +4,10 @@ Written at the end of a Windows session (5 and 6 December 2026) that added G92 t
 `DECISIONS.md`: three renderers, the frame timing fix, the drag and drop samples and fixes. Read
 `CLAUDE.md` first for how to build and test, then the entries named below for the why.
 
-Everything here was built and run on Windows. Linux and macOS have seen it only through CI (a
-local Linux ASan run covered it up to G98). Nothing below has been looked at on a real Linux
-desktop or a real Mac's screen. That is the first job on each box, before any new code.
+Everything here was built and run on Windows. Linux has seen it only through CI (a local Linux
+ASan run covered it up to G98) and has not been looked at on a real desktop. That is the first job
+there, before any new code. A Mac session (6 December 2026, G103) built and tested on an M3 and
+did the macOS items below; what it left is marked.
 
 ## 1. Check what already landed
 
@@ -34,28 +35,26 @@ stutter or doubled frames. Two things were done for Windows only and are open qu
 
 **macOS only:**
 
-- **Metal (G94) has never been on a real screen.** CI ran it on a paravirtual device, offscreen
-  and in a window. Run `VUI_RENDER_API=metal ./build/vui_ui_widgets` (and the explorer, the task
-  manager, `vui_ui_dragdrop --carried`) and compare with the GL or MoltenVK picture.
-- **The comparison with Vulkan's image has never run**, because CI has no Vulkan. With MoltenVK
-  and the Vulkan loader installed (`brew install molten-vk vulkan-loader`), the `metal: *` tests in
-  `test/test_ui_metal.mm` compare the two images scene by scene. If precision differs, look first
-  at the `#pragma` that turns contraction off in `src/shaders/ui_msl.h` (`cmake/embed_msl.cmake`).
-- **If Metal holds up, make it `automatic`'s first choice on Apple**, as Direct3D 11 now is on
-  Windows (G99): in `choose_renderer` (`src/ui.cpp`), next to the `_WIN32` block, when the program
-  lends no Vulkan device.
-- **A lent Metal device (G98)**, `run_config_t::metal_device`, is tested in CI only.
-- **G97**, a friend's fix: a thread watches the loop's kqueue while the run loop waits, so work
-  posted from another thread is drawn. Check a window changed 30 times a second from another
-  thread really redraws.
+- Done (G103): Metal is on a real screen and is `automatic`'s first choice on Apple. The tests read
+  the window back from the window server and check text, corners and colour, and a live resize
+  driven by posted events. A lent Metal device passes on the M3 too.
+- **Still open: the comparison with Vulkan's image has never run**, because neither CI nor the
+  Mac had Vulkan. With MoltenVK and the Vulkan loader installed (`brew install molten-vk
+  vulkan-loader`), the `metal: *` tests in `test/test_ui_metal.mm` compare the two images scene by
+  scene. If precision differs, look first at the `#pragma` that turns contraction off in
+  `src/shaders/ui_msl.h` (`cmake/embed_msl.cmake`).
+- **Still open: G97**, a friend's fix: a thread watches the loop's kqueue while the run loop waits,
+  so work posted from another thread is drawn. Check a window changed 30 times a second from
+  another thread really redraws.
+- The frame clock items above (stutter, the timer test) were not looked at on the Mac.
 
 ## 2. Drag and drop with other programs: the main work
 
-On Windows a drag goes through OLE. On X11, Wayland and macOS **nothing reaches other programs**:
-`window_t::start_drag` returns false and the toolkit carries the drag inside its own window, and
-nothing can be dropped in from a file manager. X11 has no XDND code at all; Wayland binds
-`wl_data_device` for the clipboard only and throws a drag's offer away; Cocoa registers no dragged
-types.
+On Windows a drag goes through OLE, and on macOS through AppKit's dragging session (G103). On X11
+and Wayland **nothing reaches other programs**: `window_t::start_drag` returns false and the
+toolkit carries the drag inside its own window, and nothing can be dropped in from a file manager.
+X11 has no XDND code at all; Wayland binds `wl_data_device` for the clipboard only and throws a
+drag's offer away.
 
 ### The interface a backend fills in
 
@@ -110,10 +109,12 @@ types.
   that offers each name, answer its `send` by writing to the fd, and take the result from
   `dnd_finished`, `cancelled` and `action`. The drag's icon surface is where a picture of the
   program's own would go.
-- **macOS** (`src/backend_cocoa.mm`). Target: `registerForDraggedTypes:` on the view and the
-  `NSDraggingDestination` methods. Source: `beginDraggingSessionWithItems:event:source:`, which
-  needs the mouse-down `NSEvent` (keep the last one), and `NSDraggingSource` for the operation
-  mask and the end of the session.
+- **macOS** (`src/backend_cocoa.mm`): done, G103. Tested in process, and with a real drag through
+  the window server onto a window of the test's own (`VUI_REAL_DRAG=1`). **Still to check by
+  hand:** a drag between two `vui_drop_echo` processes, from and to the Finder (copy, move with
+  and without Cmd, a move to the Trash), and text into TextEdit. A drag into another process cannot
+  be driven from a posted press: the session finds the button up and drops before the other
+  process has answered.
 
 ### How to test it
 

@@ -54,7 +54,7 @@ class cocoa_window_t;
 class cocoa_thread_t;
 }
 
-@interface VioView : NSView
+@interface VioView : NSView <NSDraggingSource>
 {
 @public
   vui::detail::cocoa_window_t *owner;
@@ -261,6 +261,200 @@ std::int64_t refresh_interval(std::int64_t configured)
   return 16'666'667;
 }
 
+// ---- drag and drop (G103). Names map straight across (G101): a pasteboard type is a UTI, and a
+// name with a slash in it is a MIME type, which is the UTI that declares it (text/html is
+// public.html) or, for one no UTI declares, the dynamic UTI that carries it and gives it back.
+// Text is public.utf8-plain-text and files are one public.file-url each, which other programs know
+// as text/plain and text/uri-list.
+
+// Marks a drag that carries the program's own object, which other programs do not see (G100): a
+// drag of the object alone needs some type to be a drag at all, and every window of the program
+// is registered for it.
+NSString *const object_type = @"com.github.jorgen.vui.object";
+
+NSString *utf8(const std::string &text)
+{
+  return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
+}
+
+std::string text_of(NSString *text)
+{
+  const char *bytes = text ? [text UTF8String] : nullptr;
+  return bytes ? std::string(bytes) : std::string();
+}
+
+// The pasteboard type a name of the program's goes by, or nil for a MIME type that is not one.
+NSString *pasteboard_type(const std::string &name)
+{
+  NSString *given = utf8(name);
+  if (!given || name.empty())
+    return nil;
+  if (name.find('/') == std::string::npos)
+    return given;
+  UTType *type = [UTType typeWithMIMEType:given];
+  return type ? type.identifier : nil;
+}
+
+// The names a pasteboard type is offered under: its MIME type where it has one, and the UTI itself
+// unless it is only a dynamic one carrying a MIME type.
+void add_names(NSString *type, std::vector<std::string> &names)
+{
+  const auto add = [&names](std::string name) {
+    if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
+      names.push_back(std::move(name));
+  };
+  if ([type isEqualToString:object_type])
+    return;
+  if ([type isEqualToString:NSPasteboardTypeString])
+  {
+    add("text/plain");
+    return;
+  }
+  if ([type isEqualToString:NSPasteboardTypeFileURL])
+  {
+    add("text/uri-list");
+    return;
+  }
+  UTType *uti = [UTType typeWithIdentifier:type];
+  if (uti.preferredMIMEType)
+    add(text_of(uti.preferredMIMEType));
+  if (!uti || !uti.dynamic)
+    add(text_of(type));
+}
+
+NSArray<NSPasteboardType> *drop_types(const std::vector<std::string> &wanted)
+{
+  NSMutableArray<NSPasteboardType> *types = [NSMutableArray arrayWithObjects:NSPasteboardTypeFileURL, NSPasteboardTypeString, object_type, nil];
+  for (const auto &name : wanted)
+  {
+    if (NSString *type = pasteboard_type(name); type && ![types containsObject:type])
+      [types addObject:type];
+  }
+  return types;
+}
+
+// What a drag from another program carries: the files, the text, of the program's own formats
+// those `wanted` names, and every name it offers (G102).
+std::shared_ptr<const drag_data_t> read_drag_data(NSPasteboard *board, const std::vector<std::string> &wanted)
+{
+  auto out = std::make_shared<drag_data_t>();
+  NSArray *urls = [board readObjectsForClasses:@[ [NSURL class] ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  for (NSURL *url in urls)
+  {
+    if (const char *path = [url fileSystemRepresentation])
+      out->paths.emplace_back(path);
+  }
+  out->text = text_of([board stringForType:NSPasteboardTypeString]);
+  for (NSPasteboardItem *item in [board pasteboardItems])
+  {
+    for (NSPasteboardType type in [item types])
+      add_names(type, out->offered);
+  }
+  for (const auto &name : wanted)
+  {
+    NSString *type = pasteboard_type(name);
+    NSData *bytes = type ? [board dataForType:type] : nil;
+    if (!bytes)
+      continue;
+    const auto *begin = static_cast<const std::byte *>([bytes bytes]);
+    out->formats.push_back({name, std::vector<std::byte>(begin, begin + [bytes length])});
+  }
+  return out;
+}
+
+// The pasteboard items a drag of ours offers: one per file, the first of them (or one of its own
+// when there are none) carrying the text and the program's formats.
+NSArray<NSPasteboardItem *> *drag_items(const drag_data_t &data)
+{
+  NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray array];
+  for (const auto &path : data.paths)
+  {
+    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+    [item setString:[[NSURL fileURLWithPath:utf8(path)] absoluteString] forType:NSPasteboardTypeFileURL];
+    [items addObject:item];
+  }
+  if (items.count == 0)
+    [items addObject:[[NSPasteboardItem alloc] init]];
+  NSPasteboardItem *first = items[0];
+  if (!data.text.empty())
+    [first setString:utf8(data.text) forType:NSPasteboardTypeString];
+  for (const auto &format : data.formats)
+  {
+    NSString *type = pasteboard_type(format.name);
+    if (!type || format.bytes.empty())
+      continue;
+    [first setData:[NSData dataWithBytes:format.bytes.data() length:format.bytes.size()] forType:type];
+  }
+  // Every window of the program is registered for the marker, so a drag that carries the
+  // program's object reaches them whatever else it offers.
+  if (data.object.has_value() || [first types].count == 0)
+    [first setData:[NSData data] forType:object_type];
+  return items;
+}
+
+// What follows the pointer for text: its first line, cut short, on a plate.
+NSImage *text_image(const std::string &text)
+{
+  std::string line = text.substr(0, text.find_first_of("\r\n"));
+  if (line.size() > 40)
+  {
+    std::size_t cut = 40;
+    while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80)
+      --cut;
+    line = line.substr(0, cut) + "\u2026";
+  }
+  NSDictionary *style = @{NSFontAttributeName : [NSFont systemFontOfSize:13], NSForegroundColorAttributeName : [NSColor labelColor]};
+  NSString *shown = utf8(line);
+  const NSSize size = [shown sizeWithAttributes:style];
+  const NSSize plate = NSMakeSize(std::ceil(size.width) + 12, std::ceil(size.height) + 6);
+  return [NSImage imageWithSize:plate
+                        flipped:NO
+                 drawingHandler:^BOOL(NSRect rect) {
+                   [[[NSColor windowBackgroundColor] colorWithAlphaComponent:0.85] setFill];
+                   [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4] fill];
+                   [shown drawAtPoint:NSMakePoint(6, 3) withAttributes:style];
+                   return YES;
+                 }];
+}
+
+NSDragOperation operations_of(drop_action_t actions)
+{
+  NSDragOperation out = NSDragOperationNone;
+  if (has(actions, drop_action_t::copy))
+    out |= NSDragOperationCopy;
+  // The Finder moves with Generic, the operation of a drag with no key held, as well as Move.
+  if (has(actions, drop_action_t::move))
+    out |= NSDragOperationMove | NSDragOperationGeneric;
+  if (has(actions, drop_action_t::link))
+    out |= NSDragOperationLink;
+  return out;
+}
+
+drop_action_t actions_of(NSDragOperation operations)
+{
+  auto out = drop_action_t::none;
+  if (operations & NSDragOperationCopy)
+    out = out | drop_action_t::copy;
+  if (operations & (NSDragOperationMove | NSDragOperationGeneric))
+    out = out | drop_action_t::move;
+  if (operations & NSDragOperationLink)
+    out = out | drop_action_t::link;
+  return out;
+}
+
+// The one operation to tell the dragging side for `action`, within what it allows: a move is
+// Move where the source allows it, else Generic.
+NSDragOperation operation_for(drop_action_t action, NSDragOperation allowed)
+{
+  switch (action)
+  {
+  case drop_action_t::copy: return allowed & NSDragOperationCopy;
+  case drop_action_t::link: return allowed & NSDragOperationLink;
+  case drop_action_t::move: return (allowed & NSDragOperationMove) ? NSDragOperationMove : (allowed & NSDragOperationGeneric);
+  default: return NSDragOperationNone;
+  }
+}
+
 enum class wait_state_t
 {
   idle,
@@ -345,6 +539,19 @@ public:
 
   void dispatch()
   {
+    // Turns run to answer a drag inside AppKit's own call: events wait for the turn after it, so
+    // no second drag callback comes inside the first.
+    if (_answering > 0)
+      return;
+    ++_dispatching;
+    struct leave_t
+    {
+      int &count;
+      ~leave_t()
+      {
+        --count;
+      }
+    } leave{_dispatching};
     @autoreleasepool
     {
       auto pending = std::move(_pending);
@@ -373,8 +580,41 @@ public:
     arm_timer();
   }
 
+  // AppKit asks a drag destination for its answer and takes it from the same call, as OLE does
+  // (G95), and makes the call from inside the run loop: in the loop's wait, or while dispatch()
+  // pumps events. The loop turns there until the program has had its say, at most eight turns and
+  // no further once nothing is due at once. From inside a turn of the loop (a coroutine, a test)
+  // a nested turn cannot run the program, and the answer is the one standing. False when a turn
+  // closed `view`'s window.
+  [[nodiscard]] bool answer_turns(VioView *view)
+  {
+    if (_state != wait_state_t::waiting && _dispatching == 0)
+      return true;
+    ++_answering;
+    for (int turn = 0; turn < 8 && view->owner; ++turn)
+    {
+      vio::loop_run_nested(loop);
+      if (detail::timeout_ns(vio::loop_next_timeout(loop)) != 0)
+        break;
+    }
+    --_answering;
+    arm_timer();
+    return view->owner != nullptr;
+  }
+
+  // Something a window system callback recorded wants a turn: the wait ends for it. Elsewhere the
+  // turn that is running delivers it.
+  void wake()
+  {
+    if (_state == wait_state_t::waiting)
+      post_wake();
+  }
+
   vio::event_loop_t &loop;
   std::size_t displays = 0;
+  // What a drag this thread started carries, while it lasts: its own windows are handed this, with
+  // the program's object, and not what can be read back off the pasteboard (G100).
+  std::shared_ptr<const drag_data_t> dragging;
 
 private:
   // Work posted from another thread wakes vio's loop through its kqueue, which the run loop
@@ -533,6 +773,8 @@ private:
   CFRunLoopObserverRef _observer = nullptr;
   CFRunLoopTimerRef _firing = nullptr;
   int _in_descriptor = 0;
+  int _dispatching = 0;
+  int _answering = 0;
   std::vector<NSEvent *> _pending;
   wait_state_t _state = wait_state_t::idle;
   std::thread _watcher;
@@ -573,6 +815,14 @@ public:
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
+  bool start_drag(drag_data_t data, drop_action_t allowed) override;
+  void drop_formats_changed() override;
+
+  // What the view hears as a drag destination, and the operation to answer with.
+  NSDragOperation drop(drop_phase_t phase, id<NSDraggingInfo> info);
+  // The drag this window started is over: `operation` is what the target did, at `at` on the screen.
+  void drag_ended(NSPoint at, NSDragOperation operation);
+  void register_drop_types();
 
   void report_size();
   void update_visibility();
@@ -588,8 +838,19 @@ public:
   cocoa_display_t &display;
   modifier_t modifiers = modifier_t::none;
   bool occluded = false;
+  // The last press or drag of the left button, which a drag must be begun from, and whether the
+  // button is down as far as the window has said.
+  NSEvent *left_event = nil;
+  bool left_down = false;
+  // A drag of ours under way, and what it allows.
+  bool dragging = false;
+  NSDragOperation drag_allowed = NSDragOperationNone;
 
 private:
+  // What is being dragged over the window, and the operation it was last answered with.
+  std::shared_ptr<const drag_data_t> _dragged_in;
+  NSDragOperation _drop_operation = NSDragOperationNone;
+
   static void tick(void *context);
 
   frame_clock_t _clock;
@@ -723,6 +984,7 @@ int cocoa_window_t::create(const window_config_t &config)
     delegate->owner = this;
     [ns_window setContentView:view];
     [ns_window setDelegate:delegate];
+    register_drop_types();
     [ns_window makeFirstResponder:view];
     [ns_window setAcceptsMouseMovedEvents:YES];
     [ns_window setRestorable:NO];
@@ -996,6 +1258,121 @@ void cocoa_window_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> req
   }
 }
 
+void cocoa_window_t::register_drop_types()
+{
+  [view unregisterDraggedTypes];
+  [view registerForDraggedTypes:drop_types(window.drop_formats)];
+}
+
+void cocoa_window_t::drop_formats_changed()
+{
+  register_drop_types();
+}
+
+// A system drag, which AppKit carries over every window, this program's own included. It must be
+// begun from the press that started it, or the drag it became, so a window with no left button
+// down cannot.
+bool cocoa_window_t::start_drag(drag_data_t data, drop_action_t allowed)
+{
+  if (dragging || !left_down || !left_event)
+    return false;
+  const auto carried = std::make_shared<const drag_data_t>(std::move(data));
+  NSArray<NSPasteboardItem *> *items = drag_items(*carried);
+  const NSPoint at = [view convertPoint:[left_event locationInWindow] fromView:nil];
+  NSMutableArray<NSDraggingItem *> *dragged = [NSMutableArray array];
+  for (NSUInteger i = 0; i < items.count; ++i)
+  {
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:items[i]];
+    // Each file as the Finder draws it, held by its middle and fanned out a little; text as words
+    // on a plate, held by its left end; an object of the program's alone, nothing.
+    NSImage *image = nil;
+    if (i < carried->paths.size())
+    {
+      image = [[NSWorkspace sharedWorkspace] iconForFile:utf8(carried->paths[i])];
+      [image setSize:NSMakeSize(64, 64)];
+    }
+    else if (!carried->text.empty())
+      image = text_image(carried->text);
+    const NSSize size = image ? [image size] : NSMakeSize(1, 1);
+    const CGFloat fan = CGFloat(std::min<NSUInteger>(i, 4)) * 6;
+    const NSPoint origin = i < carried->paths.size() ? NSMakePoint(at.x - size.width / 2 + fan, at.y - size.height / 2 - fan) : NSMakePoint(at.x - 4, at.y - size.height / 2);
+    [item setDraggingFrame:NSMakeRect(origin.x, origin.y, size.width, size.height) contents:image];
+    [dragged addObject:item];
+  }
+  drag_allowed = operations_of(allowed);
+  NSDraggingSession *session = [view beginDraggingSessionWithItems:dragged event:left_event source:view];
+  session.animatesToStartingPositionsOnCancelOrFail = YES;
+  dragging = true;
+  display.thread->dragging = carried;
+  return true;
+}
+
+void cocoa_window_t::drag_ended(NSPoint at, NSDragOperation operation)
+{
+  dragging = false;
+  display.thread->dragging.reset();
+  // Dropped on the Trash: the Finder has moved what was dragged there.
+  const auto action = operation & NSDragOperationDelete ? drop_action_t::move : one_of(actions_of(operation));
+  window.on_input(drag_end_event_t{action});
+  // The session took the button's release; the window is told the button is up once the drag has
+  // said how it ended, as on Windows.
+  if (left_down)
+  {
+    left_down = false;
+    const NSPoint in_window = [ns_window convertPointFromScreen:at];
+    const NSPoint in_view = [view convertPoint:in_window fromView:nil];
+    window.on_input(pointer_button_event_t{button_t::left, false, point_t{in_view.x, [view bounds].size.height - in_view.y}, translate_flags([NSEvent modifierFlags])});
+  }
+  display.thread->wake();
+}
+
+// A drag over the window, from this program or another. AppKit takes the answer to entered and
+// updated from the call (G95), so the loop turns inside it until the program has answered; a drop
+// does the operation last answered, which AppKit has already told the dragging side.
+NSDragOperation cocoa_window_t::drop(drop_phase_t phase, id<NSDraggingInfo> info)
+{
+  const auto thread = display.thread;
+  const NSPoint in_view = [view convertPoint:[info draggingLocation] fromView:nil];
+  const point_t position{in_view.x, [view bounds].size.height - in_view.y};
+  const auto modifiers = translate_flags([NSEvent modifierFlags]);
+  const NSDragOperation allowed = [info draggingSourceOperationMask];
+  if (phase == drop_phase_t::enter || (phase != drop_phase_t::leave && !_dragged_in))
+  {
+    // A drag of this program's own hands over what it was started with, its object included.
+    const bool ours = [info draggingSource] != nil && thread->dragging;
+    _dragged_in = ours ? thread->dragging : read_drag_data([info draggingPasteboard], window.drop_formats);
+  }
+  auto dragged = _dragged_in;
+  switch (phase)
+  {
+  case drop_phase_t::enter:
+  case drop_phase_t::over:
+  {
+    window.on_input(drop_event_t{phase, position, modifiers, actions_of(allowed), dragged, drop_action_t::none});
+    if (!thread->answer_turns(view))
+      return NSDragOperationNone;
+    _drop_operation = operation_for(one_of(window.drop_answer & actions_of(allowed)), allowed);
+    return _drop_operation;
+  }
+  case drop_phase_t::leave:
+    _dragged_in.reset();
+    _drop_operation = NSDragOperationNone;
+    window.on_input(drop_event_t{phase, position, modifiers, actions_of(allowed), dragged, drop_action_t::none});
+    thread->wake();
+    return NSDragOperationNone;
+  case drop_phase_t::drop:
+  {
+    const auto action = one_of(actions_of(_drop_operation));
+    _dragged_in.reset();
+    _drop_operation = NSDragOperationNone;
+    window.on_input(drop_event_t{phase, position, modifiers, actions_of(allowed), dragged, action});
+    thread->wake();
+    return operation_for(action, allowed);
+  }
+  }
+  return NSDragOperationNone;
+}
+
 void *cocoa_metal_layer(window_impl_t &window)
 {
   auto *backend = static_cast<cocoa_window_t *>(window.backend.get());
@@ -1171,6 +1548,7 @@ std::expected<void *, vio::error_t> create_layer(window_t &window)
 } // namespace vui::metal
 
 using vui::button_t;
+using vui::drag_end_event_t;
 using vui::focus_event_t;
 using vui::key_event_t;
 using vui::modifier_t;
@@ -1277,6 +1655,8 @@ using vui::text_event_t;
 
 - (void)mouseDragged:(NSEvent *)event
 {
+  if (owner)
+    owner->left_event = event;
   [self mouseMoved:event];
 }
 
@@ -1309,11 +1689,21 @@ using vui::text_event_t;
 
 - (void)mouseDown:(NSEvent *)event
 {
+  if (owner)
+  {
+    owner->left_event = event;
+    owner->left_down = true;
+  }
   [self button:button_t::left pressed:true event:event];
 }
 
 - (void)mouseUp:(NSEvent *)event
 {
+  if (owner)
+  {
+    owner->left_event = nil;
+    owner->left_down = false;
+  }
   [self button:button_t::left pressed:false event:event];
 }
 
@@ -1335,6 +1725,55 @@ using vui::text_event_t;
 - (void)otherMouseUp:(NSEvent *)event
 {
   [self button:[self otherButton:event] pressed:false event:event];
+}
+
+// ---- NSDraggingDestination: a drag over the view, from this program or another (G103).
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info
+{
+  return owner ? owner->drop(vui::drop_phase_t::enter, info) : NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info
+{
+  return owner ? owner->drop(vui::drop_phase_t::over, info) : NSDragOperationNone;
+}
+
+// Asked when the pointer moves or a key changes, not on a timer: an `over` event is a change.
+- (BOOL)wantsPeriodicDraggingUpdates
+{
+  return NO;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)info
+{
+  if (owner)
+    owner->drop(vui::drop_phase_t::leave, info);
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info
+{
+  return owner != nullptr;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info
+{
+  return owner && owner->drop(vui::drop_phase_t::drop, info) != NSDragOperationNone;
+}
+
+// ---- NSDraggingSource: a drag this view started.
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
+{
+  return owner ? owner->drag_allowed : NSDragOperationNone;
+}
+
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)at operation:(NSDragOperation)operation
+{
+  if (owner)
+    owner->drag_ended(at, operation);
+  else if (auto thread = vui::detail::current_thread.lock())
+    thread->dragging.reset();
 }
 
 - (void)scrollWheel:(NSEvent *)event
