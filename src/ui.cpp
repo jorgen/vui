@@ -2501,7 +2501,7 @@ vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_
   {
   case render_api_t::webgpu: co_return co_await make_webgpu_renderer(window, &why);
   case render_api_t::vulkan: co_return make_vulkan_renderer(window, config.vulkan_device, why);
-  case render_api_t::gl: co_return make_gl_renderer(window, why);
+  case render_api_t::gl: co_return make_gl_renderer(window, config.gl_context, why);
   case render_api_t::d3d11:
 #if defined(_WIN32)
     co_return make_d3d11_renderer(window, config.d3d11_device, why);
@@ -2568,6 +2568,9 @@ vio::task_t<std::unique_ptr<renderer_t>> choose_renderer(window_t &window, const
   else if (config.metal_device)
     order = {render_api_t::metal};
 #endif
+  // The same for a GL context (G109), on every platform.
+  else if (config.gl_context)
+    order = {render_api_t::gl};
   else
   {
     // On Windows Direct3D 11 first (G99): every Windows has it, in software where there is no

@@ -31,6 +31,13 @@ Mac, look at whether macOS CI's software GL still loses a triangle that has to b
 shader keeps corners inside the target now, which was the fix tried from Windows without seeing
 it, and `compare_with_gl` in `test/test_ui_metal.mm` prints where GL and Metal differ if they do.
 
+**A lent GL context (G109) has run on Windows only.** A program lends its `gl_context_t`
+(`run_config_t::gl_context`) and `ui::gl_texture` shows a texture made in it. The four `gl:` tests
+at the end of `test/test_ui_render.cpp` make a 4.1 context on a window and lend it: see them pass
+on X11, on Wayland and on the Mac, where the context is `NSOpenGLContext`'s and 4.1 is all there
+is. The renderer's side is `src/ui_gl.cpp` alone and the backends were not touched, so what could
+differ is a driver's view of the state the renderer now sets every frame (`pipeline_t::draw`).
+
 **The frame clock (G96) is shared by X11, macOS and the null backend.** The first frame after a
 pause is now due at once and the next an interval after the last; it used to wait for a grid.
 Watch a continuous animation (`vui_ui_counter`, a drag in `vui_ui_dragdrop --carried`) for

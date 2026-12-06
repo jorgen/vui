@@ -54,7 +54,8 @@ void set_renderer_source(renderer_source_t source);
 
 // Each returns nullptr with `why` filled in when its API is unavailable here.
 std::unique_ptr<renderer_t> make_vulkan_renderer(window_t &window, const std::optional<vulkan_device_t> &shared, std::string &why);
-std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why);
+// With `lent` it draws with that context, the program's own on the window (G109), and makes none.
+std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, gl_context_t *lent, std::string &why);
 #if defined(__APPLE__)
 // Metal, into the window's CAMetalLayer (G94). Only Apple builds have it.
 std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, const std::optional<metal_device_t> &shared, std::string &why);
@@ -87,8 +88,9 @@ inline std::optional<offscreen_image_t> render_offscreen_vulkan(const display_li
   return render_offscreen_vulkan(std::span<const display_list_t>(&list, 1), why, shared);
 }
 // The same through the GL renderer's pipeline (G106), in a GL 4.1 context made on `window`, which
-// need not be shown.
-std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why);
+// need not be shown. With `lent` it draws in that context, as a program's lent one, so a list can
+// show textures made in it (G107, G109).
+std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why, gl_context_t *lent = nullptr);
 #if defined(_WIN32)
 // The same through Direct3D 11, the window's pipeline drawing into a texture (G92). With `shared`
 // it draws on that device, as a program's lent one, so a list can show textures made on it (G107).

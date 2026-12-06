@@ -54,6 +54,12 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/vui.h"
 
+namespace vui
+{
+// vui/context.h. Only run_config_t::gl_context names it here.
+class gl_context_t;
+} // namespace vui
+
 namespace vui::ui
 {
 class scope_t;
@@ -1045,7 +1051,7 @@ enum class texture_alpha_t : std::uint8_t
 // A texture of the program's own (G107), made on the device it lent the renderer through
 // run_config_t: what a texture_t shows. `handle` is the graphics API's own object, as a pointer so
 // this header needs none of their headers. Make one with d3d11_texture, metal_texture,
-// vulkan_texture or d3d12_texture below, which read `encoded` off the texture's format.
+// vulkan_texture, d3d12_texture or gl_texture below, which read `encoded` off the texture's format.
 struct native_texture_t
 {
   // The renderer that can draw it; any other draws nothing where it is shown. automatic, which is
@@ -1060,8 +1066,8 @@ struct native_texture_t
   bool encoded = false;
   // Kept for as long as a view shows the texture, and by the renderer until the frames that drew
   // it are done. The functions below put a reference to the object here where the API counts
-  // them, so the program may let go of its own at any time. Vulkan counts none: there the program
-  // destroys the view itself, or sets an owner here whose end destroys it.
+  // them, so the program may let go of its own at any time. Vulkan and GL count none: there the
+  // program destroys the view or deletes the texture itself, or sets an owner here whose end does.
   std::shared_ptr<const void> keep;
 
   [[nodiscard]] explicit operator bool() const noexcept
@@ -1095,6 +1101,13 @@ struct native_texture_t
 // drawn, what the program drew into it was submitted to the lent queue before that, and the view
 // outlives the frames that drew it (native_texture_t::keep).
 [[nodiscard]] native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format);
+// The name of a GL_TEXTURE_2D in the context lent as run_config_t::gl_context (G109), and its
+// internal format (GL_RGBA8, GL_SRGB8_ALPHA8, ...), which a name does not say here. The renderer
+// reads the first level through a sampler of its own, so the texture's own filters do not matter
+// and it needs no mipmaps. A texture drawn into through a framebuffer object holds its bottom row
+// first: show it with a `source` of negative height, {0, 1, 1, -1} for all of it. The program
+// draws into it on the loop thread, with the context current, and deletes it once nothing shows it.
+[[nodiscard]] native_texture_t gl_texture(std::uint32_t name, std::uint32_t internal_format);
 
 // A part of a texture in texture coordinates: 0, 0 is the corner of its first texel and 1, 1 the
 // far corner of its last. A negative height shows it turned over, for a target drawn bottom up.
@@ -2513,6 +2526,17 @@ struct run_config_t
   std::optional<d3d11_device_t> d3d11_device;
   std::optional<metal_device_t> metal_device;
   std::optional<d3d12_device_t> d3d12_device;
+  // The same for GL (G109), where what is lent is the context: one the program made on this
+  // window, GL 4.1 or later. The renderer then makes none of its own and draws with this one, and
+  // a texture_t shows a texture made in it (gl_texture). The renderer presents: it copies its
+  // frame to the window's framebuffer and swaps, so the program draws into textures of its own and
+  // never to the window. Every frame makes the context current and leaves it current, with the
+  // state as the frame set it: framebuffer 0 bound, blending and the depth, stencil, scissor and
+  // cull tests off, the viewport the window's, and its own program, vertex array, buffers and
+  // textures bound. So the program sets its own state each time it draws, as on a lent Direct3D 11
+  // device, and makes the context current first if it has another. The context stays where it is,
+  // and lives until the task ui::run returned has finished.
+  gl_context_t *gl_context = nullptr;
   // Commands per chunk before a subtree holds its own (G29). Tests lower it.
   std::size_t chunk_threshold = 128;
   // The font for text that names none. Empty: font_t::system_default(), looked up once.

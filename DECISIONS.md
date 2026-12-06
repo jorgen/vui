@@ -2045,6 +2045,7 @@ per API makes it and looks at the object once:
 | Direct3D 12 | `ID3D12Resource *`, a 2D texture | `d3d12_texture` |
 | Metal | `id<MTLTexture>` | `metal_texture` |
 | Vulkan | `VkImageView` and its `VkFormat` | `vulkan_texture` |
+| GL (G109) | the name of a `GL_TEXTURE_2D` and its internal format | `gl_texture` |
 
 It is tagged with its API because a renderer can be replaced by another API's (G88, the
 environment's `VUI_RENDER_API`), and a pointer read as the wrong API's object would be a crash.
@@ -2135,7 +2136,8 @@ never shrinks: a clipping box with a size of its own, however small, grown by it
   first, when a frame shows more textures than it has tables. The resource is in a state that
   includes `PIXEL_SHADER_RESOURCE`; the renderer adds no barrier. Typeless 8- and 10-bit formats
   are read as UNORM.
-- *GL and WebGPU* draw nothing for a texture: no device can be lent to either.
+- *GL* draws one made in the context the program lent (G109), and nothing in a context of its
+  own. *WebGPU* draws nothing for a texture: no device can be lent to it.
 
 **The example.** `vui_ui_texture` (Windows) makes a Direct3D 11 device, lends it, and draws a
 moving picture with its own shader into a texture, at the size its box has in pixels, playing or
@@ -2189,3 +2191,65 @@ so in no order with the program's. Lend the device.
 
 Tested: a window draws on a device and queue the test made and gives them back, their
 reference counts where they were; a null queue and a copy queue are refused.
+
+## G109. A program lends its GL context
+
+A program that draws with GL could not put its picture in the UI: G107's view reads a texture on
+a lent device, and GL has no device. What it has is the context, and a texture's name means
+something only in the context that made it. `run_config_t::gl_context` lends the program's
+`gl_context_t`, made on the window that runs, and with `api` left at automatic the renderer is
+then GL, on Windows and macOS too. dewfall's viewer is why: its scene is drawn by GL code, and
+its controls belong in the same window.
+
+**The context itself, not one that shares with it.** The renderer makes no context and draws
+with the program's. A second context sharing objects with the first would keep the two states
+apart, but each window system shares its own way (an attribute to WGL, an argument to EGL and
+GLX, an `NSOpenGLContext` initialiser), a change to a shared object reaches the other context
+only after a flush and a bind, and two contexts on one window is one more thing for a driver to
+get wrong. One context needs nothing from the four backends. What it costs is state.
+
+**State.** The renderer takes nothing about a context's state for granted, lent or its own.
+Every frame sets what it depends on: its framebuffer, viewport, program, vertex array, buffers
+and textures, blending, sRGB encoding; the depth, stencil, scissor and cull tests and rasteriser
+discard off; every colour channel written; polygons filled; no sampler object over its two
+units; no pixel unpack buffer, and no rows or pixels skipped in an upload. It leaves all of it
+as it set it, with framebuffer 0 bound and the context current. That is a lent Direct3D 11
+device's contract (G98): the program sets its own state each time it draws. An error the
+program left unread is read and dropped before the pipeline is made, or it would be taken for
+the pipeline's.
+
+**Who presents.** The renderer. It draws the frame into its own texture (G106), copies that to
+framebuffer 0 and swaps, at the swap interval the program gave its context. The program draws
+into textures through framebuffer objects of its own and never to the window.
+
+**The version.** The shader is GLSL 4.10 (G106), so the context is 4.1 or later; an older one
+is refused with its version in the reason, which says more than the shader's own complaint. A
+program whose shaders are written for 3.3 asks for 4.1 and they compile as they did.
+
+**The texture.** `gl_texture(name, internal_format)` takes the format as `vulkan_texture` does,
+since a name does not say it without a call into GL. An sRGB or a float format samples as
+linear light, any other as still encoded, and integer, depth and stencil formats, which a float
+sampler cannot read, give an empty `native_texture_t`. The texture is read through a sampler
+object of the renderer's own, bilinear, clamped and from the first level: a texture made as a
+framebuffer's colour attachment has GL's default filter, which wants mipmaps it does not have,
+and through its own parameters would be incomplete and black. It is bound for its draw at the
+image atlas's unit and the atlas put back, as on the other APIs. `glIsTexture` refuses a name
+that is none, and a renderer in a context of its own draws nothing for a GL texture: the name
+there is nothing, or something else. A texture drawn into through a framebuffer object holds
+its bottom row first, which is what `source` has a negative height for: `{0, 1, 1, -1}` shows
+all of it upright. GL counts no references, so `keep` is the program's to fill or leave, as with
+Vulkan.
+
+Tested on Windows, on a Radeon. Offscreen, in a context the test made and lent: each texel
+where it alone reaches, in `GL_RGBA8` and in `GL_SRGB8_ALPHA8`, and turned over; nothing in a
+context of the renderer's own, for a name that is no texture, or for another API's texture. A
+frame is the same to the byte after the program left colour writes off, lines for triangles,
+rasteriser discard, a scissor of one pixel, the depth, stencil and cull tests on, a pixel unpack
+buffer with rows and pixels to skip, a sampler of its own on both units, another unit active
+and an error unread; with any one of the renderer's answers taken out it is not. A window with
+a lent context and `api` left open reports GL, draws a node's texture through the whole path,
+and the same list read back in that context between two of its frames holds the texels. Not
+built or run on Linux or macOS.
+
+Not done: a GL twin of `vui_ui_texture`; a context of the renderer's own that shares with the
+program's, for a program that wants its state left alone; and what G107 left undone.

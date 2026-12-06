@@ -29,6 +29,10 @@ Copyright (c) 2026 Jørgen Lind
 // frame is drawn into an sRGB texture with GL_FRAMEBUFFER_SRGB on, so blending happens in linear
 // space as on the other APIs, and is then copied to the window as it stands: whether the window's
 // own framebuffer encodes is the system's to say, and differs.
+//
+// The context is the renderer's own, made on the window, or the program's, lent (G109). In a lent
+// one the renderer shows the program's textures (G107), and it takes nothing about the context's
+// state for granted: what a frame depends on it sets, every frame, and leaves as it set it.
 
 #include "ui_renderer.h"
 
@@ -101,6 +105,13 @@ constexpr GLenum gl_scissor_test = 0x0C11;
 constexpr GLenum gl_blend = 0x0BE2;
 constexpr GLenum gl_depth_test = 0x0B71;
 constexpr GLenum gl_cull_face = 0x0B44;
+constexpr GLenum gl_stencil_test = 0x0B90;
+constexpr GLenum gl_rasterizer_discard = 0x8C89;
+constexpr GLenum gl_front_and_back = 0x0408;
+constexpr GLenum gl_fill = 0x1B02;
+constexpr GLenum gl_pixel_unpack_buffer = 0x88EC;
+constexpr GLenum gl_major_version = 0x821B;
+constexpr GLenum gl_minor_version = 0x821C;
 constexpr GLenum gl_one = 1;
 constexpr GLenum gl_one_minus_src_alpha = 0x0303;
 constexpr GLenum gl_func_add = 0x8006;
@@ -144,6 +155,8 @@ struct gl_t
   void (*Clear)(GLbitfield) = nullptr;
   void (*BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum) = nullptr;
   void (*BlendEquation)(GLenum) = nullptr;
+  void (*ColorMask)(GLboolean, GLboolean, GLboolean, GLboolean) = nullptr;
+  void (*PolygonMode)(GLenum, GLenum) = nullptr;
   GLuint (*CreateShader)(GLenum) = nullptr;
   void (*ShaderSource)(GLuint, GLsizei, const GLchar *const *, const GLint *) = nullptr;
   void (*CompileShader)(GLuint) = nullptr;
@@ -181,6 +194,11 @@ struct gl_t
   void (*TexParameteri)(GLenum, GLenum, GLint) = nullptr;
   void (*PixelStorei)(GLenum, GLint) = nullptr;
   void (*DeleteTextures)(GLsizei, const GLuint *) = nullptr;
+  GLboolean (*IsTexture)(GLuint) = nullptr;
+  void (*GenSamplers)(GLsizei, GLuint *) = nullptr;
+  void (*SamplerParameteri)(GLuint, GLenum, GLint) = nullptr;
+  void (*BindSampler)(GLuint, GLuint) = nullptr;
+  void (*DeleteSamplers)(GLsizei, const GLuint *) = nullptr;
   void (*GenFramebuffers)(GLsizei, GLuint *) = nullptr;
   void (*BindFramebuffer)(GLenum, GLuint) = nullptr;
   void (*FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint) = nullptr;
@@ -214,6 +232,8 @@ struct gl_t
     get(Clear, "glClear");
     get(BlendFuncSeparate, "glBlendFuncSeparate");
     get(BlendEquation, "glBlendEquation");
+    get(ColorMask, "glColorMask");
+    get(PolygonMode, "glPolygonMode");
     get(CreateShader, "glCreateShader");
     get(ShaderSource, "glShaderSource");
     get(CompileShader, "glCompileShader");
@@ -251,6 +271,11 @@ struct gl_t
     get(TexParameteri, "glTexParameteri");
     get(PixelStorei, "glPixelStorei");
     get(DeleteTextures, "glDeleteTextures");
+    get(IsTexture, "glIsTexture");
+    get(GenSamplers, "glGenSamplers");
+    get(SamplerParameteri, "glSamplerParameteri");
+    get(BindSampler, "glBindSampler");
+    get(DeleteSamplers, "glDeleteSamplers");
     get(GenFramebuffers, "glGenFramebuffers");
     get(BindFramebuffer, "glBindFramebuffer");
     get(FramebufferTexture2D, "glFramebufferTexture2D");
@@ -270,12 +295,15 @@ std::string text_of(const unsigned char *text)
 }
 
 // The program, the vertex array, the buffers, the atlases and the frame's own texture: everything
-// the window and the offscreen image share. It lives in one context and is deleted in it.
+// the window and the offscreen image share. It lives in one context and is deleted in it. `lent`
+// says the context is the program's (G109): only there does a texture name of the program's mean
+// anything, so only there is a texture run drawn.
 class pipeline_t
 {
 public:
-  explicit pipeline_t(const gl_t &gl)
+  explicit pipeline_t(const gl_t &gl, bool lent = false)
     : gl(gl)
+    , _lent(lent)
   {
   }
   pipeline_t(const pipeline_t &) = delete;
@@ -290,12 +318,18 @@ public:
     gl.DeleteBuffers(2, buffers);
     const GLuint textures[] = {_coverage.texture, _images.texture, _frame};
     gl.DeleteTextures(3, textures);
+    if (_sampler)
+      gl.DeleteSamplers(1, &_sampler);
     if (_framebuffer)
       gl.DeleteFramebuffers(1, &_framebuffer);
   }
 
   bool create(std::string &why)
   {
+    // An error the program left unread in its context would be taken for one made here.
+    for (int unread = 0; unread < 16 && gl.GetError() != gl_no_error; ++unread)
+    {
+    }
     const GLuint vertex = compile(gl_vertex_shader, shaders::ui_glsl_vertex, why);
     const GLuint fragment = vertex ? compile(gl_fragment_shader, shaders::ui_glsl_fragment, why) : 0;
     if (!fragment)
@@ -338,6 +372,13 @@ public:
     gl.GenTextures(1, &_images.texture);
     gl.GenTextures(1, &_frame);
     gl.GenFramebuffers(1, &_framebuffer);
+    // What a texture of the program's own is read through (G107): bilinear from its first level
+    // and clamped, whatever the texture's own parameters say, so one without mipmaps is complete.
+    gl.GenSamplers(1, &_sampler);
+    gl.SamplerParameteri(_sampler, gl_texture_min_filter, gl_linear);
+    gl.SamplerParameteri(_sampler, gl_texture_mag_filter, gl_linear);
+    gl.SamplerParameteri(_sampler, gl_texture_wrap_s, gl_clamp_to_edge);
+    gl.SamplerParameteri(_sampler, gl_texture_wrap_t, gl_clamp_to_edge);
     _coverage.internal = gl_r8;
     _coverage.format = gl_red;
     _coverage.texel = 1;
@@ -356,13 +397,24 @@ public:
       gl.TexParameteri(gl_texture_2d, gl_texture_wrap_s, gl_clamp_to_edge);
       gl.TexParameteri(gl_texture_2d, gl_texture_wrap_t, gl_clamp_to_edge);
     }
-    return gl.GetError() == gl_no_error;
+    if (const GLenum error = gl.GetError(); error != gl_no_error)
+    {
+      why = "GL error " + std::to_string(error) + " making the pipeline";
+      return false;
+    }
+    return true;
   }
 
   // Both atlases as `list` needs them: whatever changed is written into the textures.
   void upload_atlases(const display_list_t &list)
   {
+    // With a buffer bound here GL reads texels from it, at the address given as an offset; and
+    // rows or pixels a program left to be skipped would be skipped in an atlas of one texel.
+    gl.BindBuffer(gl_pixel_unpack_buffer, 0);
     gl.PixelStorei(gl_unpack_alignment, 1);
+    gl.PixelStorei(gl_unpack_row_length, 0);
+    gl.PixelStorei(gl_unpack_skip_rows, 0);
+    gl.PixelStorei(gl_unpack_skip_pixels, 0);
     upload(_coverage, list.atlas, gl_texture0);
     upload(_images, list.images, gl_texture0 + 1);
     gl.PixelStorei(gl_unpack_row_length, 0);
@@ -375,6 +427,7 @@ public:
   bool draw(const display_list_t &list)
   {
     const extent_t extent = list.framebuffer;
+    gl.BindBuffer(gl_pixel_unpack_buffer, 0);
     if (extent != _frame_extent)
     {
       gl.BindTexture(gl_texture_2d, _frame);
@@ -390,6 +443,15 @@ public:
     gl.Disable(gl_depth_test);
     gl.Disable(gl_cull_face);
     gl.Disable(gl_scissor_test);
+    // What a program may have left in a context it lent (G109), and a quad or the clear would be
+    // lost to: no colour written, lines for triangles, nothing rasterised, a stencil test, a
+    // sampler of its own over an atlas.
+    gl.Disable(gl_stencil_test);
+    gl.Disable(gl_rasterizer_discard);
+    gl.ColorMask(1, 1, 1, 1);
+    gl.PolygonMode(gl_front_and_back, gl_fill);
+    gl.BindSampler(0, 0);
+    gl.BindSampler(1, 0);
     gl.Viewport(0, 0, extent.width, extent.height);
     // The target encodes, so the clear colour is linear, as Vulkan's is.
     const auto &bg = list.background;
@@ -439,13 +501,27 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        // A texture of the program's own is not drawn: no GL context can be lent (G107).
-        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.texture != 0)
+        // A texture of the program's own takes the image atlas's place for its draw (G107), read
+        // through the renderer's sampler. One that is not this context's to read is not drawn.
+        const GLuint shown = run.texture != 0 ? program_texture(list, run) : 0;
+        if (x1 <= x0 || y1 <= y0 || run.count == 0 || (run.texture != 0 && !shown))
           continue;
         gl.Scissor(GLint(x0), extent.height - GLint(y1), GLsizei(x1 - x0), GLsizei(y1 - y0));
         gl.BindBufferRange(gl_uniform_buffer, 0, _pushes, GLintptr(i * stride), GLsizeiptr(sizeof(push_t)));
         point_attributes(run.first);
+        // The image atlas's unit is the active one since the atlases were bound above.
+        if (shown)
+        {
+          gl.BindTexture(gl_texture_2d, shown);
+          gl.BindSampler(1, _sampler);
+        }
         gl.DrawArraysInstanced(gl_triangles, 0, 6, GLsizei(run.count));
+        // The atlas back at once: the program's texture is then bound nowhere of the renderer's.
+        if (shown)
+        {
+          gl.BindSampler(1, 0);
+          gl.BindTexture(gl_texture_2d, _images.texture);
+        }
       }
       gl.Disable(gl_scissor_test);
       gl.Disable(gl_blend);
@@ -509,6 +585,20 @@ private:
     gl.DeleteShader(shader);
     why = std::string("the GL ") + (stage == gl_vertex_shader ? "vertex" : "fragment") + " shader did not compile: " + log.c_str();
     return 0;
+  }
+
+  // The name a texture run shows, or 0 when it is not this renderer's to draw: one made for
+  // another API, any at all in a context of the renderer's own, where a name of the program's
+  // means nothing or something else, and a name that is no texture in this one.
+  [[nodiscard]] GLuint program_texture(const display_list_t &list, const run_t &run) const
+  {
+    if (!_lent || run.texture == 0 || run.texture > list.textures.size())
+      return 0;
+    const auto &texture = list.textures[run.texture - 1];
+    if (texture.api != render_api_t::gl || !texture.handle)
+      return 0;
+    const auto name = GLuint(reinterpret_cast<std::uintptr_t>(texture.handle));
+    return gl.IsTexture(name) ? name : 0;
   }
 
   std::string program_log()
@@ -575,6 +665,8 @@ private:
   }
 
   const gl_t &gl;
+  bool _lent = false;
+  GLuint _sampler = 0;
   GLuint _program = 0;
   GLuint _vertex_array = 0;
   GLuint _prims = 0;
@@ -594,8 +686,11 @@ private:
 class gl_renderer_t final : public renderer_t
 {
 public:
-  explicit gl_renderer_t(gl_context_t context)
-    : _context(std::move(context))
+  // Draws with `lent`, the program's context on the window (G109), or else with `own`, made for it.
+  gl_renderer_t(gl_context_t own, gl_context_t *lent)
+    : _own(std::move(own))
+    , _context(lent ? *lent : _own)
+    , _lent(lent != nullptr)
   {
   }
   ~gl_renderer_t() override
@@ -613,14 +708,25 @@ public:
         why = "the GL context could not be made current";
       return false;
     }
+    // The renderer makes its own context 4.1; a lent one is whatever the program asked for, and
+    // the shader's own complaint about its version would say less.
+    GLint major = 0;
+    GLint minor = 0;
+    _gl.GetIntegerv(gl_major_version, &major);
+    _gl.GetIntegerv(gl_minor_version, &minor);
+    if (_lent && (major < 4 || (major == 4 && minor < 1)))
+    {
+      why = "the lent GL context is " + std::to_string(major) + "." + std::to_string(minor) + ", and the renderer needs 4.1";
+      return false;
+    }
     _name = text_of(_gl.GetString(gl_renderer)) + ", " + text_of(_gl.GetString(gl_version));
-    _pipeline = std::make_unique<pipeline_t>(_gl);
+    _pipeline = std::make_unique<pipeline_t>(_gl, _lent);
     return _pipeline->create(why);
   }
 
   [[nodiscard]] std::string describe() const override
   {
-    return "gl: " + _name;
+    return "gl: " + _name + (_lent ? " (the program's context)" : "");
   }
 
   bool render(const display_list_t &list) override
@@ -640,7 +746,9 @@ public:
   }
 
 private:
-  gl_context_t _context;
+  gl_context_t _own;
+  gl_context_t &_context;
+  bool _lent = false;
   gl_t _gl;
   std::unique_ptr<pipeline_t> _pipeline;
   std::string _name;
@@ -650,21 +758,26 @@ private:
 constexpr gl_config_t renderer_config{.major = 4, .minor = 1, .core_profile = true, .depth_bits = 0, .stencil_bits = 0};
 } // namespace
 
-std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, std::string &why)
+std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, gl_context_t *lent, std::string &why)
 {
-  auto made = gl_context_t::create(window, renderer_config);
-  if (!made)
+  gl_context_t own;
+  if (!lent)
   {
-    why = made.error().msg;
-    return nullptr;
+    auto made = gl_context_t::create(window, renderer_config);
+    if (!made)
+    {
+      why = made.error().msg;
+      return nullptr;
+    }
+    own = std::move(*made);
   }
-  auto renderer = std::make_unique<gl_renderer_t>(std::move(*made));
+  auto renderer = std::make_unique<gl_renderer_t>(std::move(own), lent);
   if (!renderer->open(why))
     return nullptr;
   return renderer;
 }
 
-std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why)
+std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span<const display_list_t> lists, std::string &why, gl_context_t *lent)
 {
   if (lists.empty() || lists.back().framebuffer.width <= 0 || lists.back().framebuffer.height <= 0)
   {
@@ -680,14 +793,20 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span
       return std::nullopt;
     }
   }
-  auto context = gl_context_t::create(window, renderer_config);
-  if (!context)
+  gl_context_t own;
+  if (!lent)
   {
-    why = context.error().msg;
-    return std::nullopt;
+    auto made = gl_context_t::create(window, renderer_config);
+    if (!made)
+    {
+      why = made.error().msg;
+      return std::nullopt;
+    }
+    own = std::move(*made);
   }
+  gl_context_t &context = lent ? *lent : own;
   gl_t gl;
-  if (!context->make_current() || !gl.load(*context, why))
+  if (!context.make_current() || !gl.load(context, why))
   {
     if (why.empty())
       why = "the GL context could not be made current";
@@ -695,7 +814,7 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span
   }
   offscreen_image_t out;
   {
-    pipeline_t pipeline(gl);
+    pipeline_t pipeline(gl, lent != nullptr);
     if (!pipeline.create(why))
       return std::nullopt;
     // Each list is drawn in turn, so the atlas sees each one's dirty rectangle.
@@ -721,3 +840,72 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span
   return out;
 }
 } // namespace vui::ui::detail
+
+namespace vui::ui
+{
+namespace
+{
+// What the shader's float sampler gets from a texture of a GL internal format.
+enum class sample_t : std::uint8_t
+{
+  // Nothing it can read: integers, depth, stencil.
+  none,
+  // Linear light: an sRGB format, which the sampler decodes, or a float one, taken to hold it.
+  linear,
+  // Still sRGB-encoded: every other format, which is what a picture for the screen is drawn into.
+  encoded,
+};
+
+sample_t sample_of(std::uint32_t internal_format) noexcept
+{
+  // GL_R8I to GL_RG32UI, the GL_RGBA32UI to GL_RGB8I block, and GL_RGB10_A2UI.
+  if ((internal_format >= 0x8231 && internal_format <= 0x823C) || (internal_format >= 0x8D70 && internal_format <= 0x8D8F) || internal_format == 0x906F)
+    return sample_t::none;
+  switch (internal_format)
+  {
+  case 0x1901: // GL_STENCIL_INDEX
+  case 0x1902: // GL_DEPTH_COMPONENT
+  case 0x81A5: // GL_DEPTH_COMPONENT16
+  case 0x81A6: // GL_DEPTH_COMPONENT24
+  case 0x81A7: // GL_DEPTH_COMPONENT32
+  case 0x84F9: // GL_DEPTH_STENCIL
+  case 0x88F0: // GL_DEPTH24_STENCIL8
+  case 0x8CAC: // GL_DEPTH_COMPONENT32F
+  case 0x8CAD: // GL_DEPTH32F_STENCIL8
+  case 0x8D48: // GL_STENCIL_INDEX8
+    return sample_t::none;
+  case 0x8C40: // GL_SRGB
+  case 0x8C41: // GL_SRGB8
+  case 0x8C42: // GL_SRGB_ALPHA
+  case 0x8C43: // GL_SRGB8_ALPHA8
+  case 0x8C48: // GL_COMPRESSED_SRGB
+  case 0x8C49: // GL_COMPRESSED_SRGB_ALPHA
+  case 0x822D: // GL_R16F
+  case 0x822E: // GL_R32F
+  case 0x822F: // GL_RG16F
+  case 0x8230: // GL_RG32F
+  case 0x881A: // GL_RGBA16F
+  case 0x881B: // GL_RGB16F
+  case 0x8814: // GL_RGBA32F
+  case 0x8815: // GL_RGB32F
+  case 0x8C3A: // GL_R11F_G11F_B10F
+  case 0x8C3D: // GL_RGB9_E5
+    return sample_t::linear;
+  default:
+    return sample_t::encoded;
+  }
+}
+} // namespace
+
+native_texture_t gl_texture(std::uint32_t name, std::uint32_t internal_format)
+{
+  native_texture_t out;
+  const sample_t sample = sample_of(internal_format);
+  if (!name || sample == sample_t::none)
+    return out;
+  out.api = render_api_t::gl;
+  out.handle = reinterpret_cast<void *>(std::uintptr_t(name));
+  out.encoded = sample == sample_t::encoded;
+  return out;
+}
+} // namespace vui::ui

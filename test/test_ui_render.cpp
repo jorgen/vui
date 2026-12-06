@@ -1867,3 +1867,353 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
     CHECK(matches(pixel(*seen.with_second, x, y), {255, 255, 0, 255}));
   }
 }
+
+// ---- GL: the program's own context, lent (G109), and a texture made in it (G107).
+namespace
+{
+constexpr std::uint32_t gl_rgba8 = 0x8058;
+constexpr std::uint32_t gl_srgb8_alpha8 = 0x8C43;
+constexpr unsigned gl_texture_2d = 0x0DE1;
+constexpr std::array<int, 4> white{255, 255, 255, 255};
+
+// The program's side of a lent context: the entry points a test needs to make a texture and to
+// leave state behind, taken from the context as a program takes its own.
+struct program_gl_t
+{
+  void (*GenTextures)(int, unsigned *) = nullptr;
+  void (*BindTexture)(unsigned, unsigned) = nullptr;
+  void (*TexImage2D)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *) = nullptr;
+  unsigned char (*IsTexture)(unsigned) = nullptr;
+  void (*Enable)(unsigned) = nullptr;
+  void (*ColorMask)(unsigned char, unsigned char, unsigned char, unsigned char) = nullptr;
+  void (*PolygonMode)(unsigned, unsigned) = nullptr;
+  void (*Scissor)(int, int, int, int) = nullptr;
+  void (*CullFace)(unsigned) = nullptr;
+  void (*ActiveTexture)(unsigned) = nullptr;
+  void (*PixelStorei)(unsigned, int) = nullptr;
+  void (*GenBuffers)(int, unsigned *) = nullptr;
+  void (*BindBuffer)(unsigned, unsigned) = nullptr;
+  void (*BufferData)(unsigned, std::intptr_t, const void *, unsigned) = nullptr;
+  void (*GenSamplers)(int, unsigned *) = nullptr;
+  void (*SamplerParameteri)(unsigned, unsigned, int) = nullptr;
+  void (*BindSampler)(unsigned, unsigned) = nullptr;
+
+  explicit program_gl_t(const vui::gl_context_t &context)
+  {
+    const auto get = [&context](auto &fn, const char *name) {
+      fn = context.proc<std::remove_reference_t<decltype(fn)>>(name);
+      REQUIRE_MESSAGE(fn, name);
+    };
+    get(GenTextures, "glGenTextures");
+    get(BindTexture, "glBindTexture");
+    get(TexImage2D, "glTexImage2D");
+    get(IsTexture, "glIsTexture");
+    get(Enable, "glEnable");
+    get(ColorMask, "glColorMask");
+    get(PolygonMode, "glPolygonMode");
+    get(Scissor, "glScissor");
+    get(CullFace, "glCullFace");
+    get(ActiveTexture, "glActiveTexture");
+    get(PixelStorei, "glPixelStorei");
+    get(GenBuffers, "glGenBuffers");
+    get(BindBuffer, "glBindBuffer");
+    get(BufferData, "glBufferData");
+    get(GenSamplers, "glGenSamplers");
+    get(SamplerParameteri, "glSamplerParameteri");
+    get(BindSampler, "glBindSampler");
+  }
+
+  // A 2 by 2 texture of `texels`, its first row first, with the parameters GL gives a new
+  // texture: it has no mipmaps, so it is complete only to a sampler that asks for none.
+  [[nodiscard]] unsigned make_texture(std::uint32_t internal_format, std::span<const std::uint8_t> texels) const
+  {
+    unsigned name = 0;
+    GenTextures(1, &name);
+    BindTexture(gl_texture_2d, name);
+    TexImage2D(gl_texture_2d, 0, int(internal_format), 2, 2, 0, 0x1908, 0x1401, texels.data());
+    BindTexture(gl_texture_2d, 0);
+    return name;
+  }
+  [[nodiscard]] ui::native_texture_t texture(std::uint32_t internal_format, std::span<const std::uint8_t> texels) const
+  {
+    return ui::gl_texture(make_texture(internal_format, texels), internal_format);
+  }
+
+  // Everything a program can leave behind that would lose a quad, the clear, an upload or a
+  // sample: the renderer is to draw the same after this as before it.
+  void leave_state_behind() const
+  {
+    ColorMask(0, 0, 0, 0);
+    PolygonMode(0x0408, 0x1B01); // lines for triangles
+    Enable(0x8C89);              // rasterizer discard
+    Enable(0x0C11);              // scissor test, to one pixel
+    Scissor(0, 0, 1, 1);
+    Enable(0x0B71); // depth test
+    Enable(0x0B90); // stencil test
+    Enable(0x0B44); // cull, both faces
+    CullFace(0x0408);
+    // Uploads read from this buffer, and skip into what is not there.
+    unsigned buffer = 0;
+    GenBuffers(1, &buffer);
+    BindBuffer(0x88EC, buffer);
+    const std::array<std::uint8_t, 16> zeros{};
+    BufferData(0x88EC, std::intptr_t(zeros.size()), zeros.data(), 0x88E4);
+    PixelStorei(0x0CF2, 3);  // row length
+    PixelStorei(0x0CF3, 50); // skip rows
+    PixelStorei(0x0CF4, 50); // skip pixels
+    PixelStorei(0x0CF5, 8);  // alignment
+    // A sampler over both atlases' units that repeats and does not filter.
+    unsigned sampler = 0;
+    GenSamplers(1, &sampler);
+    SamplerParameteri(sampler, 0x2801, 0x2600);
+    SamplerParameteri(sampler, 0x2800, 0x2600);
+    SamplerParameteri(sampler, 0x2802, 0x2901);
+    SamplerParameteri(sampler, 0x2803, 0x2901);
+    BindSampler(0, sampler);
+    BindSampler(1, sampler);
+    ActiveTexture(0x84C0 + 5);
+    // And an error nobody read.
+    Enable(0xFFFF);
+  }
+};
+
+// Runs `body` with a window that is never shown and a GL 4.1 context the test made on it, current,
+// as a program's own is. False, with the reason, where there is none to be had.
+bool with_program_context(std::string &why, const std::function<void(vui::window_t &, vui::gl_context_t &)> &body)
+{
+  vio::event_loop_t loop;
+  bool ran = false;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::string &why, bool &ran, const std::function<void(vui::window_t &, vui::gl_context_t &)> &body) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    if (display)
+    {
+      auto window = vui::window_t::create(*display, {.title = "gl, lent", .size = {64, 64}, .visible = false});
+      if (window)
+      {
+        // What a program asks for, not what the renderer would: a depth and a stencil buffer too.
+        auto context = vui::gl_context_t::create(*window, {.major = 4, .minor = 1});
+        if (context && context->make_current())
+        {
+          body(*window, *context);
+          ran = true;
+        }
+        else
+          why = context ? "the context could not be made current" : context.error().msg;
+      }
+      else
+        why = window.error().msg;
+    }
+    else
+      why = display.error().msg;
+    loop.stop();
+    co_return;
+  }(loop, why, ran, body));
+  return ran;
+}
+
+std::optional<ui::detail::offscreen_image_t> draw_in(vui::window_t &window, const texture_scene_t &scene, vui::gl_context_t *lent)
+{
+  const auto list = scene.list();
+  std::string why;
+  auto image = ui::detail::render_offscreen_gl(window, std::span<const ui::display_list_t>(&list, 1), why, lent);
+  if (!image)
+    FAIL_CHECK("not drawn: " << why);
+  return image;
+}
+} // namespace
+
+TEST_CASE("gl: gl_texture names the texture, and reads from its format how a sample is encoded")
+{
+  const auto plain = ui::gl_texture(7, gl_rgba8);
+  CHECK(plain.api == ui::render_api_t::gl);
+  CHECK(plain.handle == reinterpret_cast<void *>(std::uintptr_t(7)));
+  CHECK(plain.encoded);
+  CHECK(plain.alpha == ui::texture_alpha_t::opaque);
+  CHECK_FALSE(plain.keep);
+  CHECK(ui::gl_texture(7, 0x1908).encoded);               // GL_RGBA, as an unsized format
+  CHECK_FALSE(ui::gl_texture(7, gl_srgb8_alpha8).encoded);
+  CHECK_FALSE(ui::gl_texture(7, 0x881A).encoded);         // GL_RGBA16F
+  CHECK_FALSE(ui::gl_texture(7, 0x8C3A).encoded);         // GL_R11F_G11F_B10F
+  // No name, and what a float sampler cannot read: integers, depth.
+  CHECK_FALSE(ui::gl_texture(0, gl_rgba8));
+  CHECK_FALSE(ui::gl_texture(7, 0x8D7C)); // GL_RGBA8UI
+  CHECK_FALSE(ui::gl_texture(7, 0x8236)); // GL_R32UI
+  CHECK_FALSE(ui::gl_texture(7, 0x906F)); // GL_RGB10_A2UI
+  CHECK_FALSE(ui::gl_texture(7, 0x81A6)); // GL_DEPTH_COMPONENT24
+  CHECK_FALSE(ui::gl_texture(7, 0x88F0)); // GL_DEPTH24_STENCIL8
+}
+
+TEST_CASE("gl: a texture of the program's own shows each texel exactly in the context it lent, and nowhere else")
+{
+  std::string why;
+  const bool ran = with_program_context(why, [](vui::window_t &window, vui::gl_context_t &context) {
+    const program_gl_t gl(context);
+    // The same bytes as a UNORM texture, still sRGB-encoded, and as an sRGB one the sampler decodes.
+    for (const std::uint32_t format : {gl_rgba8, gl_srgb8_alpha8})
+    {
+      CAPTURE(format);
+      texture_scene_t scene;
+      scene.textures.push_back(gl.texture(format, quadrants));
+      CHECK(scene.textures[0].encoded == (format == gl_rgba8));
+      scene.texture(0, 0, 0, 42, 42);
+      const auto image = draw_in(window, scene, &context);
+      if (!image)
+        return;
+      MESSAGE("rendered on " << image->device);
+      CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
+      CHECK(matches(pixel(*image, far_edge, near_edge), top_right));
+      CHECK(matches(pixel(*image, near_edge, far_edge), bottom_left));
+      CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
+
+      // Turned over, as a texture drawn through a framebuffer object is shown: the rows change places.
+      texture_scene_t turned;
+      turned.textures = scene.textures;
+      turned.texture(0, 0, 0, 42, 42, {0, 1, 1, -1});
+      const auto over = draw_in(window, turned, &context);
+      if (!over)
+        return;
+      CHECK(matches(pixel(*over, near_edge, near_edge), bottom_left));
+      CHECK(matches(pixel(*over, far_edge, near_edge), bottom_right));
+      CHECK(matches(pixel(*over, near_edge, far_edge), top_left));
+      CHECK(matches(pixel(*over, far_edge, far_edge), top_right));
+
+      // A context of the renderer's own cannot read a name of the program's: nothing is drawn.
+      const auto elsewhere = draw_in(window, scene, nullptr);
+      if (!elsewhere)
+        return;
+      CHECK(matches(pixel(*elsewhere, near_edge, near_edge), white));
+      CHECK(matches(pixel(*elsewhere, far_edge, far_edge), white));
+      // That context was current, and is gone: the program makes its own current again.
+      REQUIRE(context.make_current().has_value());
+    }
+    // Neither does a lent one draw a name that is no texture, or a texture of another API.
+    texture_scene_t wrong;
+    wrong.textures.push_back(ui::gl_texture(0x7fff0000, gl_rgba8));
+    wrong.textures.push_back(ui::vulkan_texture(gl.make_texture(gl_rgba8, quadrants), 37));
+    wrong.texture(0, 0, 0, 21, 42);
+    wrong.texture(1, 21, 0, 21, 42);
+    const auto nothing = draw_in(window, wrong, &context);
+    if (!nothing)
+      return;
+    CHECK(matches(pixel(*nothing, 10, 20), white));
+    CHECK(matches(pixel(*nothing, 31, 20), white));
+  });
+  if (!ran)
+    MESSAGE("no GL 4.1 here, skipped: " << why);
+}
+
+TEST_CASE("gl: a frame in a lent context is the same whatever state the program left in it")
+{
+  std::string why;
+  const bool ran = with_program_context(why, [](vui::window_t &window, vui::gl_context_t &context) {
+    const program_gl_t gl(context);
+    texture_scene_t scene;
+    scene.size = {84, 42};
+    scene.textures.push_back(gl.texture(gl_rgba8, quadrants));
+    scene.texture(0, 0, 0, 42, 42);
+    scene.shape(47, 5, 32, 32, {0, 0, 1, 1});
+    const auto before = draw_in(window, scene, &context);
+    if (!before)
+      return;
+    CHECK(matches(pixel(*before, near_edge, near_edge), top_left));
+    CHECK(matches(pixel(*before, 63, 21), {0, 0, 255, 255}));
+    CHECK(matches(pixel(*before, 44, 21), white));
+
+    gl.leave_state_behind();
+    const auto after = draw_in(window, scene, &context);
+    if (!after)
+      return;
+    CHECK(after->rgba == before->rgba);
+  });
+  if (!ran)
+    MESSAGE("no GL 4.1 here, skipped: " << why);
+}
+
+// The whole way, as the Vulkan test above: a node in a view, the context lent and the API left
+// open, the window drawn through it, and the same display list read back in the same context
+// between two of the window's frames.
+TEST_CASE("gl: a window draws with the context the program lends, and shows a texture made in it")
+{
+  struct seen_t
+  {
+    std::string skipped;
+    std::vector<std::string> reports;
+    int frames = 0;
+    int named = 0;
+    bool still_a_texture = false;
+    std::optional<ui::detail::offscreen_image_t> image;
+    std::string why;
+    float pixels_per_unit = 1;
+  } seen;
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
+    auto display = vui::display_t::open(loop);
+    REQUIRE(display.has_value());
+    {
+      auto window = vui::window_t::create(*display, {.title = "gl, lent", .size = {240, 160}});
+      REQUIRE(window.has_value());
+      auto context = vui::gl_context_t::create(*window, {.major = 4, .minor = 1});
+      if (!context || !context->make_current())
+      {
+        seen.skipped = context ? "the context could not be made current" : context.error().msg;
+        window->close();
+      }
+      else
+      {
+        const program_gl_t gl(*context);
+        const unsigned name = gl.make_texture(gl_rgba8, quadrants);
+        shows_lent_texture_t root;
+        root.texture = ui::gl_texture(name, gl_rgba8);
+        root.next = root.texture;
+        ui::run_config_t config;
+        config.gl_context = &*context;
+        config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
+        config.on_display_list = [&seen, &window, &context](const ui::display_list_t &list) {
+          if (list.textures.size() != 1)
+            return;
+          ++seen.named;
+          if (seen.named != 2)
+            return;
+          seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
+          seen.image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), seen.why, &*context);
+        };
+        config.on_stats = [&seen](const ui::frame_stats_t &stats) {
+          if (stats.prims > 0)
+            ++seen.frames;
+        };
+        auto running = ui::run(*window, root, std::move(config));
+        co_await wait_long(loop, [&seen] { return seen.frames >= 5; });
+        // The renderer left the context current, and the program's texture as it was.
+        seen.still_a_texture = gl.IsTexture(name) != 0;
+        window->close();
+        co_await std::move(running);
+      }
+    }
+    loop.stop();
+  }(loop, seen));
+  if (!seen.skipped.empty())
+  {
+    MESSAGE("no GL 4.1 for a window here, skipped: " << seen.skipped);
+    return;
+  }
+  REQUIRE(!seen.reports.empty());
+  MESSAGE(seen.reports.front() << ", " << seen.frames << " frames");
+  // Lending selects GL, on Windows and macOS too, where automatic is something else.
+  CHECK(seen.reports.front().starts_with("gl: "));
+  CHECK(seen.reports.front().ends_with("(the program's context)"));
+  CHECK(seen.reports.size() == 1);
+  CHECK(seen.frames >= 5);
+  CHECK(seen.named >= 5);
+  CHECK(seen.still_a_texture);
+  REQUIRE_MESSAGE(seen.image, seen.why);
+  // The texture is 40 by 40 under a box 10 tall: each texel where it alone reaches.
+  const auto at = [&seen](float x, float y) { return std::pair{int(x * seen.pixels_per_unit), int(y * seen.pixels_per_unit)}; };
+  const auto [x0, y0] = at(5, 15);
+  const auto [x1, y1] = at(35, 45);
+  CHECK(matches(pixel(*seen.image, x0, y0), top_left));
+  CHECK(matches(pixel(*seen.image, x1, y0), top_right));
+  CHECK(matches(pixel(*seen.image, x0, y1), bottom_left));
+  CHECK(matches(pixel(*seen.image, x1, y1), bottom_right));
+  const auto [bx, by] = at(20, 5);
+  CHECK(matches(pixel(*seen.image, bx, by), {0, 0, 0, 255}));
+}
