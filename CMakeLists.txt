@@ -65,10 +65,24 @@ else()
     if(VUI_WAYLAND_FOUND AND VUI_WAYLAND_SCANNER AND VUI_WAYLAND_PROTOCOLS)
         set(protocol_dir ${CMAKE_CURRENT_BINARY_DIR}/protocols)
         file(MAKE_DIRECTORY ${protocol_dir})
-        foreach(protocol
-                stable/xdg-shell/xdg-shell.xml
-                unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-                unstable/primary-selection/primary-selection-unstable-v1.xml)
+        set(protocols
+            stable/xdg-shell/xdg-shell.xml
+            unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+            unstable/primary-selection/primary-selection-unstable-v1.xml)
+        # xdg_toplevel_drag_v1 moves a window along with a drag (G111). It is a staging protocol, in
+        # wayland-protocols from 1.34: without it the backend builds as before and carries no window.
+        set(toplevel_drag staging/xdg-toplevel-drag/xdg-toplevel-drag-v1.xml)
+        if(EXISTS ${VUI_WAYLAND_PROTOCOLS}/${toplevel_drag})
+            list(APPEND protocols ${toplevel_drag})
+            list(APPEND VUI_DEFINITIONS VUI_HAVE_XDG_TOPLEVEL_DRAG)
+        endif()
+        # wp_alpha_modifier_v1 draws a window see-through (window_t::set_opacity), from 1.36.
+        set(alpha_modifier staging/alpha-modifier/alpha-modifier-v1.xml)
+        if(EXISTS ${VUI_WAYLAND_PROTOCOLS}/${alpha_modifier})
+            list(APPEND protocols ${alpha_modifier})
+            list(APPEND VUI_DEFINITIONS VUI_HAVE_ALPHA_MODIFIER)
+        endif()
+        foreach(protocol ${protocols})
             get_filename_component(name ${protocol} NAME_WE)
             add_custom_command(
                 OUTPUT ${protocol_dir}/${name}.h ${protocol_dir}/${name}.c
@@ -78,11 +92,19 @@ else()
             list(APPEND VUI_SOURCES ${protocol_dir}/${name}.c)
         endforeach()
         pkg_check_modules(VUI_WAYLAND_SERVER IMPORTED_TARGET wayland-server)
+        # What test/wayland_mock.cpp, a compositor of the tests' own, is written against.
+        set(VUI_WAYLAND_MOCK_HEADERS)
         if(VUI_WAYLAND_SERVER_FOUND)
-            add_custom_command(
-                OUTPUT ${protocol_dir}/xdg-shell-server.h
-                COMMAND ${VUI_WAYLAND_SCANNER} server-header ${VUI_WAYLAND_PROTOCOLS}/stable/xdg-shell/xdg-shell.xml ${protocol_dir}/xdg-shell-server.h
-                DEPENDS ${VUI_WAYLAND_PROTOCOLS}/stable/xdg-shell/xdg-shell.xml)
+            foreach(protocol ${protocols})
+                get_filename_component(name ${protocol} NAME_WE)
+                if(name STREQUAL "xdg-shell" OR name STREQUAL "xdg-toplevel-drag-v1" OR name STREQUAL "alpha-modifier-v1")
+                    add_custom_command(
+                        OUTPUT ${protocol_dir}/${name}-server.h
+                        COMMAND ${VUI_WAYLAND_SCANNER} server-header ${VUI_WAYLAND_PROTOCOLS}/${protocol} ${protocol_dir}/${name}-server.h
+                        DEPENDS ${VUI_WAYLAND_PROTOCOLS}/${protocol})
+                    list(APPEND VUI_WAYLAND_MOCK_HEADERS ${protocol_dir}/${name}-server.h)
+                endif()
+            endforeach()
         endif()
         list(APPEND VUI_SOURCES src/backend_wayland.cpp)
         list(APPEND VUI_LIBRARIES PkgConfig::VUI_WAYLAND)
@@ -199,7 +221,7 @@ if(VUI_SLANGC)
 endif()
 
 if(VUI_BUILD_TESTS AND NOT EMSCRIPTEN)
-    set(VUI_TEST_SOURCES test/test_main.cpp test/test_gui.cpp test/test_ui.cpp test/test_ui_render.cpp test/test_ui_text.cpp test/test_ui_layout.cpp test/test_ui_components.cpp test/test_ui_widgets.cpp test/test_ui_text_widgets.cpp test/test_ui_canvas.cpp test/test_ui_file_dialog.cpp test/test_ui_texture.cpp)
+    set(VUI_TEST_SOURCES test/test_main.cpp test/test_gui.cpp test/test_local_drag.cpp test/test_ui.cpp test/test_ui_render.cpp test/test_ui_text.cpp test/test_ui_layout.cpp test/test_ui_components.cpp test/test_ui_widgets.cpp test/test_ui_text_widgets.cpp test/test_ui_canvas.cpp test/test_ui_file_dialog.cpp test/test_ui_texture.cpp)
     if(WIN32)
         list(APPEND VUI_TEST_SOURCES test/test_win32.cpp test/test_ui_d3d11.cpp test/test_ui_d3d12.cpp)
     elseif(APPLE)
@@ -212,7 +234,7 @@ if(VUI_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_compile_definitions(vui_tests PRIVATE ${VUI_DEFINITIONS})
     target_link_libraries(vui_tests PRIVATE vui_ui)
     if(VUI_WAYLAND_SERVER_FOUND)
-        target_sources(vui_tests PRIVATE test/wayland_mock.cpp ${CMAKE_CURRENT_BINARY_DIR}/protocols/xdg-shell-server.h)
+        target_sources(vui_tests PRIVATE test/wayland_mock.cpp ${VUI_WAYLAND_MOCK_HEADERS})
         target_include_directories(vui_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols)
         target_compile_definitions(vui_tests PRIVATE VUI_HAVE_WAYLAND_MOCK)
         target_link_libraries(vui_tests PRIVATE PkgConfig::VUI_WAYLAND_SERVER)

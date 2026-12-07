@@ -46,6 +46,42 @@ struct started_drag_t
   std::uint32_t actions = 0;
   std::uint32_t serial = 0;
   bool from_the_surface = false;
+  // The window it was started on: windows are numbered in the order they were made.
+  std::size_t origin = 0;
+};
+
+struct options_t
+{
+  // Whether the compositor has xdg_toplevel_drag_manager_v1, which moves a window with a drag.
+  bool toplevel_drag = false;
+  // Whether it has wp_alpha_modifier_v1, which draws a surface see-through.
+  bool alpha_modifier = false;
+};
+
+// What the client did with a window's wp_alpha_modifier_surface_v1.
+struct alpha_t
+{
+  int made = 0;
+  bool alive = false;
+  // The multiplier last set, UINT32_MAX opaque.
+  std::optional<std::uint32_t> multiplier;
+};
+
+// What the client did with xdg_toplevel_drag_v1.
+struct toplevel_drag_t
+{
+  bool created = false;
+  bool for_the_source = false;
+  // The window attached now and where the pointer holds it. A window that is unmapped is let go.
+  std::optional<std::size_t> window;
+  int x = 0;
+  int y = 0;
+  int attaches = 0;
+  bool destroyed = false;
+  // What a compositor answers with a protocol error: destroyed before the source was told
+  // dnd_drop_performed or cancelled, and a window attached while one was.
+  bool destroyed_early = false;
+  bool attached_twice = false;
 };
 
 struct answer_t
@@ -62,14 +98,20 @@ struct answer_t
 class compositor_t
 {
 public:
-  compositor_t();
+  explicit compositor_t(options_t options = {});
   ~compositor_t();
   compositor_t(const compositor_t &) = delete;
   compositor_t &operator=(const compositor_t &) = delete;
 
   [[nodiscard]] bool has_surface();
+  // How many windows are shown: surfaces with a toplevel.
+  [[nodiscard]] std::size_t windows();
+  // The window `window`'s toplevel was given as its parent.
+  [[nodiscard]] std::optional<std::size_t> parent_of(std::size_t window);
 
+  // The pointer enters the window made last, or `window`, and the left button goes down.
   std::uint32_t press(double x, double y);
+  std::uint32_t press_on(std::size_t window, double x, double y);
   void release();
   void pointer_leave();
 
@@ -84,6 +126,9 @@ public:
 
   void offer(std::vector<payload_t> payloads, std::uint32_t source_actions, double x, double y);
   void offer_the_drag(double x, double y);
+  void offer_the_drag_on(std::size_t window, double x, double y);
+  [[nodiscard]] toplevel_drag_t toplevel_drag();
+  [[nodiscard]] alpha_t alpha(std::size_t window);
   void motion(double x, double y);
   void drop();
   void leave();

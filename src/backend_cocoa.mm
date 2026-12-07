@@ -804,6 +804,7 @@ public:
   int set_size(extent_t size) override;
   int set_position(point_t position) override;
   [[nodiscard]] std::expected<point_t, int> position() const override;
+  [[nodiscard]] std::expected<point_t, int> content_position() const override;
   void set_size_limits(extent_t min_size, extent_t max_size) override;
   void set_visible(bool visible) override;
   void set_fullscreen(bool fullscreen) override;
@@ -812,6 +813,7 @@ public:
   void restore() override;
   void focus() override;
   void set_cursor(cursor_t cursor) override;
+  void set_opacity(float opacity) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
@@ -930,6 +932,47 @@ public:
     return (__bridge void *)NSApp;
   }
 
+  // Where the pointer is now (G111). AppKit knows it wherever it is, which a drag among the
+  // program's windows needs once the window the button is held on is the one that moves under it:
+  // where the pointer is in that window then says nothing. AppKit counts up from the bottom of the
+  // first screen, and vui's places count down from its top, as position() has them.
+  [[nodiscard]] std::optional<point_t> pointer_position() const override
+  {
+    NSScreen *primary = [[NSScreen screens] firstObject];
+    if (!primary)
+      return std::nullopt;
+    const NSPoint at = [NSEvent mouseLocation];
+    return point_t{at.x, primary.frame.size.height - at.y};
+  }
+
+  // The window server's own answer, over every program's windows: the top one at the place, and
+  // when that is the window a drag carries, which is on top wherever the pointer goes, the one
+  // below it. A window that is not one of vui's, another program's or a panel of this one, covers
+  // what is under it.
+  [[nodiscard]] std::optional<window_impl_t *> window_at(point_t screen, const window_impl_t *except) const override
+  {
+    NSScreen *primary = [[NSScreen screens] firstObject];
+    if (!primary)
+      return std::nullopt;
+    const NSPoint at = NSMakePoint(screen.x, primary.frame.size.height - screen.y);
+    const auto ours = [this](NSInteger number) -> window_impl_t *
+    {
+      for (auto *each : impl.open_windows)
+      {
+        if (each->open() && [static_cast<cocoa_window_t *>(each->backend.get())->ns_window windowNumber] == number)
+          return each;
+      }
+      return nullptr;
+    };
+    NSInteger number = [NSWindow windowNumberAtPoint:at belowWindowWithWindowNumber:0];
+    window_impl_t *found = number > 0 ? ours(number) : nullptr;
+    if (found && found == except)
+    {
+      number = [NSWindow windowNumberAtPoint:at belowWindowWithWindowNumber:number];
+      found = number > 0 ? ours(number) : nullptr;
+    }
+    return found;
+  }
 
   display_impl_t &impl;
   std::shared_ptr<cocoa_thread_t> thread;
@@ -989,6 +1032,18 @@ int cocoa_window_t::create(const window_config_t &config)
     [ns_window setAcceptsMouseMovedEvents:YES];
     [ns_window setRestorable:NO];
     [ns_window center];
+    // A window that belongs to another (G111) floats, as a palette does on macOS: above the
+    // program's ordinary windows, its owner among them, while the program is the active one, and
+    // out of sight while it is not. It is not made a child window of its owner: AppKit moves a
+    // child whenever its parent moves, and a panel taken out of a window stays where it was put.
+    // It may show beside its owner in a full-screen space, and is no entry in the Window menu.
+    if (window.owner)
+    {
+      [ns_window setLevel:NSFloatingWindowLevel];
+      [ns_window setHidesOnDeactivate:YES];
+      [ns_window setExcludedFromWindowsMenu:YES];
+      [ns_window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenAuxiliary];
+    }
     if (config.transparent)
     {
       [ns_window setOpaque:NO];
@@ -1099,6 +1154,16 @@ std::expected<point_t, int> cocoa_window_t::position() const
   return point_t{frame.origin.x, height - (frame.origin.y + frame.size.height)};
 }
 
+// The frame without its title bar. move_content_to() is the default: the frame's corner, less what
+// lies between it and this.
+std::expected<point_t, int> cocoa_window_t::content_position() const
+{
+  NSScreen *primary = [[NSScreen screens] firstObject];
+  const double height = primary ? primary.frame.size.height : 0;
+  const NSRect content = [ns_window contentRectForFrameRect:[ns_window frame]];
+  return point_t{content.origin.x, height - (content.origin.y + content.size.height)};
+}
+
 void cocoa_window_t::set_size_limits(extent_t min_size, extent_t max_size)
 {
   [ns_window setContentMinSize:NSMakeSize(std::max(0, min_size.width), std::max(0, min_size.height))];
@@ -1155,6 +1220,11 @@ void cocoa_window_t::set_cursor(cursor_t cursor)
   const NSPoint at = [ns_window mouseLocationOutsideOfEventStream];
   if (NSPointInRect([view convertPoint:at fromView:nil], [view bounds]))
     apply_cursor();
+}
+
+void cocoa_window_t::set_opacity(float opacity)
+{
+  [ns_window setAlphaValue:static_cast<CGFloat>(opacity)];
 }
 
 void cocoa_window_t::frame_wanted()

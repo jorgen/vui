@@ -328,6 +328,15 @@ public:
   {
     return std::unexpected(vio::errc::not_supported);
   }
+  // Where the canvas is in the page: the one place a browser gives it, and what a drag among the
+  // page's canvases goes by to tell which of them the pointer is over (G111). It is not a place on
+  // a screen and cannot be changed, so position() stays unanswered.
+  [[nodiscard]] std::expected<point_t, int> content_position() const override
+  {
+    double box[4] = {};
+    vui_web_canvas_box(_id.c_str(), box);
+    return point_t{box[0], box[1]};
+  }
   void set_size_limits(extent_t, extent_t) override
   {
   }
@@ -502,6 +511,11 @@ public:
   [[nodiscard]] void *native_display() const noexcept override
   {
     return nullptr;
+  }
+  // A canvas stays where the page lays it out, so a drag among them carries none along (G111).
+  [[nodiscard]] bool carries_window() const noexcept override
+  {
+    return false;
   }
 
   void forget(web_window_t *window) noexcept

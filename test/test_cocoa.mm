@@ -25,6 +25,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <any>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -769,3 +770,70 @@ TEST_CASE("cocoa: a real drag goes through AppKit's session and drops on a windo
   CHECK(*seen.ended == vui::drop_action_t::copy);
 }
 
+// Owner windows and a drag among the program's own windows (G111). The pointer is the machine's
+// own and stays where it is, so what is checked of the drag is what does not depend on where that
+// is: the carried window comes under it, and the release ends the drag.
+TEST_CASE("cocoa: a window that belongs to another floats, and a drag among the program's windows carries it under the pointer")
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop) -> vio::task_t<void> {
+    auto display = open_cocoa(loop);
+    {
+      auto owner = vui::window_t::create(display, {.title = "owner", .size = {300, 200}});
+      REQUIRE(owner.has_value());
+      auto owned = vui::window_t::create(display, {.title = "owned", .size = {160, 120}, .visible = false, .owner = &*owner});
+      REQUIRE(owned.has_value());
+      co_await owner->frame();
+      NSWindow *owner_window = ns_window_of(*owner);
+      NSWindow *owned_window = ns_window_of(*owned);
+      CHECK([owner_window level] == NSNormalWindowLevel);
+      CHECK([owned_window level] == NSFloatingWindowLevel);
+      CHECK([owned_window hidesOnDeactivate]);
+
+      // The content's place is the frame's below its title bar, and a window is put by either.
+      auto *backend = owner->impl()->backend.get();
+      REQUIRE(backend->move_content_to({200, 300}) == 0);
+      const auto content = backend->content_position();
+      const auto frame = owner->position();
+      REQUIRE((content.has_value() && frame.has_value()));
+      CHECK(*content == vui::point_t{200, 300});
+      CHECK(frame->x == 200);
+      CHECK(frame->y < 300);
+
+      // The window at a place is asked of the window server: with the owner left out, what is
+      // under it is not the owner.
+      auto *screen = display.impl()->backend.get();
+      const auto top = screen->window_at({250, 350}, nullptr);
+      REQUIRE(top.has_value());
+      if ([NSApp isActive])
+        CHECK(*top == owner->impl());
+      const auto below = screen->window_at({250, 350}, owner->impl());
+      REQUIRE(below.has_value());
+      CHECK(*below == nullptr);
+
+      // A press on the owner holds the drag; the window it carries comes under the pointer, held
+      // where it was grabbed; the release ends it, and nobody took the drop.
+      auto ends = owner->subscribe<vui::drag_end_event_t>();
+      vui::drag_data_t data;
+      data.object = 5;
+      CHECK_FALSE(owner->start_local_drag(data, {.carry = &*owned, .grab = {10, 5}}));
+      const NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+      NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(50, 50) modifierFlags:0 timestamp:now windowNumber:[owner_window windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1];
+      [owner_window sendEvent:down];
+      REQUIRE(owner->start_local_drag(data, {.carry = &*owned, .grab = {10, 5}}));
+      const auto held = screen->pointer_position();
+      const auto carried = owned->impl()->backend->content_position();
+      REQUIRE((held.has_value() && carried.has_value()));
+      CHECK(std::abs(carried->x - (held->x - 10)) <= 1.0);
+      // AppKit keeps a title bar from going under the menu bar, so only away from the top.
+      if (held->y > 100)
+        CHECK(std::abs(carried->y - (held->y - 5)) <= 1.0);
+      NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(50, 50) modifierFlags:0 timestamp:now windowNumber:[owner_window windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+      [owner_window sendEvent:up];
+      const auto ended = co_await ends;
+      REQUIRE(ended.has_value());
+      CHECK(ended->action == vui::drop_action_t::none);
+    }
+    loop.stop();
+  }(loop));
+}

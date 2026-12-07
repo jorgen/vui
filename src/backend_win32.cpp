@@ -31,6 +31,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <memory>
@@ -676,6 +677,7 @@ public:
   int set_size(extent_t size) override;
   int set_position(point_t position) override;
   [[nodiscard]] std::expected<point_t, int> position() const override;
+  [[nodiscard]] std::expected<point_t, int> content_position() const override;
   void set_size_limits(extent_t min_size, extent_t max_size) override;
   void set_visible(bool visible) override;
   void set_fullscreen(bool fullscreen) override;
@@ -684,10 +686,15 @@ public:
   void restore() override;
   void focus() override;
   void set_cursor(cursor_t cursor) override;
+  void set_opacity(float opacity) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
   bool start_drag(drag_data_t data, drop_action_t allowed) override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
+  [[nodiscard]] window_impl_t &window() const noexcept
+  {
+    return _window;
+  }
 
   // What the window's drop target hears (G70).
   DWORD drop(drop_phase_t phase, IDataObject *data, DWORD keys, POINTL at, DWORD allowed);
@@ -872,6 +879,18 @@ public:
   {
     return GetModuleHandleW(nullptr);
   }
+
+  [[nodiscard]] std::optional<point_t> pointer_position() const override
+  {
+    POINT at{};
+    if (!GetCursorPos(&at))
+      return std::nullopt;
+    return point_t{static_cast<double>(at.x), static_cast<double>(at.y)};
+  }
+
+  // Windows keeps every top-level window in the order they are drawn, top first, so the first one
+  // shown at the point settles it: one of ours, or another program's over ours (G111).
+  [[nodiscard]] std::optional<window_impl_t *> window_at(point_t screen, const window_impl_t *except) const override;
 
 
   static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -1703,7 +1722,51 @@ win32_window_t::~win32_window_t()
   SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
   if (GetCapture() == handle)
     ReleaseCapture();
+  // Windows destroys a window's owned windows with it. Ours are the program's to close, so they
+  // are let go of first (G111).
+  for (auto *other : _window.display.open_windows)
+  {
+    if (other->owner == &_window && other->open())
+      SetWindowLongPtrW(static_cast<win32_window_t *>(other->backend.get())->handle, GWLP_HWNDPARENT, 0);
+  }
   DestroyWindow(handle);
+}
+
+std::optional<window_impl_t *> win32_display_t::window_at(point_t screen, const window_impl_t *except) const
+{
+  const POINT at{static_cast<LONG>(screen.x), static_cast<LONG>(screen.y)};
+  const DWORD process = GetCurrentProcessId();
+  for (HWND hwnd = GetTopWindow(nullptr); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+  {
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+      continue;
+    // A window the pointer goes through, and one the desktop keeps without showing it (another
+    // virtual desktop's, a suspended app's), cover nothing.
+    if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+      continue;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+      continue;
+    // The frame as it is seen: the rectangle Windows gives a window reaches past it, into the
+    // invisible border it is resized by.
+    RECT rect{};
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof rect)) && !GetWindowRect(hwnd, &rect))
+      continue;
+    if (!PtInRect(&rect, at))
+      continue;
+    DWORD owner_process = 0;
+    GetWindowThreadProcessId(hwnd, &owner_process);
+    wchar_t name[32] = {};
+    if (owner_process != process || !GetClassNameW(hwnd, name, 32) || wcscmp(name, window_class) != 0)
+      return nullptr;
+    auto *window = reinterpret_cast<win32_window_t *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!window)
+      return nullptr;
+    if (&window->window() == except)
+      continue;
+    return &window->window();
+  }
+  return nullptr;
 }
 
 float win32_window_t::scale() const
@@ -1734,13 +1797,18 @@ int win32_window_t::create(const window_config_t &config)
   {
     _style |= WS_POPUP;
   }
-  _ex_style = WS_EX_APPWINDOW;
+  // A window that belongs to another (G111) is an owned one: above its owner, minimized with it,
+  // and with no button of its own in the task bar, which WS_EX_APPWINDOW would force.
+  HWND owner = nullptr;
+  if (_window.owner && _window.owner->open())
+    owner = static_cast<win32_window_t *>(_window.owner->backend.get())->handle;
+  _ex_style = owner ? 0 : WS_EX_APPWINDOW;
   if (config.transparent)
     _ex_style |= WS_EX_NOREDIRECTIONBITMAP;
   RECT rect{0, 0, config.size.width, config.size.height};
   win32_adjust_rect(rect, _style, _ex_style, win32_system_dpi());
   const std::wstring title = widen(config.title);
-  CreateWindowExW(_ex_style, window_class, title.c_str(), _style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+  CreateWindowExW(_ex_style, window_class, title.c_str(), _style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, owner, nullptr, GetModuleHandleW(nullptr), this);
   if (!handle)
     return vio::errc::out_of_memory;
   _frame_theme = config.frame_theme;
@@ -2076,6 +2144,14 @@ std::expected<point_t, int> win32_window_t::position() const
   return point_t{static_cast<double>(rect.left), static_cast<double>(rect.top)};
 }
 
+std::expected<point_t, int> win32_window_t::content_position() const
+{
+  POINT at{0, 0};
+  if (!ClientToScreen(handle, &at))
+    return std::unexpected(vio::errc::io_error);
+  return point_t{static_cast<double>(at.x), static_cast<double>(at.y)};
+}
+
 void win32_window_t::set_size_limits(extent_t min_size, extent_t max_size)
 {
   _min_size = min_size;
@@ -2140,6 +2216,25 @@ void win32_window_t::set_cursor(cursor_t cursor)
   GetCursorPos(&at);
   if (WindowFromPoint(at) == handle)
     SetCursor(cursor == cursor_t::hidden ? nullptr : LoadCursorW(nullptr, cursor_resource(cursor)));
+}
+
+// A layered window costs the compositor a surface of its own, so the style is only there while the
+// window is see-through.
+void win32_window_t::set_opacity(float opacity)
+{
+  const LONG_PTR style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+  if (opacity >= 1.0f)
+  {
+    if (style & WS_EX_LAYERED)
+    {
+      SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
+      SetWindowLongPtrW(handle, GWL_EXSTYLE, style & ~LONG_PTR(WS_EX_LAYERED));
+    }
+    return;
+  }
+  if (!(style & WS_EX_LAYERED))
+    SetWindowLongPtrW(handle, GWL_EXSTYLE, style | WS_EX_LAYERED);
+  SetLayeredWindowAttributes(handle, 0, static_cast<BYTE>(std::lround(opacity * 255.0f)), LWA_ALPHA);
 }
 
 void win32_window_t::frame_wanted()

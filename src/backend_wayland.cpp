@@ -23,6 +23,8 @@ Copyright (c) 2026 Jørgen Lind
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -53,6 +55,19 @@ Copyright (c) 2026 Jørgen Lind
 #include "primary-selection-unstable-v1.h"
 #include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+#include "xdg-toplevel-drag-v1.h"
+#else
+// The installed wayland-protocols is older than the protocol: nothing is ever bound.
+struct xdg_toplevel_drag_manager_v1;
+struct xdg_toplevel_drag_v1;
+#endif
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+#include "alpha-modifier-v1.h"
+#else
+struct wp_alpha_modifier_v1;
+struct wp_alpha_modifier_surface_v1;
+#endif
 
 namespace vui::detail
 {
@@ -62,6 +77,15 @@ constexpr const char *text_mime = "text/plain;charset=utf-8";
 constexpr const char *object_mime = "application/x-vui-object";
 constexpr std::uint32_t drag_version = 3;
 constexpr auto drag_read_wait = std::chrono::milliseconds(500);
+
+// What a drag among the program's own windows offers (G111): a name with the process's number in
+// it, which no other program is looking for. The drag carries nothing another program could read,
+// so none is to take it for something it can accept.
+const std::string &local_mime()
+{
+  static const std::string name = "application/x-vui-local-drag-" + std::to_string(::getpid());
+  return name;
+}
 
 std::uint32_t wayland_actions(drop_action_t actions) noexcept
 {
@@ -267,11 +291,18 @@ public:
   void frame_wanted() override;
   void frame_delivered() override;
   bool start_drag(drag_data_t data, drop_action_t allowed) override;
+  std::optional<bool> start_local_drag(std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab) override;
   void drop_answer_changed() override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
+  void set_opacity(float opacity) override;
   [[nodiscard]] native_window_t native() const override;
 
   void output_scale_changed();
+  // Null while the window is hidden: it has a toplevel only for as long as it is shown.
+  [[nodiscard]] xdg_toplevel *toplevel() const noexcept
+  {
+    return _toplevel;
+  }
 
   window_impl_t &window;
   wl_surface *surface = nullptr;
@@ -304,6 +335,8 @@ private:
   xdg_surface *_xdg_surface = nullptr;
   xdg_toplevel *_toplevel = nullptr;
   zxdg_toplevel_decoration_v1 *_decoration = nullptr;
+  // The surface's wp_alpha_modifier_surface_v1, made the first time the window is see-through.
+  wp_alpha_modifier_surface_v1 *_alpha = nullptr;
   wl_callback *_frame_callback = nullptr;
   frame_clock_t _clock;
   std::vector<wl_output *> _outputs;
@@ -392,8 +425,25 @@ public:
     _watch.reset();
     reads.clear();
     writes.clear();
+    // The display is closing: what is left of a drag goes with the connection. An
+    // xdg_toplevel_drag_v1 goes without the request that may only follow the drag's end, and its
+    // source the same way, since destroying that under an attached window is left undefined.
     if (_out)
-      wl_data_source_destroy(_out->source);
+      _parked.push_back({_out->source, _out->toplevel_drag});
+    for (const auto &parked : _parked)
+    {
+      if (parked.toplevel_drag)
+      {
+        wl_proxy_destroy(reinterpret_cast<wl_proxy *>(parked.toplevel_drag));
+        wl_proxy_destroy(reinterpret_cast<wl_proxy *>(parked.source));
+      }
+      else
+      {
+        wl_data_source_destroy(parked.source);
+      }
+    }
+    destroy_toplevel_drag_manager();
+    destroy_alpha_manager();
     if (_source)
       wl_data_source_destroy(_source);
     for (auto &offer : _offers)
@@ -603,6 +653,13 @@ public:
     return display;
   }
 
+  // A drag moves a window along only where the compositor does it, through xdg_toplevel_drag_v1
+  // (G111): a program can neither see the pointer outside its windows nor place one.
+  [[nodiscard]] bool carries_window() const noexcept override
+  {
+    return _toplevel_drag_manager != nullptr;
+  }
+
   void close() noexcept override
   {
     _portal.reset();
@@ -627,13 +684,22 @@ public:
     std::erase(windows, window);
     if (_in && _in->window == window)
       end_incoming(false);
+    // The compositor lets go of a carried window that is unmapped, and the drag goes on without it.
+    if (_out && _out->carry == window)
+    {
+      _out->carry = nullptr;
+      _out->attached = false;
+    }
     if (_out && _out->origin == window)
     {
       if (_in && _in->own)
         end_incoming(true);
-      wl_data_source_destroy(_out->source);
+      const outgoing_t gone = std::move(*_out);
       _out.reset();
+      dispose(gone);
     }
+    if (_press_window == window)
+      _press_window = nullptr;
     if (_pointer_window == window)
       _pointer_window = nullptr;
     if (_keyboard_window == window)
@@ -732,6 +798,52 @@ public:
     return true;
   }
 
+  // A drag among the program's own windows (G111). Wayland shows a program neither the pointer
+  // outside its windows nor where they are, so the drag is the compositor's: a wl_data_device one,
+  // which comes back to the program's windows as any drag of its own does, with what it was
+  // started with. With xdg_toplevel_drag_v1 the compositor moves `carry` with the pointer as if the
+  // user were moving it, and passes over it when it looks for what the pointer is on. Without, the
+  // drag is a plain one and `carry` stays where it is.
+  bool start_local_drag(wayland_window_t &origin, std::shared_ptr<const drag_data_t> data, wayland_window_t *carry, point_t grab)
+  {
+    if (_out || !_data_device || _data_version < drag_version || _pressed == 0 || _press_window != &origin || !origin.window.left_held)
+      return false;
+    auto &out = _out.emplace();
+    out.origin = &origin;
+    out.local = true;
+    out.allowed = drop_action_t::move;
+    out.data = std::move(data);
+    out.actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    out.source = wl_data_device_manager_create_data_source(_data_manager);
+    wl_data_source_add_listener(out.source, &drag_source_listener, this);
+    wl_data_source_offer(out.source, local_mime().c_str());
+    wl_data_source_set_actions(out.source, out.actions);
+    if (carry && _toplevel_drag_manager)
+    {
+      out.toplevel_drag = get_toplevel_drag(out.source);
+      out.carry = carry;
+      out.grab = grab;
+      attach_carried();
+    }
+    wl_data_device_start_drag(_data_device, out.source, origin.surface, nullptr, _press_serial);
+    return true;
+  }
+
+  // The carried window is handed to the drag once it has a toplevel: at the start, or when a
+  // window that was hidden then is shown. One that is hidden is let go of by the compositor, so it
+  // is handed over again when it is shown again.
+  void role_created(wayland_window_t &window)
+  {
+    if (_out && _out->carry == &window)
+      attach_carried();
+  }
+
+  void role_destroyed(wayland_window_t &window)
+  {
+    if (_out && _out->carry == &window)
+      _out->attached = false;
+  }
+
   void answer_drag(wayland_window_t &window)
   {
     if (!_in || _in->window != &window || !_in->entered)
@@ -754,6 +866,44 @@ public:
     wl_data_offer_accept(in.offer->offer, in.serial, taken ? in.offer->names.front().c_str() : nullptr);
     wl_data_offer_set_actions(in.offer->offer, actions, preferred);
   }
+
+  // wp_alpha_modifier_v1, which draws a surface see-through (window_t::set_opacity), and is not in
+  // every wayland-protocols either. Without it set_opacity does nothing.
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+  void destroy_alpha_manager() noexcept
+  {
+    if (_alpha_manager)
+      wp_alpha_modifier_v1_destroy(_alpha_manager);
+  }
+  wp_alpha_modifier_surface_v1 *get_alpha_surface(wl_surface *surface)
+  {
+    return _alpha_manager ? wp_alpha_modifier_v1_get_surface(_alpha_manager, surface) : nullptr;
+  }
+  static void set_alpha(wp_alpha_modifier_surface_v1 *alpha, float opacity)
+  {
+    const double scaled = std::round(static_cast<double>(opacity) * static_cast<double>(UINT32_MAX));
+    wp_alpha_modifier_surface_v1_set_multiplier(alpha, static_cast<std::uint32_t>(scaled));
+  }
+  static void destroy_alpha_surface(wp_alpha_modifier_surface_v1 *alpha)
+  {
+    if (alpha)
+      wp_alpha_modifier_surface_v1_destroy(alpha);
+  }
+#else
+  void destroy_alpha_manager() noexcept
+  {
+  }
+  wp_alpha_modifier_surface_v1 *get_alpha_surface(wl_surface *)
+  {
+    return nullptr;
+  }
+  static void set_alpha(wp_alpha_modifier_surface_v1 *, float)
+  {
+  }
+  static void destroy_alpha_surface(wp_alpha_modifier_surface_v1 *)
+  {
+  }
+#endif
 
   display_impl_t &impl;
   wl_display *display = nullptr;
@@ -795,7 +945,100 @@ private:
     std::uint32_t actions = 0;
     std::uint32_t action = 0;
     std::optional<drop_action_t> settled;
+    // A drag among the program's own windows (G111), and the window it carries, if any.
+    bool local = false;
+    xdg_toplevel_drag_v1 *toplevel_drag = nullptr;
+    wayland_window_t *carry = nullptr;
+    point_t grab;
+    bool attached = false;
   };
+
+  // A drag that vui is done with before the compositor has said how it ended: the window it was
+  // started on closed, or the compositor never took it up. xdg_toplevel_drag_v1 may only be
+  // destroyed after its data source heard dnd_drop_performed or cancelled, and what destroying the
+  // source under an attached window does is left undefined, so both are kept until that word
+  // comes, or until the display closes if it never does.
+  struct parked_t
+  {
+    wl_data_source *source = nullptr;
+    xdg_toplevel_drag_v1 *toplevel_drag = nullptr;
+  };
+
+  void dispose(const outgoing_t &out)
+  {
+    if (out.toplevel_drag)
+      _parked.push_back({out.source, out.toplevel_drag});
+    else
+      wl_data_source_destroy(out.source);
+  }
+
+  parked_t *parked_of(wl_data_source *source) noexcept
+  {
+    for (auto &parked : _parked)
+    {
+      if (parked.source == source)
+        return &parked;
+    }
+    return nullptr;
+  }
+
+  void attach_carried()
+  {
+    auto &out = *_out;
+    if (!out.toplevel_drag || !out.carry || out.attached || !out.carry->toplevel())
+      return;
+    attach_toplevel(out.toplevel_drag, out.carry->toplevel(), out.grab);
+    out.attached = true;
+  }
+
+  // The four requests of xdg-toplevel-drag-v1, which is not in every wayland-protocols.
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+  void bind_toplevel_drag_manager(wl_registry *registry, std::uint32_t name)
+  {
+    // VUI_WAYLAND_TOPLEVEL_DRAG=0 leaves it alone, for a compositor that does it badly and for
+    // trying the drag that carries nothing.
+    const char *wanted = std::getenv("VUI_WAYLAND_TOPLEVEL_DRAG");
+    if (wanted && std::string_view(wanted) == "0")
+      return;
+    _toplevel_drag_manager = static_cast<xdg_toplevel_drag_manager_v1 *>(wl_registry_bind(registry, name, &xdg_toplevel_drag_manager_v1_interface, 1));
+  }
+  void destroy_toplevel_drag_manager() noexcept
+  {
+    if (_toplevel_drag_manager)
+      xdg_toplevel_drag_manager_v1_destroy(_toplevel_drag_manager);
+  }
+  xdg_toplevel_drag_v1 *get_toplevel_drag(wl_data_source *source)
+  {
+    return xdg_toplevel_drag_manager_v1_get_xdg_toplevel_drag(_toplevel_drag_manager, source);
+  }
+  // The offset is where the pointer holds the window, from the corner of its geometry, which is
+  // its content: vui sets no other. KWin counts it from the corner of the frame it draws around a
+  // decorated window instead, so there the content hangs lower by the title bar, whose height no
+  // program is told. A window without decoration hangs where it is held.
+  static void attach_toplevel(xdg_toplevel_drag_v1 *drag, xdg_toplevel *toplevel, point_t grab)
+  {
+    xdg_toplevel_drag_v1_attach(drag, toplevel, static_cast<std::int32_t>(std::lround(grab.x)), static_cast<std::int32_t>(std::lround(grab.y)));
+  }
+  static void destroy_toplevel_drag(xdg_toplevel_drag_v1 *drag)
+  {
+    if (drag)
+      xdg_toplevel_drag_v1_destroy(drag);
+  }
+#else
+  void destroy_toplevel_drag_manager() noexcept
+  {
+  }
+  xdg_toplevel_drag_v1 *get_toplevel_drag(wl_data_source *)
+  {
+    return nullptr;
+  }
+  static void attach_toplevel(xdg_toplevel_drag_v1 *, xdg_toplevel *, point_t)
+  {
+  }
+  static void destroy_toplevel_drag(xdg_toplevel_drag_v1 *)
+  {
+  }
+#endif
 
   offer_t *offer_of(wl_data_offer *offer) noexcept
   {
@@ -881,6 +1124,7 @@ private:
       in.window->window.on_input(drop_event_t{drop_phase_t::leave, in.position, _modifiers, in.allowed, in.data, drop_action_t::none});
   }
 
+  // The source was told the drag is over: cancelled, or dropped and done with.
   void end_drag(drop_action_t action)
   {
     if (_in && _in->own)
@@ -888,6 +1132,7 @@ private:
     const outgoing_t out = std::move(*_out);
     _out.reset();
     _pressed = 0;
+    destroy_toplevel_drag(out.toplevel_drag);
     wl_data_source_destroy(out.source);
     out.origin->window.on_input(drag_end_event_t{action});
     out.origin->window.on_input(pointer_button_event_t{button_t::left, false, _pointer_position, _modifiers});
@@ -939,6 +1184,18 @@ private:
       self->_primary_manager = static_cast<zwp_primary_selection_device_manager_v1 *>(wl_registry_bind(registry, name, &zwp_primary_selection_device_manager_v1_interface, 1));
       self->create_primary_device();
     }
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+    else if (kind == xdg_toplevel_drag_manager_v1_interface.name)
+    {
+      self->bind_toplevel_drag_manager(registry, name);
+    }
+#endif
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+    else if (kind == wp_alpha_modifier_v1_interface.name)
+    {
+      self->_alpha_manager = static_cast<wp_alpha_modifier_v1 *>(wl_registry_bind(registry, name, &wp_alpha_modifier_v1_interface, 1));
+    }
+#endif
   }
 
   static void on_global_remove(void *data, wl_registry *, std::uint32_t name)
@@ -1069,7 +1326,7 @@ private:
         self->end_incoming(true);
       const outgoing_t refused = std::move(*self->_out);
       self->_out.reset();
-      wl_data_source_destroy(refused.source);
+      self->dispose(refused);
       refused.origin->window.on_input(drag_end_event_t{drop_action_t::none});
     }
     if (!self->_pointer_window)
@@ -1244,7 +1501,14 @@ private:
       self->end_incoming(true);
     auto *entry = self->offer_of(offer);
     auto *window = self->find(surface);
-    if (!entry || !window || self->_data_version < drag_version)
+    // A local drag that is not `_out` is one whose window closed, kept only until the compositor
+    // ends it: no window hears of it.
+    const bool nobodys = entry && !self->_out && std::find(entry->names.begin(), entry->names.end(), local_mime()) != entry->names.end();
+    // The window a drag carries is no target of it. The compositor passes over it, but KWin takes
+    // a drag to be over the surface it began on until the pointer first moves, and a window that
+    // drags itself is that surface.
+    const bool carried = window && self->_out && self->_out->attached && self->_out->carry == window;
+    if (!entry || !window || nobodys || carried || self->_data_version < drag_version)
     {
       self->release(entry);
       return;
@@ -1458,15 +1722,39 @@ private:
     auto *self = static_cast<wayland_display_t *>(data);
     if (self->_out && self->_out->source == source)
       self->end_drag(drop_action_t::none);
+    else
+      self->parked_ended(source, true);
   }
-  static void on_drag_dropped(void *, wl_data_source *)
+  // The button was let go over something that takes the drop: the carried window is where it
+  // stays, and the object that carried it has done its work.
+  static void on_drag_dropped(void *data, wl_data_source *source)
   {
+    auto *self = static_cast<wayland_display_t *>(data);
+    if (self->_out && self->_out->source == source)
+      destroy_toplevel_drag(std::exchange(self->_out->toplevel_drag, nullptr));
+    else
+      self->parked_ended(source, false);
   }
   static void on_drag_finished(void *data, wl_data_source *source)
   {
     auto *self = static_cast<wayland_display_t *>(data);
     if (self->_out && self->_out->source == source)
       self->end_drag(self->_out->settled ? *self->_out->settled : actions_of(self->_out->action) & self->_out->allowed);
+    else
+      self->parked_ended(source, true);
+  }
+  // The compositor's word on a parked drag: after it the carrying object may go, and once the drag
+  // is over altogether the source goes too.
+  void parked_ended(wl_data_source *source, bool over)
+  {
+    auto *parked = parked_of(source);
+    if (!parked)
+      return;
+    destroy_toplevel_drag(std::exchange(parked->toplevel_drag, nullptr));
+    if (!over)
+      return;
+    wl_data_source_destroy(source);
+    std::erase_if(_parked, [source](const parked_t &each) { return each.source == source; });
   }
   static void on_drag_action(void *data, wl_data_source *source, std::uint32_t action)
   {
@@ -1475,7 +1763,10 @@ private:
       return;
     self->_out->action = action;
     const bool linking = self->_in && self->_in->own && self->_in->linking;
-    if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
+    // Letting go of a local drag over nothing is no mistake: what it carries stays there.
+    if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE && self->_out->local)
+      self->show_cursor({"left_ptr", "default"});
+    else if (action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE)
       self->show_cursor({"no-drop", "dnd-no-drop", "not-allowed"});
     else if (linking)
       self->show_cursor({"alias", "dnd-link", "link"});
@@ -1512,6 +1803,9 @@ private:
   offer_t *_selection = nullptr;
   std::optional<incoming_t> _in;
   std::optional<outgoing_t> _out;
+  std::vector<parked_t> _parked;
+  xdg_toplevel_drag_manager_v1 *_toplevel_drag_manager = nullptr;
+  wp_alpha_modifier_v1 *_alpha_manager = nullptr;
   wayland_window_t *_press_window = nullptr;
   std::uint64_t _drag_generation = 0;
   std::uint32_t _data_version = 0;
@@ -1681,6 +1975,7 @@ wayland_window_t::~wayland_window_t()
   if (_frame_callback)
     wl_callback_destroy(_frame_callback);
   destroy_role();
+  wayland_display_t::destroy_alpha_surface(_alpha);
   if (surface)
     wl_surface_destroy(surface);
   wl_display_flush(_display.display);
@@ -1732,6 +2027,21 @@ void wayland_window_t::create_role()
   }
   if (_fullscreen)
     xdg_toplevel_set_fullscreen(_toplevel, nullptr);
+  // A window that belongs to another (G111) is its child to the compositor, which keeps it above
+  // its parent and gives it no place of its own among the windows it lists. The tie is to the
+  // parent's toplevel, so it is made from whichever of the two is shown last.
+  const auto same_display = [this](const window_impl_t *other) { return other && other->open() && &other->display == &window.display; };
+  if (same_display(window.owner))
+  {
+    if (auto *parent = static_cast<wayland_window_t *>(window.owner->backend.get())->_toplevel)
+      xdg_toplevel_set_parent(_toplevel, parent);
+  }
+  for (auto *other : _display.windows)
+  {
+    if (other->_toplevel && other->window.owner == &window)
+      xdg_toplevel_set_parent(other->_toplevel, _toplevel);
+  }
+  _display.role_created(*this);
   _configured = false;
   _shown = true;
   wl_surface_commit(surface);
@@ -1739,6 +2049,8 @@ void wayland_window_t::create_role()
 
 void wayland_window_t::destroy_role()
 {
+  if (_toplevel)
+    _display.role_destroyed(*this);
   if (_decoration)
     zxdg_toplevel_decoration_v1_destroy(_decoration);
   if (_toplevel)
@@ -1872,9 +2184,28 @@ bool wayland_window_t::start_drag(drag_data_t data, drop_action_t allowed)
   return _display.start_drag(*this, std::move(data), allowed);
 }
 
+std::optional<bool> wayland_window_t::start_local_drag(std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab)
+{
+  const bool ours = carry && carry->open() && &carry->display == &window.display;
+  return _display.start_local_drag(*this, std::move(data), ours ? static_cast<wayland_window_t *>(carry->backend.get()) : nullptr, grab);
+}
+
 void wayland_window_t::drop_answer_changed()
 {
   _display.answer_drag(*this);
+}
+
+// The multiplier is the surface's state, so it outlasts the window being hidden, and takes effect at
+// the next commit. That is left to the frame it asks for: a commit of our own could carry an
+// acknowledged configure or a new buffer scale ahead of the buffer drawn for them.
+void wayland_window_t::set_opacity(float opacity)
+{
+  if (!_alpha)
+    _alpha = _display.get_alpha_surface(surface);
+  if (!_alpha)
+    return;
+  wayland_display_t::set_alpha(_alpha, opacity);
+  window.on_damage();
 }
 
 void wayland_window_t::frame_delivered()

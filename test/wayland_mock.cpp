@@ -42,6 +42,12 @@ Copyright (c) 2026 Jørgen Lind
 #include <wayland-server.h>
 
 #include "xdg-shell-server.h"
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+#include "xdg-toplevel-drag-v1-server.h"
+#endif
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+#include "alpha-modifier-v1-server.h"
+#endif
 
 namespace wayland_mock
 {
@@ -88,6 +94,18 @@ wl_resource *make(wl_client *client, const wl_interface *interface, std::uint32_
   wl_resource_set_implementation(resource, implementation, data, destroyed);
   return resource;
 }
+
+// A surface and what was made of it. Entries stay when the surface goes, so a window keeps its
+// number.
+struct window_t
+{
+  wl_resource *surface = nullptr;
+  wl_resource *shell_surface = nullptr;
+  wl_resource *toplevel = nullptr;
+  wl_resource *parent = nullptr;
+  wl_resource *alpha_surface = nullptr;
+  alpha_t alpha;
+};
 } // namespace
 
 struct compositor_t::state_t
@@ -102,7 +120,22 @@ struct compositor_t::state_t
   std::deque<std::function<void()>> commands;
   std::optional<std::string> asked;
 
+  std::vector<window_t> windows;
+  toplevel_drag_t toplevel_drag;
+  bool source_ended = false;
+
+  std::optional<std::size_t> window_of(wl_resource *window_t::*member, wl_resource *resource) const
+  {
+    for (std::size_t i = 0; resource && i < windows.size(); ++i)
+    {
+      if (windows[i].*member == resource)
+        return i;
+    }
+    return std::nullopt;
+  }
+
   wl_resource *surface = nullptr;
+  wl_resource *entered = nullptr;
   wl_resource *pointer = nullptr;
   wl_resource *device = nullptr;
   wl_resource *source = nullptr;
@@ -174,15 +207,33 @@ struct compositor_t::state_t
       [](wl_client *client, wl_resource *resource, std::uint32_t id) {
         auto *self = of(resource);
         self->surface = make(client, &wl_surface_interface, static_cast<std::uint32_t>(wl_resource_get_version(resource)), id, &surface_requests, self, [](wl_resource *gone) {
-          if (of(gone)->surface == gone)
-            of(gone)->surface = nullptr;
+          auto *self = of(gone);
+          if (self->entered == gone)
+            self->entered = nullptr;
+          if (const auto window = self->window_of(&window_t::surface, gone))
+            self->windows[*window].surface = nullptr;
+          if (self->surface != gone)
+            return;
+          // What goes to "the surface" goes to the one made last of those that are left.
+          self->surface = nullptr;
+          for (const auto &window : self->windows)
+          {
+            if (window.surface)
+              self->surface = window.surface;
+          }
         });
+        self->windows.push_back({self->surface});
       },
     .create_region = [](wl_client *client, wl_resource *resource, std::uint32_t id) { make(client, &wl_region_interface, 1, id, &region, of(resource)); }};
 
   static constexpr struct xdg_toplevel_interface toplevel{
     .destroy = &destroy_resource,
-    .set_parent = [](wl_client *, wl_resource *, wl_resource *) {},
+    .set_parent =
+      [](wl_client *, wl_resource *resource, wl_resource *parent) {
+        auto *self = of(resource);
+        if (const auto window = self->window_of(&window_t::toplevel, resource))
+          self->windows[*window].parent = parent;
+      },
     .set_title = [](wl_client *, wl_resource *, const char *) {},
     .set_app_id = [](wl_client *, wl_resource *, const char *) {},
     .show_window_menu = [](wl_client *, wl_resource *, wl_resource *, std::uint32_t, std::int32_t, std::int32_t) {},
@@ -201,7 +252,19 @@ struct compositor_t::state_t
     .get_toplevel =
       [](wl_client *client, wl_resource *resource, std::uint32_t id) {
         auto *self = of(resource);
-        wl_resource *made = make(client, &xdg_toplevel_interface, 1, id, &toplevel, self);
+        wl_resource *made = make(client, &xdg_toplevel_interface, 1, id, &toplevel, self, [](wl_resource *gone) {
+          auto *self = of(gone);
+          const auto window = self->window_of(&window_t::toplevel, gone);
+          if (!window)
+            return;
+          self->windows[*window].toplevel = nullptr;
+          self->windows[*window].parent = nullptr;
+          // A window that is unmapped is no longer attached to the drag.
+          if (self->toplevel_drag.window == window)
+            self->toplevel_drag.window.reset();
+        });
+        if (const auto window = self->window_of(&window_t::shell_surface, resource))
+          self->windows[*window].toplevel = made;
         wl_array states;
         wl_array_init(&states);
         xdg_toplevel_send_configure(made, 0, 0, &states);
@@ -215,7 +278,16 @@ struct compositor_t::state_t
   static constexpr struct xdg_wm_base_interface shell{
     .destroy = &destroy_resource,
     .create_positioner = [](wl_client *client, wl_resource *, std::uint32_t id) { wl_resource_create(client, &xdg_positioner_interface, 1, id); },
-    .get_xdg_surface = [](wl_client *client, wl_resource *resource, std::uint32_t id, wl_resource *) { make(client, &xdg_surface_interface, 1, id, &shell_surface, of(resource)); },
+    .get_xdg_surface =
+      [](wl_client *client, wl_resource *resource, std::uint32_t id, wl_resource *surface) {
+        auto *self = of(resource);
+        wl_resource *made = make(client, &xdg_surface_interface, 1, id, &shell_surface, self, [](wl_resource *gone) {
+          if (const auto window = of(gone)->window_of(&window_t::shell_surface, gone))
+            of(gone)->windows[*window].shell_surface = nullptr;
+        });
+        if (const auto window = self->window_of(&window_t::surface, surface))
+          self->windows[*window].shell_surface = made;
+      },
     .pong = [](wl_client *, wl_resource *, std::uint32_t) {}};
 
   static constexpr struct wl_pointer_interface pointer_requests{.set_cursor = [](wl_client *, wl_resource *, std::uint32_t, wl_resource *, std::int32_t, std::int32_t) {}, .release = &destroy_resource};
@@ -239,7 +311,8 @@ struct compositor_t::state_t
     .start_drag =
       [](wl_client *, wl_resource *resource, wl_resource *source, wl_resource *origin, wl_resource *, std::uint32_t serial) {
         auto *self = of(resource);
-        self->started = started_drag_t{self->source_names, self->source_actions, serial, source == self->source && origin == self->surface};
+        const auto window = self->window_of(&window_t::surface, origin);
+        self->started = started_drag_t{self->source_names, self->source_actions, serial, source == self->source && window.has_value(), window.value_or(0)};
       },
     .set_selection = [](wl_client *, wl_resource *, wl_resource *, std::uint32_t) {},
     .release = &destroy_resource};
@@ -250,6 +323,7 @@ struct compositor_t::state_t
         auto *self = of(resource);
         self->source_names.clear();
         self->source_actions = 0;
+        self->source_ended = false;
         self->source = make(client, &wl_data_source_interface, static_cast<std::uint32_t>(wl_resource_get_version(resource)), id, &source_requests, self, [](wl_resource *gone) {
           if (of(gone)->source == gone)
             of(gone)->source = nullptr;
@@ -305,6 +379,78 @@ struct compositor_t::state_t
         self->choose_action();
       }};
 
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+  static constexpr struct xdg_toplevel_drag_v1_interface toplevel_drag_requests{
+    .destroy =
+      [](wl_client *, wl_resource *resource) {
+        auto *self = of(resource);
+        self->toplevel_drag.destroyed = true;
+        if (!self->source_ended)
+          self->toplevel_drag.destroyed_early = true;
+        wl_resource_destroy(resource);
+      },
+    .attach =
+      [](wl_client *, wl_resource *resource, wl_resource *toplevel, std::int32_t x, std::int32_t y) {
+        auto *self = of(resource);
+        auto &drag = self->toplevel_drag;
+        ++drag.attaches;
+        if (drag.window)
+          drag.attached_twice = true;
+        drag.window = self->window_of(&window_t::toplevel, toplevel);
+        drag.x = x;
+        drag.y = y;
+      }};
+
+  static constexpr struct xdg_toplevel_drag_manager_v1_interface toplevel_drag_manager{
+    .destroy = &destroy_resource,
+    .get_xdg_toplevel_drag =
+      [](wl_client *client, wl_resource *resource, std::uint32_t id, wl_resource *source) {
+        auto *self = of(resource);
+        self->toplevel_drag = {};
+        self->toplevel_drag.created = true;
+        self->toplevel_drag.for_the_source = source == self->source;
+        make(client, &xdg_toplevel_drag_v1_interface, 1, id, &toplevel_drag_requests, self);
+      }};
+#endif
+
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+  static constexpr struct wp_alpha_modifier_surface_v1_interface alpha_surface_requests{
+    .destroy = &destroy_resource,
+    .set_multiplier =
+      [](wl_client *, wl_resource *resource, std::uint32_t factor) {
+        auto *self = of(resource);
+        if (const auto window = self->window_of(&window_t::alpha_surface, resource))
+          self->windows[*window].alpha.multiplier = factor;
+      }};
+
+  static constexpr struct wp_alpha_modifier_v1_interface alpha_modifier{
+    .destroy = &destroy_resource,
+    .get_surface =
+      [](wl_client *client, wl_resource *resource, std::uint32_t id, wl_resource *surface) {
+        auto *self = of(resource);
+        const auto window = self->window_of(&window_t::surface, surface);
+        if (window && self->windows[*window].alpha_surface)
+        {
+          wl_resource_post_error(resource, WP_ALPHA_MODIFIER_V1_ERROR_ALREADY_CONSTRUCTED, "the surface has one");
+          return;
+        }
+        wl_resource *made = make(client, &wp_alpha_modifier_surface_v1_interface, 1, id, &alpha_surface_requests, self, [](wl_resource *gone) {
+          auto *self = of(gone);
+          if (const auto window = self->window_of(&window_t::alpha_surface, gone))
+          {
+            self->windows[*window].alpha_surface = nullptr;
+            self->windows[*window].alpha.alive = false;
+          }
+        });
+        if (!window)
+          return;
+        auto &entry = self->windows[*window];
+        entry.alpha_surface = made;
+        ++entry.alpha.made;
+        entry.alpha.alive = true;
+      }};
+#endif
+
   template <typename Implementation>
   void global(const wl_interface *interface, int version, const Implementation *implementation, void (*bound)(state_t &, wl_resource *) = nullptr)
   {
@@ -327,7 +473,7 @@ struct compositor_t::state_t
 
   std::vector<std::unique_ptr<void, void (*)(void *)>> globals;
 
-  void send_offer(std::vector<std::string> names, double x, double y)
+  void send_offer(std::vector<std::string> names, double x, double y, wl_resource *target = nullptr)
   {
     answer = {};
     offer = make(client, &wl_data_offer_interface, 3, 0, &offer_requests, this, [](wl_resource *gone) {
@@ -341,11 +487,20 @@ struct compositor_t::state_t
     for (const auto &name : names)
       wl_data_offer_send_offer(offer, name.c_str());
     wl_data_offer_send_source_actions(offer, offered_actions);
-    wl_data_device_send_enter(device, wl_display_next_serial(display), surface, wl_fixed_from_double(x), wl_fixed_from_double(y), offer);
+    wl_data_device_send_enter(device, wl_display_next_serial(display), target ? target : surface, wl_fixed_from_double(x), wl_fixed_from_double(y), offer);
+  }
+
+  std::uint32_t press(wl_resource *on, double x, double y)
+  {
+    entered = on;
+    wl_pointer_send_enter(pointer, wl_display_next_serial(display), on, wl_fixed_from_double(x), wl_fixed_from_double(y));
+    const std::uint32_t serial = wl_display_next_serial(display);
+    wl_pointer_send_button(pointer, serial, 0, left_button, WL_POINTER_BUTTON_STATE_PRESSED);
+    return serial;
   }
 };
 
-compositor_t::compositor_t()
+compositor_t::compositor_t(options_t options)
   : _state(std::make_unique<state_t>())
 {
   auto &state = *_state;
@@ -361,6 +516,15 @@ compositor_t::compositor_t()
   state.global(&xdg_wm_base_interface, 1, &state_t::shell);
   state.global(&wl_seat_interface, 1, &state_t::seat, [](state_t &, wl_resource *resource) { wl_seat_send_capabilities(resource, WL_SEAT_CAPABILITY_POINTER); });
   state.global(&wl_data_device_manager_interface, 3, &state_t::manager);
+#if defined(VUI_HAVE_XDG_TOPLEVEL_DRAG)
+  if (options.toplevel_drag)
+    state.global(&xdg_toplevel_drag_manager_v1_interface, 1, &state_t::toplevel_drag_manager);
+#endif
+#if defined(VUI_HAVE_ALPHA_MODIFIER)
+  if (options.alpha_modifier)
+    state.global(&wp_alpha_modifier_v1_interface, 1, &state_t::alpha_modifier);
+#endif
+  (void)options;
   state.client = wl_client_create(state.display, sockets[0]);
   state.thread = std::thread([&state] { wl_display_run(state.display); });
 }
@@ -384,15 +548,24 @@ bool compositor_t::has_surface()
   return _state->run([this] { return _state->surface != nullptr && _state->pointer != nullptr && _state->device != nullptr; });
 }
 
+std::size_t compositor_t::windows()
+{
+  return _state->run([this] { return static_cast<std::size_t>(std::count_if(_state->windows.begin(), _state->windows.end(), [](const auto &window) { return window.toplevel != nullptr; })); });
+}
+
+std::optional<std::size_t> compositor_t::parent_of(std::size_t window)
+{
+  return _state->run([this, window] { return window < _state->windows.size() ? _state->window_of(&window_t::toplevel, _state->windows[window].parent) : std::nullopt; });
+}
+
 std::uint32_t compositor_t::press(double x, double y)
 {
-  return _state->run([this, x, y] {
-    auto &state = *_state;
-    wl_pointer_send_enter(state.pointer, wl_display_next_serial(state.display), state.surface, wl_fixed_from_double(x), wl_fixed_from_double(y));
-    const std::uint32_t serial = wl_display_next_serial(state.display);
-    wl_pointer_send_button(state.pointer, serial, 0, left_button, WL_POINTER_BUTTON_STATE_PRESSED);
-    return serial;
-  });
+  return _state->run([this, x, y] { return _state->press(_state->surface, x, y); });
+}
+
+std::uint32_t compositor_t::press_on(std::size_t window, double x, double y)
+{
+  return _state->run([this, window, x, y] { return _state->press(_state->windows.at(window).surface, x, y); });
 }
 
 void compositor_t::release()
@@ -402,7 +575,7 @@ void compositor_t::release()
 
 void compositor_t::pointer_leave()
 {
-  _state->run([this] { wl_pointer_send_leave(_state->pointer, wl_display_next_serial(_state->display), _state->surface); });
+  _state->run([this] { wl_pointer_send_leave(_state->pointer, wl_display_next_serial(_state->display), _state->entered ? _state->entered : _state->surface); });
 }
 
 std::optional<started_drag_t> compositor_t::started_drag()
@@ -446,7 +619,10 @@ void compositor_t::source_action(std::uint32_t action)
 
 void compositor_t::source_dropped()
 {
-  _state->run([this] { wl_data_source_send_dnd_drop_performed(_state->source); });
+  _state->run([this] {
+    _state->source_ended = true;
+    wl_data_source_send_dnd_drop_performed(_state->source);
+  });
 }
 
 void compositor_t::source_finished()
@@ -456,7 +632,10 @@ void compositor_t::source_finished()
 
 void compositor_t::source_cancelled()
 {
-  _state->run([this] { wl_data_source_send_cancelled(_state->source); });
+  _state->run([this] {
+    _state->source_ended = true;
+    wl_data_source_send_cancelled(_state->source);
+  });
 }
 
 void compositor_t::offer(std::vector<payload_t> payloads, std::uint32_t source_actions, double x, double y)
@@ -482,6 +661,27 @@ void compositor_t::offer_the_drag(double x, double y)
     state.own = true;
     state.send_offer(state.source_names, x, y);
   });
+}
+
+void compositor_t::offer_the_drag_on(std::size_t window, double x, double y)
+{
+  _state->run([this, window, x, y] {
+    auto &state = *_state;
+    state.payloads.clear();
+    state.offered_actions = state.source_actions;
+    state.own = true;
+    state.send_offer(state.source_names, x, y, state.windows.at(window).surface);
+  });
+}
+
+toplevel_drag_t compositor_t::toplevel_drag()
+{
+  return _state->run([this] { return _state->toplevel_drag; });
+}
+
+alpha_t compositor_t::alpha(std::size_t window)
+{
+  return _state->run([this, window] { return window < _state->windows.size() ? _state->windows[window].alpha : alpha_t{}; });
 }
 
 void compositor_t::motion(double x, double y)

@@ -23,6 +23,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -244,6 +245,17 @@ public:
   int set_size(extent_t size) override;
   int set_position(point_t position) override;
   [[nodiscard]] std::expected<point_t, int> position() const override;
+  [[nodiscard]] std::expected<point_t, int> content_position() const override;
+  int move_content_to(point_t screen) override;
+  [[nodiscard]] window_impl_t &window() const noexcept
+  {
+    return _window;
+  }
+  // The window's ancestor that is a child of the root: itself, or the frame a window manager put
+  // it in. It is what the server's stacking order of the root's children names.
+  [[nodiscard]] Window toplevel() const;
+  // Whether the window is shown and its content is at this place on the screen.
+  [[nodiscard]] bool content_has(point_t screen) const;
   void set_size_limits(extent_t min_size, extent_t max_size) override;
   void set_visible(bool visible) override;
   void set_fullscreen(bool fullscreen) override;
@@ -252,6 +264,7 @@ public:
   void restore() override;
   void focus() override;
   void set_cursor(cursor_t cursor) override;
+  void set_opacity(float opacity) override;
   void frame_wanted() override;
   [[nodiscard]] native_window_t native() const override;
   void open_file_dialog(std::shared_ptr<file_dialog_request_t> request) override;
@@ -287,6 +300,7 @@ private:
 
   void send_state(long action, Atom first, Atom second);
   void apply_size_hints();
+  int place(point_t at, bool content);
   void key(XKeyEvent &event, bool pressed);
   void client_message(XClientMessageEvent &message);
   void drag_entered(const long *l);
@@ -317,6 +331,18 @@ private:
   bool _resizable = true;
   bool _fullscreen = false;
   bool _mapped = false;
+  // Where the content is on the root, kept from the events that tell it so that a drag need not
+  // ask the server on every move, and asked for once when an event left it unknown (G111).
+  mutable point_t _origin;
+  mutable bool _origin_known = false;
+  Window _parent = None;
+  mutable Window _toplevel = None;
+  // A place was asked for, which a window manager only honours for a window that says so; and
+  // whether the place is the content's (move_content_to) or the frame's (set_position).
+  point_t _asked;
+  bool _placed = false;
+  bool _static_gravity = false;
+  bool _quiet_map = false;
   std::unordered_set<unsigned> _keys_down;
 };
 
@@ -367,7 +393,7 @@ public:
       return vio::errc::no_such_device;
     screen = DefaultScreen(display);
     root = RootWindow(display, screen);
-    const char *names[] = {"WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "CLIPBOARD", "TARGETS", "VIO_SELECTION", "_MOTIF_WM_HINTS", "_NET_ACTIVE_WINDOW", "INCR", "VIO_PRIMARY"};
+    const char *names[] = {"WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_NAME", "UTF8_STRING", "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "CLIPBOARD", "TARGETS", "VIO_SELECTION", "_MOTIF_WM_HINTS", "_NET_ACTIVE_WINDOW", "INCR", "VIO_PRIMARY", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL", "_NET_WM_USER_TIME", "_NET_WM_WINDOW_OPACITY"};
     std::array<Atom, std::size(names)> atoms{};
     XInternAtoms(display, const_cast<char **>(names), static_cast<int>(atoms.size()), False, atoms.data());
     wm_protocols = atoms[0];
@@ -385,6 +411,12 @@ public:
     net_active_window = atoms[12];
     incr = atoms[13];
     primary_property = atoms[14];
+    net_wm_skip_taskbar = atoms[15];
+    net_wm_skip_pager = atoms[16];
+    net_wm_window_type = atoms[17];
+    net_wm_window_type_normal = atoms[18];
+    net_wm_user_time = atoms[19];
+    net_wm_window_opacity = atoms[20];
     XInternAtoms(display, const_cast<char **>(xdnd_atom_names), static_cast<int>(xdnd.size()), False, xdnd.data());
 
     Bool detectable = False;
@@ -793,6 +825,102 @@ public:
     _left_held = pressed ? window : nullptr;
   }
 
+  // Every pointer event says where the pointer is on the root. While a button is held the server
+  // reports them all to the window it went down on, wherever the pointer goes, so this is the
+  // pointer of a drag among the program's windows, also when the window held is the one that
+  // moves under it (G111).
+  void pointer_seen(int root_x, int root_y) noexcept
+  {
+    _pointer = point_t{static_cast<double>(root_x), static_cast<double>(root_y)};
+  }
+
+  [[nodiscard]] std::optional<point_t> pointer_position() const override
+  {
+    return _pointer;
+  }
+
+  // Whether the next event already read is another move of the pointer in the same window, which
+  // makes this one stale. A drag that moves a window and asks the server what is under it on every
+  // move must not fall behind a pointer that reports faster than that takes.
+  [[nodiscard]] bool motion_follows(Window window)
+  {
+    if (XEventsQueued(display, QueuedAlready) == 0)
+      return false;
+    XEvent next;
+    XPeekEvent(display, &next);
+    return next.type == MotionNotify && next.xmotion.window == window;
+  }
+
+  // The topmost of this program's windows at a place on the screen (G111). The server answers for
+  // the top window there in one request, which settles it unless that is the window a drag
+  // carries: that one is on top wherever the pointer goes. What lies under it is then read from
+  // the order the root's children are stacked in, top down from the carried window, asking the
+  // server about each until one is shown there; only when one of ours has its content there at
+  // all, so a drag over the desktop or another program asks nothing more.
+  [[nodiscard]] std::optional<window_impl_t *> window_at(point_t screen, const window_impl_t *except) const override
+  {
+    const int x = static_cast<int>(screen.x);
+    const int y = static_cast<int>(screen.y);
+    const x11_window_t *carried = nullptr;
+    for (const auto &[handle, window] : _windows)
+    {
+      if (&window->window() == except)
+        carried = window;
+    }
+    const auto ours = [this](Window top) -> x11_window_t *
+    {
+      for (const auto &[handle, window] : _windows)
+      {
+        if (window->toplevel() == top)
+          return window;
+      }
+      return nullptr;
+    };
+    int inside_x = 0;
+    int inside_y = 0;
+    Window top = None;
+    if (!XTranslateCoordinates(display, root, root, x, y, &inside_x, &inside_y, &top) || top == None)
+      return nullptr;
+    if (!carried || top != carried->toplevel())
+    {
+      auto *mine = ours(top);
+      return mine && mine != carried ? &mine->window() : nullptr;
+    }
+    const bool any = std::any_of(_windows.begin(), _windows.end(), [&](const auto &each) { return each.second != carried && each.second->content_has(screen); });
+    if (!any)
+      return nullptr;
+    Window root_seen = None;
+    Window parent = None;
+    Window *children = nullptr;
+    unsigned count = 0;
+    if (!XQueryTree(display, root, &root_seen, &parent, &children, &count) || !children)
+      return nullptr;
+    window_impl_t *found = nullptr;
+    bool below = false;
+    for (unsigned i = count; i-- > 0;)
+    {
+      const Window child = children[i];
+      if (!below)
+      {
+        below = child == top;
+        continue;
+      }
+      // An InputOnly window shows nothing, so it covers nothing: window managers keep such windows
+      // over the whole screen or along its edges.
+      XWindowAttributes attributes{};
+      if (!XGetWindowAttributes(display, child, &attributes) || attributes.map_state != IsViewable || attributes.c_class != InputOutput)
+        continue;
+      const int border = attributes.border_width;
+      if (x < attributes.x || y < attributes.y || x >= attributes.x + attributes.width + 2 * border || y >= attributes.y + attributes.height + 2 * border)
+        continue;
+      if (auto *mine = ours(child))
+        found = &mine->window();
+      break;
+    }
+    XFree(children);
+    return found;
+  }
+
   void window_gone(x11_window_t *window)
   {
     if (_left_held == window)
@@ -829,6 +957,12 @@ public:
   Atom net_active_window = 0;
   Atom incr = 0;
   Atom primary_property = 0;
+  Atom net_wm_skip_taskbar = 0;
+  Atom net_wm_skip_pager = 0;
+  Atom net_wm_window_type = 0;
+  Atom net_wm_window_type_normal = 0;
+  Atom net_wm_user_time = 0;
+  Atom net_wm_window_opacity = 0;
   std::array<Atom, xdnd_atom_count> xdnd{};
 
 private:
@@ -1269,6 +1403,7 @@ private:
   std::unique_ptr<portal_t> _portal;
   std::array<Cursor, 4> _drag_cursors{};
   std::optional<outgoing_t> _out;
+  std::optional<point_t> _pointer;
   x11_window_t *_left_held = nullptr;
   std::vector<transfer_t> _transfers;
   x11_window_t *_incoming = nullptr;
@@ -1292,6 +1427,13 @@ x11_window_t::~x11_window_t()
     XDestroyIC(_ic);
   if (_handle)
   {
+    // A window that belonged to this one stays open, and is no longer transient for a window that
+    // is gone (G111).
+    for (auto *other : _window.display.open_windows)
+    {
+      if (other->owner == &_window && other->open())
+        XDeleteProperty(_display.display, static_cast<x11_window_t *>(other->backend.get())->id(), XA_WM_TRANSIENT_FOR);
+    }
     _display.remove(_handle);
     XDestroyWindow(_display.display, _handle);
     XFlush(_display.display);
@@ -1323,6 +1465,7 @@ int x11_window_t::create(const window_config_t &config)
   _handle = XCreateWindow(dpy, _display.root, 0, 0, static_cast<unsigned>(std::max(1, config.size.width)), static_cast<unsigned>(std::max(1, config.size.height)), 0, depth, InputOutput, visual, mask, &attributes);
   if (!_handle)
     return vio::errc::out_of_memory;
+  _parent = _display.root;
   _display.add(_handle, this);
 
   Atom protocols[] = {_display.wm_delete};
@@ -1348,12 +1491,27 @@ int x11_window_t::create(const window_config_t &config)
     long hints[5] = {2, 0, 0, 0, 0};
     XChangeProperty(dpy, _handle, _display.motif_hints, _display.motif_hints, 32, PropModeReplace, reinterpret_cast<unsigned char *>(hints), 5);
   }
+  std::vector<Atom> state;
   if (config.fullscreen)
   {
     _fullscreen = true;
-    Atom state[] = {_display.net_wm_fullscreen};
-    XChangeProperty(dpy, _handle, _display.net_wm_state, XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char *>(state), 1);
+    state.push_back(_display.net_wm_fullscreen);
   }
+  // A window that belongs to another (G111) is transient for it: the window manager keeps it above
+  // its owner and takes it along when the owner is minimized or moves to another desktop. A
+  // transient window with no type is taken for a dialog, which some window managers frame
+  // differently, so it says it is a normal one, and asks to be left out of the task bar and the
+  // pager itself.
+  if (_window.owner && _window.owner->open())
+  {
+    XSetTransientForHint(dpy, _handle, static_cast<x11_window_t *>(_window.owner->backend.get())->id());
+    Atom type[] = {_display.net_wm_window_type_normal};
+    XChangeProperty(dpy, _handle, _display.net_wm_window_type, XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char *>(type), 1);
+    state.push_back(_display.net_wm_skip_taskbar);
+    state.push_back(_display.net_wm_skip_pager);
+  }
+  if (!state.empty())
+    XChangeProperty(dpy, _handle, _display.net_wm_state, XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char *>(state.data()), static_cast<int>(state.size()));
   if (_display.im)
   {
     _ic = XCreateIC(_display.im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, _handle, XNFocusWindow, _handle, nullptr);
@@ -1398,6 +1556,20 @@ void x11_window_t::apply_size_hints()
       hints->max_height = _max_size.height;
     }
   }
+  // A window manager places a window itself when it is shown, unless the window says its place
+  // was chosen; and it takes a place asked of it for the frame's corner, unless the window's
+  // gravity is static, which makes it the content's (ICCCM 4.1.2.3, G111).
+  if (_placed)
+  {
+    hints->flags |= USPosition | PPosition;
+    hints->x = static_cast<int>(_asked.x);
+    hints->y = static_cast<int>(_asked.y);
+  }
+  if (_static_gravity)
+  {
+    hints->flags |= PWinGravity;
+    hints->win_gravity = StaticGravity;
+  }
   XSetWMNormalHints(_display.display, _handle, hints);
   XFree(hints);
 }
@@ -1428,17 +1600,30 @@ void x11_window_t::handle(XEvent &event)
   {
   case ConfigureNotify:
   {
+    // The server tells where the window is in its parent, which is the screen only while no window
+    // manager has put it in a frame; a window manager that moves the frame tells where the window
+    // then is on the screen in an event of its own (ICCCM 4.1.5). What neither says is asked for
+    // when it is next wanted.
+    _origin_known = event.xconfigure.send_event || _parent == _display.root;
+    if (_origin_known)
+      _origin = {static_cast<double>(event.xconfigure.x), static_cast<double>(event.xconfigure.y)};
     const extent_t size{event.xconfigure.width, event.xconfigure.height};
     _size = size;
     _window.on_resize(size, size, _display.scale);
     break;
   }
+  case ReparentNotify:
+    _parent = event.xreparent.parent;
+    _toplevel = None;
+    _origin_known = false;
+    break;
   case Expose:
     if (event.xexpose.count == 0)
       _window.on_damage();
     break;
   case MapNotify:
     _mapped = true;
+    _origin_known = false;
     _window.on_visible(true);
     break;
   case UnmapNotify:
@@ -1464,6 +1649,7 @@ void x11_window_t::handle(XEvent &event)
   case ButtonRelease:
   {
     const bool pressed = event.type == ButtonPress;
+    _display.pointer_seen(event.xbutton.x_root, event.xbutton.y_root);
     const point_t at{static_cast<double>(event.xbutton.x), static_cast<double>(event.xbutton.y)};
     const auto modifiers = translate_state(event.xbutton.state);
     const unsigned number = event.xbutton.button;
@@ -1495,10 +1681,14 @@ void x11_window_t::handle(XEvent &event)
     break;
   }
   case MotionNotify:
+    if (_window.display.local_drag_active() && _display.motion_follows(_handle))
+      break;
+    _display.pointer_seen(event.xmotion.x_root, event.xmotion.y_root);
     _window.on_input(pointer_move_event_t{{static_cast<double>(event.xmotion.x), static_cast<double>(event.xmotion.y)}, translate_state(event.xmotion.state)});
     break;
   case EnterNotify:
   case LeaveNotify:
+    _display.pointer_seen(event.xcrossing.x_root, event.xcrossing.y_root);
     _window.on_input(pointer_enter_event_t{event.type == EnterNotify, {static_cast<double>(event.xcrossing.x), static_cast<double>(event.xcrossing.y)}});
     break;
   case FocusIn:
@@ -1869,10 +2059,33 @@ int x11_window_t::set_size(extent_t size)
   return 0;
 }
 
+// A window manager reads the hints when the window is shown, so until then they follow every place
+// asked for; afterwards only a change of what the place means is news to it.
+int x11_window_t::place(point_t at, bool content)
+{
+  const bool changed = !_placed || _static_gravity != content;
+  _placed = true;
+  _static_gravity = content;
+  if (changed || !_mapped)
+  {
+    _asked = at;
+    apply_size_hints();
+  }
+  XMoveWindow(_display.display, _handle, static_cast<int>(at.x), static_cast<int>(at.y));
+  _origin_known = false;
+  return 0;
+}
+
 int x11_window_t::set_position(point_t position)
 {
-  XMoveWindow(_display.display, _handle, static_cast<int>(position.x), static_cast<int>(position.y));
-  return 0;
+  return place(position, false);
+}
+
+// The place is the content's, which is what static gravity makes of a place asked of the window
+// manager: with it no frame has to be known, before the window is shown or after (G111).
+int x11_window_t::move_content_to(point_t screen)
+{
+  return place(screen, true);
 }
 
 std::expected<point_t, int> x11_window_t::position() const
@@ -1885,6 +2098,56 @@ std::expected<point_t, int> x11_window_t::position() const
   return point_t{static_cast<double>(x), static_cast<double>(y)};
 }
 
+std::expected<point_t, int> x11_window_t::content_position() const
+{
+  if (!_origin_known)
+  {
+    const auto asked = position();
+    if (!asked)
+      return asked;
+    _origin = *asked;
+    _origin_known = true;
+  }
+  return _origin;
+}
+
+Window x11_window_t::toplevel() const
+{
+  if (_toplevel != None)
+    return _toplevel;
+  if (_parent == _display.root)
+    return _toplevel = _handle;
+  // A window manager may put the window in a frame within a frame.
+  Window window = _parent;
+  for (int depth = 0; depth < 32; ++depth)
+  {
+    Window root = None;
+    Window parent = None;
+    Window *children = nullptr;
+    unsigned count = 0;
+    if (!XQueryTree(_display.display, window, &root, &parent, &children, &count))
+      break;
+    if (children)
+      XFree(children);
+    if (parent == None || parent == root)
+      return _toplevel = window;
+    window = parent;
+  }
+  return _handle;
+}
+
+bool x11_window_t::content_has(point_t screen) const
+{
+  if (!_mapped)
+    return false;
+  const auto origin = content_position();
+  if (!origin)
+    return false;
+  const double x = screen.x - origin->x;
+  const double y = screen.y - origin->y;
+  return x >= 0 && y >= 0 && x < _size.width && y < _size.height;
+}
+
 void x11_window_t::set_size_limits(extent_t min_size, extent_t max_size)
 {
   _min_size = min_size;
@@ -1894,10 +2157,26 @@ void x11_window_t::set_size_limits(extent_t min_size, extent_t max_size)
 
 void x11_window_t::set_visible(bool visible)
 {
-  if (visible)
-    XMapWindow(_display.display, _handle);
-  else
+  if (!visible)
+  {
     XUnmapWindow(_display.display, _handle);
+    return;
+  }
+  // A window shown while a drag among the program's windows runs comes up under the pointer, and
+  // is not to take the keyboard from the window the drag is held on: a user time of zero asks the
+  // window manager to show it without giving it the focus (G111).
+  const bool quiet = _window.display.local_drag_active();
+  if (quiet)
+  {
+    long never = 0;
+    XChangeProperty(_display.display, _handle, _display.net_wm_user_time, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char *>(&never), 1);
+  }
+  else if (_quiet_map)
+  {
+    XDeleteProperty(_display.display, _handle, _display.net_wm_user_time);
+  }
+  _quiet_map = quiet;
+  XMapWindow(_display.display, _handle);
 }
 
 void x11_window_t::send_state(long action, Atom first, Atom second)
@@ -1918,6 +2197,19 @@ void x11_window_t::set_fullscreen(bool fullscreen)
 {
   _fullscreen = fullscreen;
   send_state(fullscreen ? 1 : 0, _display.net_wm_fullscreen, 0);
+}
+
+// A compositing manager reads _NET_WM_WINDOW_OPACITY from the client window, 0xffffffff opaque;
+// without one nothing reads it.
+void x11_window_t::set_opacity(float opacity)
+{
+  if (opacity >= 1.0f)
+  {
+    XDeleteProperty(_display.display, _handle, _display.net_wm_window_opacity);
+    return;
+  }
+  unsigned long value = static_cast<unsigned long>(std::llround(static_cast<double>(opacity) * 0xffffffffu));
+  XChangeProperty(_display.display, _handle, _display.net_wm_window_opacity, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char *>(&value), 1);
 }
 
 void x11_window_t::minimize()

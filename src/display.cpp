@@ -80,11 +80,13 @@ window_impl_t::window_impl_t(display_impl_t &display) noexcept
   : display(display)
 {
   ++display.windows;
+  display.open_windows.push_back(this);
 }
 
 window_impl_t::~window_impl_t()
 {
   close();
+  std::erase(display.open_windows, this);
   --display.windows;
 }
 
@@ -187,6 +189,12 @@ void window_impl_t::close() noexcept
   cancel_all(frame_waiters, display);
   display.forget(*this);
   visible = false;
+  // A window that belonged to this one belongs to none now.
+  for (auto *other : display.open_windows)
+  {
+    if (other->owner == this)
+      other->owner = nullptr;
+  }
 }
 
 void window_impl_t::on_resize(extent_t new_size, extent_t new_framebuffer, float new_scale)
@@ -203,6 +211,19 @@ void window_impl_t::on_resize(extent_t new_size, extent_t new_framebuffer, float
 
 void window_impl_t::on_input(const window_event_t &event)
 {
+  if (const auto *move = std::get_if<pointer_move_event_t>(&event))
+    pointer = move->position;
+  else if (const auto *button = std::get_if<pointer_button_event_t>(&event))
+  {
+    pointer = button->position;
+    if (button->button == button_t::left)
+      left_held = button->pressed;
+  }
+  else if (const auto *focus = std::get_if<focus_event_t>(&event); focus && focus->focused)
+    focus_stamp = ++display.focus_counter;
+  // A drag among the program's windows has the pointer of the window it began on (G111).
+  if (display.local_drag_active() && display.local_drag_input(*this, event))
+    return;
   bool taken = false;
   for (auto *subscription : subscriptions)
   {
@@ -366,6 +387,153 @@ void display_impl_t::forget(window_impl_t &window) noexcept
 {
   window.dirty = false;
   std::erase(_dirty, &window);
+  if (!_local_drag)
+    return;
+  // A window of a local drag closed under it. Without the window the pointer is held on there is
+  // nobody to tell how it ended, so it just ends.
+  if (_local_drag->carry == &window)
+    _local_drag->carry = nullptr;
+  if (_local_drag->over == &window)
+    _local_drag->over = nullptr;
+  if (_local_drag->source == &window)
+  {
+    auto *over = _local_drag->over;
+    const auto data = _local_drag->data;
+    _local_drag.reset();
+    if (over)
+      over->on_input(drop_event_t{drop_phase_t::leave, {}, modifier_t::none, drop_action_t::move, data});
+  }
+}
+
+// ---- a drag among the program's own windows (G111)
+
+bool display_impl_t::start_local_drag(window_impl_t &source, std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab)
+{
+  // The drag is the pointer's for as long as the left button is down on `source`, which is what
+  // keeps its moves and the release coming wherever the pointer goes.
+  if (_local_drag || !source.open() || !source.left_held)
+    return false;
+  _local_drag = local_drag_state_t{&source, carry && backend->carries_window() ? carry : nullptr, grab, std::move(data)};
+  // Where the pointer is now: the carried window is under it from the start, and what it is over
+  // hears of the drag before the pointer next moves.
+  local_drag_moved(source.pointer, modifier_t::none);
+  return true;
+}
+
+// The pointer on the screen. The backend's word where it has one; otherwise from the window the
+// pointer is held on, which is right for as long as that window is not the one being carried.
+point_t display_impl_t::local_drag_pointer(point_t in_source) const
+{
+  if (auto at = backend->pointer_position())
+    return *at;
+  // A window system that places no windows (a browser's one canvas) has them all at the origin.
+  const auto origin = _local_drag->source->backend->content_position().value_or(point_t{});
+  return {origin.x + in_source.x, origin.y + in_source.y};
+}
+
+// The window the drag is over: the topmost of the program's windows there, the carried one left out.
+window_impl_t *display_impl_t::local_drag_target(point_t screen) const
+{
+  if (auto known = backend->window_at(screen, _local_drag->carry))
+    return *known;
+  // By what the windows say of themselves. A window is above the one it belongs to; between two
+  // that are neither's, the one that had the focus last is taken to be on top.
+  const auto depth = [](const window_impl_t *window)
+  {
+    int n = 0;
+    for (auto *owner = window->owner; owner && n < 16; owner = owner->owner)
+      ++n;
+    return n;
+  };
+  window_impl_t *best = nullptr;
+  for (auto *window : open_windows)
+  {
+    if (window == _local_drag->carry || !window->open() || !window->visible)
+      continue;
+    const auto origin = window->backend->content_position().value_or(point_t{});
+    const double x = screen.x - origin.x;
+    const double y = screen.y - origin.y;
+    if (x < 0 || y < 0 || x >= window->size.width || y >= window->size.height)
+      continue;
+    if (!best || depth(window) > depth(best) || (depth(window) == depth(best) && window->focus_stamp > best->focus_stamp))
+      best = window;
+  }
+  return best;
+}
+
+void display_impl_t::local_drag_moved(point_t in_source, modifier_t modifiers)
+{
+  auto &drag = *_local_drag;
+  drag.modifiers = modifiers;
+  const auto screen = local_drag_pointer(in_source);
+  if (drag.carry && drag.carry->open())
+    (void)drag.carry->backend->move_content_to({screen.x - drag.grab.x, screen.y - drag.grab.y});
+  auto *target = local_drag_target(screen);
+  const bool entered = target != drag.over;
+  if (entered)
+  {
+    if (auto *left = std::exchange(drag.over, target))
+      left->on_input(drop_event_t{drop_phase_t::leave, {}, modifiers, drop_action_t::move, drag.data});
+  }
+  if (!target)
+    return;
+  const auto origin = target->backend->content_position().value_or(point_t{});
+  target->on_input(drop_event_t{entered ? drop_phase_t::enter : drop_phase_t::over, {screen.x - origin.x, screen.y - origin.y}, modifiers, drop_action_t::move, drag.data});
+}
+
+// The button was let go, or Escape pressed. The answer is the one given to the last move, as with
+// every other drag (G95): what the pointer was over had its say before the button came up.
+void display_impl_t::local_drag_ended(bool dropped)
+{
+  const auto screen = local_drag_pointer(_local_drag->source->pointer);
+  auto drag = std::move(*_local_drag);
+  _local_drag.reset();
+  drop_action_t action = drop_action_t::none;
+  if (drag.over && drag.over->open())
+  {
+    if (dropped)
+      action = drag.over->drop_answer & drop_action_t::move;
+    const auto origin = drag.over->backend->content_position().value_or(point_t{});
+    const point_t at{screen.x - origin.x, screen.y - origin.y};
+    drag.over->on_input(drop_event_t{action != drop_action_t::none ? drop_phase_t::drop : drop_phase_t::leave, at, drag.modifiers, drop_action_t::move, drag.data, action});
+  }
+  if (drag.source->open())
+    drag.source->on_input(drag_end_event_t{action});
+}
+
+bool display_impl_t::local_drag_input(window_impl_t &window, const window_event_t &event)
+{
+  if (const auto *key = std::get_if<key_event_t>(&event); key && key->key == key_t::escape)
+  {
+    // Escape ends it, whichever window has the keyboard, and its press is nothing else's. The
+    // release that follows finds no drag and reaches the window, a release with no press.
+    if (key->pressed)
+      local_drag_ended(false);
+    return true;
+  }
+  // A left press while the drag is on means its release never came (the pointer was taken from
+  // the window it was held on): the drag is over, and the press is what it would have been.
+  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == button_t::left && button->pressed)
+  {
+    local_drag_ended(false);
+    return false;
+  }
+  if (&window != _local_drag->source)
+    return false;
+  if (const auto *move = std::get_if<pointer_move_event_t>(&event))
+  {
+    local_drag_moved(move->position, move->modifiers);
+    return true;
+  }
+  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == button_t::left && !button->pressed)
+  {
+    _local_drag->modifiers = button->modifiers;
+    // The end of the drag first, then the release it came with, as a drag the window system
+    // carried reports them.
+    local_drag_ended(true);
+    return false;
+  }
+  return false;
 }
 
 void display_impl_t::add_clipboard_waiter(value_waiter_t<std::string> &waiter, selection_t which)
@@ -653,6 +821,8 @@ std::expected<window_t, vio::error_t> window_t::create(detail::display_impl_t &d
 {
   window_t window;
   window._impl = std::make_unique<detail::window_impl_t>(display);
+  if (config.owner && *config.owner)
+    window._impl->owner = config.owner->impl();
   auto backend = display.backend->create_window(*window._impl, config);
   if (!backend)
     return std::unexpected(vio::make_error(backend.error()));
@@ -764,6 +934,17 @@ bool window_t::start_drag(drag_data_t data, drop_action_t allowed)
   return _impl->backend->start_drag(std::move(data), allowed);
 }
 
+bool window_t::start_local_drag(drag_data_t data, const local_drag_t &options)
+{
+  if (!*this)
+    return false;
+  auto shared = std::make_shared<const drag_data_t>(std::move(data));
+  auto *carry = options.carry && *options.carry ? options.carry->impl() : nullptr;
+  if (auto done = _impl->backend->start_local_drag(shared, carry, options.grab))
+    return *done;
+  return _impl->display.start_local_drag(*_impl, std::move(shared), carry, options.grab);
+}
+
 void window_t::drop_formats(std::vector<std::string> names)
 {
   if (!*this || _impl->drop_formats == names)
@@ -778,6 +959,18 @@ void window_t::accept_drop(drop_action_t action) noexcept
     return;
   _impl->drop_answer = action;
   _impl->backend->drop_answer_changed();
+}
+
+void window_t::set_opacity(float opacity)
+{
+  if (!*this)
+    return;
+  // NaN counts as opaque.
+  opacity = !(opacity <= 1.0f) ? 1.0f : opacity < 0.0f ? 0.0f : opacity;
+  if (_impl->opacity == opacity)
+    return;
+  _impl->opacity = opacity;
+  _impl->backend->set_opacity(opacity);
 }
 
 void window_t::request_frame()

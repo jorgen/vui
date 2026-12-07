@@ -325,6 +325,30 @@ public:
   // window: only these are read, so a drag's other formats cost nothing. A drag from this program
   // arrives with everything it was started with.
   void drop_formats(std::vector<std::string> names);
+  // A drag among this program's own windows (G111), while the left button is held on this one:
+  // what moves a panel from one window to another. Its windows hear it as any drag, drop_event_t
+  // with `data` as it was given, its object included, and answer with accept_drop(); the only
+  // action is `move`. No other program sees it or is offered anything. `options.carry`, a window of
+  // this program, goes with the pointer and stays where it is let go; it is no target itself.
+  // This window hears drag_end_event_t when the button is released: `move` if a window took the
+  // drop, `none` if not, which with a carried window is how it comes to rest somewhere. Escape ends
+  // it as `none`. False with no left button held on this window.
+  //
+  // Where the window system tells a program where the pointer and its windows are, vui carries the
+  // drag itself. Wayland tells neither, so there it is a wl_data_device drag, and the carried
+  // window rides on it through xdg_toplevel_drag_v1 where the compositor has that.
+  bool start_local_drag(drag_data_t data, const local_drag_t &options = {});
+  // Whether a local drag moves the window it is given to carry. False on Wayland without
+  // xdg_toplevel_drag_v1 and in a browser: a panel then stays where it is until it is dropped.
+  [[nodiscard]] bool carries_window() const noexcept
+  {
+    return _impl && _impl->display.backend->carries_window();
+  }
+  // Have the window system draw the whole window see-through, 0 to 1 and 1 opaque: for a window a
+  // drag carries, to show what is under it. It does nothing on Wayland without
+  // wp_alpha_modifier_v1, on X11 without a compositing manager, in a browser and on the null
+  // backend. On Wayland it shows with the window's next frame.
+  void set_opacity(float opacity);
   void request_frame();
 
   [[nodiscard]] extent_t size() const noexcept

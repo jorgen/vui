@@ -115,6 +115,48 @@ TEST_CASE("win32: a size change comes back as a resize")
   }(loop));
 }
 
+TEST_CASE("win32: a see-through window is layered with its alpha, and not layered once opaque again")
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display, {.title = "opacity", .size = {200, 150}});
+      REQUIRE(window.has_value());
+      co_await window->frame();
+      HWND hwnd = hwnd_of(*window);
+      const auto layered = [&] { return (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0; };
+      CHECK_FALSE(layered());
+      window->set_opacity(0.5f);
+      REQUIRE(layered());
+      BYTE alpha = 0;
+      DWORD flags = 0;
+      REQUIRE(GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &flags));
+      CHECK((alpha == 127 || alpha == 128));
+      CHECK((flags & LWA_ALPHA) != 0);
+      window->set_opacity(-1.0f);
+      REQUIRE(GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &flags));
+      CHECK(alpha == 0);
+      window->request_frame();
+      CHECK((co_await window->frame()).has_value());
+      window->set_opacity(1.0f);
+      CHECK_FALSE(layered());
+      // Hidden and shown, a window keeps what it was given.
+      window->set_opacity(0.25f);
+      window->hide();
+      window->show();
+      CHECK(layered());
+      REQUIRE(GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &flags));
+      CHECK(alpha == 64);
+      window->set_opacity(1.0f);
+      CHECK_FALSE(layered());
+      window->request_frame();
+      CHECK((co_await window->frame()).has_value());
+    }
+    loop.stop();
+  }(loop));
+}
+
 TEST_CASE("win32: WM_CLOSE is a close request and the window stays open")
 {
   vio::event_loop_t loop;
@@ -1277,5 +1319,57 @@ TEST_CASE("win32: closing the window takes its file dialog down, and the await s
   auto answer = run_dialog({.mode = vui::file_dialog_mode_t::folder}, 0, true);
   REQUIRE_FALSE(answer.has_value());
   CHECK(answer.error().code == vio::errc::canceled);
+}
+
+TEST_CASE("win32: a window that belongs to another is over it, and the display finds the window at a place")
+{
+  vio::event_loop_t loop;
+  run_gui_test(loop, [](vio::event_loop_t &loop) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto main = vui::window_t::create(display, {.title = "owner", .size = {360, 240}});
+      REQUIRE(main.has_value());
+      auto floating = vui::window_t::create(display, {.title = "owned", .size = {200, 120}, .visible = false, .owner = &*main});
+      REQUIRE(floating.has_value());
+      (void)co_await main->frame();
+      CHECK(GetWindow(hwnd_of(*floating), GW_OWNER) == hwnd_of(*main));
+      // The content's place is the client area's, on the screen.
+      const auto content = main->impl()->backend->content_position();
+      REQUIRE(content.has_value());
+      POINT origin{0, 0};
+      ClientToScreen(hwnd_of(*main), &origin);
+      CHECK(content->x == origin.x);
+      CHECK(content->y == origin.y);
+      // Moved by its content, before it is shown, the owned window's is where it was asked for.
+      floating->impl()->backend->move_content_to({content->x + 40, content->y + 30});
+      floating->show();
+      (void)co_await vio::sleep(loop, 100ms);
+      POINT at{0, 0};
+      ClientToScreen(hwnd_of(*floating), &at);
+      CHECK(at.x == static_cast<LONG>(content->x + 40));
+      CHECK(at.y == static_cast<LONG>(content->y + 30));
+      // A place both cover is the owned window's, which is above its owner, and the owner's once
+      // that one is left out. A window of another program on top there answers neither, and then
+      // the test has nothing to say.
+      auto &backend = *main->impl()->display.backend;
+      const vui::point_t both{content->x + 60, content->y + 50};
+      const auto top = backend.window_at(both, nullptr);
+      REQUIRE(top.has_value());
+      if (*top == nullptr)
+        MESSAGE("another program's window is over the test's, skipped");
+      else
+      {
+        CHECK(*top == floating->impl());
+        const auto under = backend.window_at(both, floating->impl());
+        REQUIRE(under.has_value());
+        CHECK(*under == main->impl());
+        const auto beside = backend.window_at({content->x + 300, content->y + 200}, nullptr);
+        REQUIRE(beside.has_value());
+        CHECK(*beside == main->impl());
+      }
+      CHECK(backend.pointer_position().has_value());
+    }
+    loop.stop();
+  }(loop));
 }
 #endif

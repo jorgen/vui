@@ -48,6 +48,8 @@ Copyright (c) 2026 Jørgen Lind
 
 namespace vui
 {
+class window_t;
+
 enum class platform_t : std::uint8_t
 {
   x11,
@@ -90,6 +92,23 @@ struct window_config_t
   // Windows only: macOS follows the system appearance itself, and on Linux the window manager or
   // compositor draws the frame.
   frame_theme_t frame_theme = frame_theme_t::system;
+  // The window this one belongs to (G111): a tool window, such as a panel taken out of its window.
+  // It stays above its owner and has no entry of its own in the task bar, as far as the window
+  // system has those notions: an owned window on Windows, a transient one on X11, a child toplevel
+  // on Wayland, a floating one that hides with the application on macOS. The owner stays open for
+  // as long as this window does.
+  const window_t *owner = nullptr;
+};
+
+// What a drag among this program's own windows carries along (window_t::start_local_drag, G111).
+struct local_drag_t
+{
+  // A window of this program that moves with the pointer for as long as the drag lasts, and stays
+  // where it is let go. It is no target of the drag: what lies under it is. Where the window system
+  // cannot move one with a drag (window_t::carries_window()), it stays where it is.
+  window_t *carry = nullptr;
+  // Where the pointer holds `carry`: from the top left of its content, in its own units.
+  point_t grab;
 };
 
 struct display_config_t
@@ -363,6 +382,39 @@ public:
   {
     request->finish(std::unexpected(vio::errc::not_supported));
   }
+  // Where the top left of the window's content is on the screen, in the units of position(): what
+  // a pointer position in the window is added to (G111). position() is the frame's corner where
+  // the window has one.
+  [[nodiscard]] virtual std::expected<point_t, int> content_position() const
+  {
+    return position();
+  }
+  // Move the window so that its content's top left is at `screen`.
+  virtual int move_content_to(point_t screen)
+  {
+    const auto outer = position();
+    const auto content = content_position();
+    if (!outer || !content)
+      return set_position(screen);
+    return set_position({screen.x - (content->x - outer->x), screen.y - (content->y - outer->y)});
+  }
+  // Carry a drag among this program's windows through the window system (G111): Wayland, where a
+  // program cannot see the pointer outside its windows nor place one, so the drag is a
+  // wl_data_device one. std::nullopt where the display does it itself, from the pointer and the
+  // windows' places (display_impl_t::start_local_drag); false when it cannot start.
+  virtual std::optional<bool> start_local_drag(std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab)
+  {
+    (void)data;
+    (void)carry;
+    (void)grab;
+    return std::nullopt;
+  }
+  // How see-through the window system draws the whole window, 0 to 1, 1 opaque (G111: a window a
+  // drag carries). Nothing where the window system has no way.
+  virtual void set_opacity(float opacity)
+  {
+    (void)opacity;
+  }
 };
 
 class display_backend_t
@@ -398,6 +450,27 @@ public:
   [[nodiscard]] virtual void *native_display() const noexcept = 0;
   virtual void close() noexcept
   {
+  }
+  // Where the pointer is on the screen, in the units of window_backend_t::position(), wherever it
+  // is (G111). std::nullopt where the backend does not know: it is then taken from where the window
+  // that has the pointer is and where in it the pointer was last reported.
+  [[nodiscard]] virtual std::optional<point_t> pointer_position() const
+  {
+    return std::nullopt;
+  }
+  // The topmost of this program's windows at a place on the screen, `except` left out, nullptr when
+  // another program's window is over them all there. std::nullopt where the backend cannot say:
+  // the display then goes by which window was focused last.
+  [[nodiscard]] virtual std::optional<window_impl_t *> window_at(point_t screen, const window_impl_t *except) const
+  {
+    (void)screen;
+    (void)except;
+    return std::nullopt;
+  }
+  // Whether a local drag can move a window with the pointer (local_drag_t::carry).
+  [[nodiscard]] virtual bool carries_window() const noexcept
+  {
+    return true;
   }
 };
 
@@ -458,10 +531,19 @@ public:
 
   display_impl_t &display;
   std::unique_ptr<window_backend_t> backend;
+  // window_config_t::owner, while it is open.
+  window_impl_t *owner = nullptr;
+  // Where the pointer was last reported in this window, and when the window last took the keyboard
+  // focus, counted per display: what a local drag goes by where the backend knows no better (G111).
+  point_t pointer;
+  std::uint64_t focus_stamp = 0;
+  bool left_held = false;
   extent_t size;
   extent_t framebuffer;
   float scale = 1.0f;
   cursor_t cursor = cursor_t::arrow;
+  // How see-through the window is drawn (window_t::set_opacity), 1 opaque.
+  float opacity = 1.0f;
   // The answer to a drag over the window, which the backend tells the dragging program (G70). Back
   // to `none` when the drag leaves or is dropped.
   drop_action_t drop_answer = drop_action_t::none;
@@ -501,13 +583,44 @@ public:
   void clipboard_arrived(std::expected<std::string, int> text, selection_t which = selection_t::clipboard) noexcept;
   void add_clipboard_waiter(value_waiter_t<std::string> &waiter, selection_t which = selection_t::clipboard);
 
+  // A drag among this program's windows that the display carries itself (G111), for every window
+  // system that tells a program where the pointer and its windows are: all but Wayland. `source`
+  // has the pointer, by the button held on it, so its moves and the release are the drag's;
+  // `carry` follows the pointer; the window under the pointer hears drop_event_t, and `source`
+  // drag_end_event_t when the button is let go or Escape is pressed.
+  bool start_local_drag(window_impl_t &source, std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab);
+  // An event on its way into `window`: true when the drag took it and the window is not to hear it.
+  bool local_drag_input(window_impl_t &window, const window_event_t &event);
+  [[nodiscard]] bool local_drag_active() const noexcept
+  {
+    return static_cast<bool>(_local_drag);
+  }
+
   vio::event_loop_t *loop;
   display_config_t config;
   std::unique_ptr<display_backend_t> backend;
   std::shared_ptr<void> gl_state;
   std::size_t windows = 0;
+  // Every window that is open, for a local drag to find the one under the pointer.
+  std::vector<window_impl_t *> open_windows;
+  std::uint64_t focus_counter = 0;
 
 private:
+  struct local_drag_state_t
+  {
+    window_impl_t *source = nullptr;
+    window_impl_t *carry = nullptr;
+    point_t grab;
+    std::shared_ptr<const drag_data_t> data;
+    window_impl_t *over = nullptr;
+    modifier_t modifiers = modifier_t::none;
+  };
+  [[nodiscard]] point_t local_drag_pointer(point_t in_source) const;
+  [[nodiscard]] window_impl_t *local_drag_target(point_t screen) const;
+  void local_drag_moved(point_t in_source, modifier_t modifiers);
+  void local_drag_ended(bool dropped);
+  std::optional<local_drag_state_t> _local_drag;
+
   void pump();
   void finish();
 
