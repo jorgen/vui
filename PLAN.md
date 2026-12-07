@@ -261,6 +261,7 @@ the child under a tab, and the tab is dragged to take the child, with everything
 a window of its own, or onto another panel to share its place, beside it or among its tabs. Its
 behaviours run through all of it: the slots move from the one window's runtime to the other's.
 Where the parent mounts it is its home, where it returns when its floating window is closed; a
+double click on its tab takes it out, and back to where it was last docked. A
 home that holds nothing takes no room. `ui::mount(document).dock_space()` makes a child what
 panels are docked around: one dropped on a side of it stands there at its own size, and the
 child has the rest. A drag over a window shows where the panel can go in squares: five over a

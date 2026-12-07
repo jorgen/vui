@@ -175,8 +175,32 @@ color_t or_theme(color_t styled, color_t themed) noexcept
 }
 } // namespace
 
+class dock_panel_t;
 class dock_place_t;
 class dock_tree_t;
+
+// Where a panel was docked, told by the panels that were around it: the tree changes while it is
+// away, and its nodes come and go.
+struct dock_spot_t
+{
+  using panels_t = std::vector<std::weak_ptr<dock_panel_t>>;
+  // A split it was in: what was across the divider, on which side of that it was, and how the two
+  // shared the room. `length` is the panel's own side's, 0 when that had none.
+  struct split_t
+  {
+    panels_t across;
+    bool horizontal = true;
+    bool first = true;
+    float ratio = 0.5f;
+    int length = 0;
+  };
+  std::weak_ptr<dock_place_t> place;
+  // The panels it shared its tabs with, and which of the tabs it was.
+  panels_t tabs;
+  std::size_t index = 0;
+  // From the one it was directly in outwards.
+  std::vector<split_t> splits;
+};
 
 // A panel: a dockable child, and as a component its tab.
 class dock_panel_t : public std::enable_shared_from_this<dock_panel_t>
@@ -206,6 +230,8 @@ public:
   // Where it was declared, until its parent stops mounting it; and the leaf it is a tab of.
   dock_place_t *home = nullptr;
   dock_tree_t *leaf = nullptr;
+  // Where it was last docked, once it floats.
+  dock_spot_t spot;
   pressable_t tab;
   scope_t *scope = nullptr;
 };
@@ -527,22 +553,29 @@ public:
         other->touch();
       return;
     }
+    beside(panel, target, zone == zone_t::left || zone == zone_t::right, zone == zone_t::left || zone == zone_t::top, 0.5f, length);
+  }
+
+  // A panel into a new leaf beside a part of a tree, a leaf or a split, and before it when `first`.
+  // The panel's side is `length` long when that is given; otherwise `ratio` is the first side's.
+  void beside(const std::shared_ptr<dock_panel_t> &panel, dock_tree_t &part, bool horizontal, bool first, float ratio, int length)
+  {
     auto fresh = std::make_shared<dock_tree_t>(*this);
-    fresh->place = target.place;
+    fresh->place = part.place;
     fresh->panels.push_back(panel);
     panel->leaf = fresh.get();
     auto split = std::make_shared<dock_tree_t>(*this);
-    split->place = target.place;
-    split->horizontal = zone == zone_t::left || zone == zone_t::right;
-    const auto self = target.shared_from_this();
-    replace(target, split);
-    const bool first = zone == zone_t::left || zone == zone_t::top;
+    split->place = part.place;
+    split->horizontal = horizontal;
+    const auto self = part.shared_from_this();
+    replace(part, split);
     split->a = first ? fresh : self;
     split->b = first ? self : fresh;
+    split->ratio = ratio;
     split->length = length;
     split->length_of_a = first;
     fresh->parent = split.get();
-    target.parent = split.get();
+    part.parent = split.get();
   }
 
   // Whether a leaf is a dock space's: the child the panels are docked around, which has no tab
@@ -559,17 +592,28 @@ public:
   {
     if (leaf && panel->leaf == leaf && (zone == zone_t::center || leaf->panels.size() == 1))
       return;
-    auto *from = panel->leaf ? panel->leaf->place->runtime() : nullptr;
     // Kept through take(), which lets go of a tree that empties.
-    [[maybe_unused]] const auto keep_place = place.shared_from_this();
     [[maybe_unused]] const auto keep_leaf = leaf ? leaf->shared_from_this() : nullptr;
+    relocate(panel, place,
+             [&]
+             {
+               if (leaf)
+                 join(panel, *leaf, zone, length);
+               else if (place.root)
+                 join(panel, first_leaf(*place.root), zone_t::center);
+               else
+                 put(panel, place);
+             });
+  }
+
+  // A panel out of where it is, and into `place` by `into`, which puts it in the tree there.
+  template <typename into_t>
+  void relocate(const std::shared_ptr<dock_panel_t> &panel, dock_place_t &place, into_t into)
+  {
+    auto *from = panel->leaf ? panel->leaf->place->runtime() : nullptr;
+    [[maybe_unused]] const auto keep_place = place.shared_from_this();
     take(*panel);
-    if (leaf)
-      join(panel, *leaf, zone, length);
-    else if (place.root)
-      join(panel, first_leaf(*place.root), zone_t::center);
-    else
-      put(panel, place);
+    into();
     auto *to = place.runtime();
     if (from && to && from != to)
       carry(*panel, *to, *from);
@@ -608,6 +652,12 @@ public:
     if (panels.empty())
       return;
     const auto shown = shown_of(panels);
+    // Into a window from where they were docked: each remembers that, before any of them has left.
+    for (const auto &panel : panels)
+    {
+      if (!place.site && panel->leaf && panel->leaf->place->site)
+        panel->spot = spot_of(*panel);
+    }
     move(panels.front(), place, leaf, zone, length);
     for (std::size_t i = 1; i < panels.size(); ++i)
       move(panels[i], place, panels.front()->leaf, zone_t::center);
@@ -671,6 +721,116 @@ public:
     auto *home = panel->home;
     if (home && !(panel->leaf && panel->leaf->place == home))
       move(panel, *home, nullptr, zone_t::center);
+  }
+
+  // ---- where a panel was last docked
+
+  [[nodiscard]] static dock_spot_t spot_of(const dock_panel_t &panel)
+  {
+    dock_spot_t spot;
+    const auto *leaf = panel.leaf;
+    spot.place = leaf->place->weak_from_this();
+    for (std::size_t i = 0; i < leaf->panels.size(); ++i)
+    {
+      if (leaf->panels[i].get() == &panel)
+        spot.index = i;
+      else
+        spot.tabs.push_back(leaf->panels[i]);
+    }
+    for (const auto *node = leaf; node->parent; node = node->parent)
+    {
+      const auto &split = *node->parent;
+      const bool first = split.a.get() == node;
+      const auto across = panels_of(first ? split.b.get() : split.a.get());
+      dock_spot_t::split_t kept;
+      kept.across.assign(across.begin(), across.end());
+      kept.horizontal = split.horizontal;
+      kept.first = first;
+      kept.ratio = split.ratio;
+      kept.length = split.length_of_a == first ? split.length : 0;
+      spot.splits.push_back(std::move(kept));
+    }
+    return spot;
+  }
+
+  // The smallest part of a place's tree that holds those of `panels` that are in the place now,
+  // nullptr when none is.
+  [[nodiscard]] static dock_tree_t *part_with(const dock_place_t &place, const dock_spot_t::panels_t &panels) noexcept
+  {
+    const auto inside = [](const dock_tree_t *node, const dock_tree_t *part)
+    {
+      while (node && node != part)
+        node = node->parent;
+      return node != nullptr;
+    };
+    dock_tree_t *part = nullptr;
+    for (const auto &weak : panels)
+    {
+      const auto panel = weak.lock();
+      if (!panel || !panel->leaf || panel->leaf->place != &place)
+        continue;
+      if (!part)
+        part = panel->leaf;
+      while (part->parent && !inside(panel->leaf, part))
+        part = part->parent;
+    }
+    return part;
+  }
+
+  // How long a part of a tree is, along a row or down a column, as the last layout had it.
+  [[nodiscard]] static int extent_of(const dock_tree_t &part, bool horizontal) noexcept
+  {
+    const auto along = [&](const pressable_t &box)
+    {
+      const auto r = box.laid_out();
+      return horizontal ? r.width : r.height;
+    };
+    if (part.is_leaf())
+      return along(part.area);
+    const int a = along(part.pane_a);
+    const int b = along(part.pane_b);
+    return part.horizontal == horizontal ? a + divider_width + b : std::max(a, b);
+  }
+
+  // A floating panel back to where it was last docked: among the tabs it shared, or on the side it
+  // was on of what was nearest to it, of those that are still there. Home when that place is gone,
+  // or is in the panel's own window, where it may be inside the panel itself.
+  void go_back(const std::shared_ptr<dock_panel_t> &panel)
+  {
+    const auto &spot = panel->spot;
+    const auto place = spot.place.lock();
+    const auto site = place ? sites.find(place->key) : sites.end();
+    if (site == sites.end() || site->second != place || !place->scope || place->runtime() == panel->leaf->place->runtime())
+    {
+      go_home(panel);
+      return;
+    }
+    for (const auto &weak : spot.tabs)
+    {
+      const auto other = weak.lock();
+      if (!other || !other->leaf || other->leaf->place != place.get())
+        continue;
+      auto &leaf = *other->leaf;
+      move(panel, *place, &leaf, zone_t::center);
+      const auto to = std::min(spot.index, leaf.panels.size() - 1);
+      std::rotate(leaf.panels.begin() + std::ptrdiff_t(to), leaf.panels.end() - 1, leaf.panels.end());
+      leaf.active = to;
+      return;
+    }
+    for (const auto &split : spot.splits)
+    {
+      auto *part = part_with(*place, split.across);
+      if (!part)
+        continue;
+      // As long as it was. The window may be smaller by now: where that would leave what it stands
+      // beside next to nothing, it has half, which is the most a drop gives it.
+      int length = split.length;
+      if (const int room = extent_of(*part, split.horizontal); length > 0 && room > 0 && length > room - divider_width - space_least)
+        length = std::max(room / 2, 1);
+      relocate(panel, *place, [&] { beside(panel, *part, split.horizontal, split.first, split.ratio, length); });
+      return;
+    }
+    move(panel, *place, nullptr, zone_t::center);
   }
 
   // ---- floating windows
@@ -836,7 +996,8 @@ public:
     leaf->touch();
   }
 
-  // A double click on a tab: out into a window of its own, or from one back home.
+  // A double click on a tab: out into a window of its own, or from one back to where it was last
+  // docked.
   void toggle(const std::shared_ptr<dock_panel_t> &panel)
   {
     if (drag || closing || !panel->leaf)
@@ -844,7 +1005,7 @@ public:
     if (!panel->leaf->place->site)
     {
       if (panel->home)
-        go_home(panel);
+        go_back(panel);
       return;
     }
     if (auto *place = float_out(panel))

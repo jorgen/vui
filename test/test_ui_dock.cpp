@@ -161,6 +161,20 @@ vio::task_t<void> tear_out(vio::event_loop_t &loop, vui::window_t &window, vui::
   co_await settle(loop);
 }
 
+// Two presses on `at`, soon after each other.
+vio::task_t<void> double_click(vio::event_loop_t &loop, vui::window_t &window, vui::point_t at)
+{
+  move(window, at);
+  co_await settle(loop);
+  for (int i = 0; i < 2; ++i)
+  {
+    button(window, at, true);
+    button(window, at, false);
+  }
+  co_await settle(loop);
+  co_await settle(loop);
+}
+
 // The pointer, held on `source` which it carries, taken over `at` in `target`. The window moves
 // under the pointer, so where the pointer is on it is asked again once it has. Gives where the
 // pointer is on `source` in the end.
@@ -1489,6 +1503,180 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       CHECK(root.left.ended == 0);
     },
     {900, 500});
+}
+
+TEST_CASE("ui dock: a double click on a floating panel's tab takes it back beside the dock space it was last docked at")
+{
+  space_root_t root;
+  std::vector<seen_t> seen;
+  drive(
+    root, seen,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      auto &scope = *root.scope;
+      // Out from home and back: home is where it was last docked.
+      const auto at_home = rect_of(seen, &root.left.body);
+      REQUIRE(ui::undock(scope, root.left));
+      co_await settle(loop);
+      co_await settle(loop);
+      auto at = where(scope, &root.left);
+      REQUIRE(at.floating);
+      co_await double_click(loop, *at.window, {12, 8});
+      CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+      CHECK(rect_of(seen, &root.left.body) == at_home);
+
+      // Dropped on the right of the space, and given another width by the divider.
+      co_await tear_out(loop, window, {12, 8}, {1100, 150});
+      at = where(scope, &root.left);
+      REQUIRE(at.floating);
+      const auto space = rect_of(seen, &root.slot);
+      co_await drag_from(loop, *at.window, {12, 8});
+      auto held = co_await carry_to(loop, *at.window, window, target(space, 2));
+      button(*at.window, held, false);
+      co_await settle(loop);
+      co_await settle(loop);
+      REQUIRE(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      const vui::point_t grip{space.x + space.width - 200 - 2.0, space.y + 300.0};
+      move(window, grip);
+      co_await settle(loop);
+      button(window, grip, true);
+      co_await settle(loop);
+      move(window, {grip.x - 60, grip.y});
+      co_await settle(loop);
+      button(window, {grip.x - 60, grip.y}, false);
+      co_await settle(loop);
+      const auto panel = rect_of(seen, &root.left.body);
+      const auto document = rect_of(seen, &root.document.body);
+      REQUIRE(panel.width == 260);
+      REQUIRE(panel.x + panel.width == space.x + space.width);
+
+      // Out by a double click, and back by another: there, as wide as it was, and not home.
+      co_await double_click(loop, window, {panel.x + 12.0, space.y + 8.0});
+      at = where(scope, &root.left);
+      REQUIRE(at.floating);
+      CHECK(rect_of(seen, &root.document.body).width == space.width);
+      co_await double_click(loop, *at.window, {12, 8});
+      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      CHECK(rect_of(seen, &root.left.body) == panel);
+      CHECK(rect_of(seen, &root.document.body) == document);
+
+      // The other panel below it, and both taken out. The last one out was beside the space by
+      // then, and goes back there; the first goes back above it.
+      const ui::rect_t leaf{panel.x, space.y, panel.width, space.height};
+      const auto other = rect_of(seen, &root.right.body);
+      co_await drag_from(loop, window, {other.x + 12.0, 8.0});
+      at = where(scope, &root.right);
+      REQUIRE(at.floating);
+      // The space is wider with that home empty, and the panel beside it has moved along.
+      const auto moved = rect_of(seen, &root.left.body);
+      const auto below = target({moved.x, leaf.y, leaf.width, leaf.height}, 4);
+      move(window, below);
+      co_await settle(loop);
+      move(window, below);
+      co_await settle(loop);
+      button(window, below, false);
+      co_await settle(loop);
+      co_await settle(loop);
+      REQUIRE(ui::docked(scope, root.right) == ui::docked_t::elsewhere);
+      const auto upper = rect_of(seen, &root.left.body);
+      const auto lower = rect_of(seen, &root.right.body);
+      REQUIRE(upper.x == lower.x);
+      REQUIRE(upper.y < lower.y);
+      REQUIRE(ui::undock(scope, root.left));
+      REQUIRE(ui::undock(scope, root.right));
+      co_await settle(loop);
+      co_await settle(loop);
+      CHECK(rect_of(seen, &root.document.body).width == rect_of(seen, &root.slot).width);
+      co_await double_click(loop, *where(scope, &root.right).window, {12, 8});
+      CHECK(rect_of(seen, &root.right.body).width == 260);
+      co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
+      CHECK(rect_of(seen, &root.left.body) == upper);
+      CHECK(rect_of(seen, &root.right.body) == lower);
+
+      // With the neighbour away it goes to the side of the space the two were on. In a window that
+      // has become too small for its width it has half.
+      REQUIRE(ui::undock(scope, root.left));
+      REQUIRE(ui::undock(scope, root.right));
+      REQUIRE(window.set_size({280, 500}).has_value());
+      co_await settle(loop);
+      co_await settle(loop);
+      co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
+      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      const auto narrow = rect_of(seen, &root.left.body);
+      CHECK(narrow.width == 140);
+      CHECK(narrow.x + narrow.width == 280);
+      CHECK(root.left.started == 1);
+      CHECK(root.left.ended == 0);
+      CHECK(root.right.started == 1);
+      CHECK(root.right.ended == 0);
+      CHECK(root.document.started == 1);
+    },
+    {900, 500});
+}
+
+TEST_CASE("ui dock: a double click takes a floating panel back among the tabs it was one of, and home when their place is gone")
+{
+  root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          auto &scope = *root.scope;
+          // The left panel among the right one's tabs, as the second.
+          co_await drag_from(loop, window, tab_of(rect_of(seen, &root.slot_left)));
+          const auto aim = target(rect_of(seen, &root.slot_right), 0);
+          move(window, aim);
+          co_await settle(loop);
+          move(window, aim);
+          co_await settle(loop);
+          button(window, aim, false);
+          co_await settle(loop);
+          co_await settle(loop);
+          REQUIRE(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+          const auto shared = rect_of(seen, &root.slot_right);
+          const auto tabs = tabs_in(seen, shared);
+          REQUIRE(tabs.size() == 2);
+
+          // The first of the tabs out and back: the first again, and the one shown.
+          REQUIRE(ui::undock(scope, root.right));
+          co_await settle(loop);
+          co_await settle(loop);
+          CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)).size() == 1);
+          co_await double_click(loop, *where(scope, &root.right).window, {12, 8});
+          CHECK(ui::docked(scope, root.right) == ui::docked_t::home);
+          CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)) == tabs);
+          CHECK(rect_of(seen, &root.right.body).width > 0);
+          CHECK(rect_of(seen, &root.left.body).width == 0);
+
+          // The second too: where it was last docked, which is not its home.
+          REQUIRE(ui::undock(scope, root.left));
+          co_await settle(loop);
+          co_await settle(loop);
+          co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
+          CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+          CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)) == tabs);
+          CHECK(rect_of(seen, &root.left.body).width > 0);
+
+          // Alone in that place when the other has left it, and home once it is not mounted.
+          REQUIRE(ui::undock(scope, root.left));
+          REQUIRE(ui::undock(scope, root.right));
+          co_await settle(loop);
+          co_await settle(loop);
+          co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
+          CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+          REQUIRE(ui::undock(scope, root.left));
+          root.show_right = false;
+          root.scope->invalidate();
+          co_await settle(loop);
+          co_await settle(loop);
+          CHECK(root.right.ended == 1);
+          REQUIRE(where(scope, &root.left).floating);
+          co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
+          CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+          CHECK(where(scope, &root.left).window == &window);
+          CHECK(root.left.started == 1);
+          CHECK(root.left.ended == 0);
+        });
 }
 
 TEST_CASE("ui layout: a row that shares divides its whole length by grow, whatever its children hold")

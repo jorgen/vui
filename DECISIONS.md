@@ -2384,9 +2384,9 @@ was held.
 all the panels of the leaf, which is how a floating window with several tabs is docked as one.
 What is alone in a floating window takes that window as it is. A tab dragged along its own
 strip changes places with its neighbours first, and leaves once it is out of the strip. A double
-click on a tab floats the panel, or sends a floating one home. Over a leaf five squares show:
-the middle one joins its tabs, the others split it on that side, and a tint shows the room the
-panel would get. The squares are mounted on top (G46): anything drawn inside the place would be
+click on a tab floats the panel, or takes a floating one back to where it was last docked. Over a
+leaf five squares show: the middle one joins its tabs, the others split it on that side, and a
+tint shows the room the panel would get. The squares are mounted on top (G46): anything drawn inside the place would be
 part of what the place is as large as, and it grew by a frame's worth each frame when they were.
 
 **Squares everywhere, and no empty area.** A home with nothing in it used to open a strip of
@@ -2410,9 +2410,21 @@ space. The divider gives the panel another length. A panel beside a dock space i
 In a window that shows a dock space the homes have no squares: a home there takes no room, so
 its square by the edge and the space's square on that side put a panel in nearly the same
 spot, and two squares for one thing were one too many. A panel is dragged back beside the
-space, and goes to its home itself by a double click on its tab, by its floating window being
-closed, or by `ui::redock`. A window with no dock space keeps the homes' squares, which are
-the only way back by dragging there.
+space, and goes to its home itself by its floating window being closed or by `ui::redock`. A
+window with no dock space keeps the homes' squares, which are the only way back by dragging
+there.
+
+**Back to where it was last docked.** A double click on a floating panel's tab used to send it
+home, which is not where the user had put it. Now a panel that goes from a docked place into a
+window remembers where it was (`dock_spot_t`): the panels it shared its tabs with and which tab
+it was, and for each split it was in, from the nearest out, the panels across the divider, the
+side and the size. It is told by panels and not by nodes of the tree, which come and go while it
+is away: the panel goes back to the nearest of them that is still in that place, at the size it
+had, or at half when the window has become too small for that. Two panels that stood beside each
+other and were both taken out are beside each other again when the last one out is the first
+one back; in the other order each stands beside what was left. A panel whose place is no longer
+mounted, or is in the panel's own floating window, goes home. Closing a floating window and
+`ui::redock` still send home.
 
 **A tab's look is the panel's.** `dock_t::style` (`dock_style_t`) says how the panel's tab and
 the strip behind it are drawn: fill for each state of the tab, text colour, size, font and
@@ -2433,7 +2445,7 @@ window on Windows, `_NET_WM_WINDOW_OPACITY` on X11 for a compositing manager to 
 `alphaValue` on macOS, and nothing elsewhere.
 
 **From code:** `ui::docked(scope, child)` says `none`, `home`, `elsewhere` or `floating`;
-`ui::undock` and `ui::redock` do what the double click does.
+`ui::undock` takes a panel out as the double click does, and `ui::redock` sends it home.
 
 **One Vulkan device for every window.** A floating window that closed took the program down on
 NVIDIA under Wayland: each renderer had made an instance of its own, and of two instances on one
@@ -2458,7 +2470,8 @@ under a drag; a drop heard after the drag's end; `shares`; that the carried wind
 home that holds nothing taking no room and its square; two such homes in one spot; none for a
 home in a hidden tab; a tab and strip drawn as a style says; a dock space's four squares and
 none for a home beside it, a panel dropped beside it at its own width, the divider there, the space growing with the window
-and whole again once the panel is sent home; and the
+and whole again once the panel is sent home; a double click taking a floating panel back beside
+the space at its width, above its neighbour, among its tabs, and home when the place is gone; and the
 display's drag by itself. On Windows (`test/test_win32.cpp`): an owned window, its content's
 place, which window is on top at a place, and the layered style coming and going with frames
 still delivered. On X11 (`test/test_x11.cpp`, Xvfb, bare and under

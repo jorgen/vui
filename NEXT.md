@@ -191,7 +191,8 @@ in a KWin of the tests' own. Nobody has yet dragged a panel by hand on any syste
 - **Everywhere, by hand:** `./build/vui_ui_dock`. Pull a tab out and see the window go with the
   pointer; drop it on each of the five squares of another panel and on each of the four over the
   document; pull the strip beside two tabs; drag
-  a tab along its strip; double click a tab; close a floating window; drag the divider, between
+  a tab along its strip; double click a tab, and again in its window, which takes it back to
+  where it was last docked; close a floating window; drag the divider, between
   two panels and between a panel and the document. The console's lines should keep coming
   through all of it.
 - **Windows:** the display carries the drag from `GetCursorPos` and the stacking order, which no

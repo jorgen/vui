@@ -114,7 +114,10 @@ readme.
   it is from `runtime_placed`, after each layout (`dock_laid_out`), and its square is drawn over
   the window from there, unless the window shows a dock space, whose squares stand in for the
   homes'. `ui::mount(child).dock_space()` is a site whose panel has no tab and never leaves; a
-  split made beside it keeps a `length` for the panel's side instead of a ratio. The dock's own boxes are given `clear`: a box with no colour is opaque black.
+  split made beside it keeps a `length` for the panel's side instead of a ratio. A panel that
+  floats remembers where it was docked by the panels around it (`dock_spot_t`), never by nodes
+  of the tree; a double click on its tab goes there (`go_back`). The dock's own boxes are given
+  `clear`: a box with no colour is opaque black.
   `dock_t::style` draws a panel's tab and strip.
   `ui::docked`, `ui::undock`, `ui::redock` are the program's side. `examples/ui_dock.cpp` is the
   sample; `vui_ui_dock --ui-test` is in ctest and in `run_linux.sh`.

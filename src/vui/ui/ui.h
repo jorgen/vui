@@ -1372,7 +1372,8 @@ struct mount_t
   // the child, with everything it mounts, out of the window into one of its own, or onto another
   // panel to share its place, beside it or as a tab among its tabs. Its behaviours run on through
   // all of it. Where the parent mounts it is its home: it holds nothing and takes no room while
-  // the panel is elsewhere, and is where the panel returns when its floating window is closed.
+  // the panel is elsewhere, and is where the panel returns when its floating window is closed. A
+  // double click on the tab takes the panel out too, and back to where it was last docked.
   // A panel dragged over the window is shown where it can go in squares drawn over it: five over
   // the panel under the pointer, four over a dock space, and, in a window that shows no dock
   // space, one for each home that holds nothing.
