@@ -264,7 +264,8 @@ Where the parent mounts it is its home, where it returns when its floating windo
 home that holds nothing takes no room. `ui::mount(document).dock_space()` makes a child what
 panels are docked around: one dropped on a side of it stands there at its own size, and the
 child has the rest. A drag over a window shows where the panel can go in squares: five over a
-panel, four over a dock space, one for each home that holds nothing. `dock_t::style` says how a
+panel, four over a dock space, and one for each home that holds nothing where the window shows
+no dock space. `dock_t::style` says how a
 panel's tab and strip are drawn where the theme is not wanted.
 `ui::docked`, `ui::undock` and `ui::redock` ask and move from code. The drag is the window
 layer's `start_local_drag`, which takes the floating window along with the pointer: by the

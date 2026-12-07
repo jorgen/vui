@@ -2406,10 +2406,13 @@ four squares show, one for each side and none in the middle, since it shares its
 nothing. A panel dropped on one stands on that side, as long as it was where it came from (at
 most half of what the space had, at least 40), and keeps that length: the split has a `length`
 for one side instead of a ratio, the space has the rest, and a window that grows adds to the
-space. The divider gives the panel another length. A panel beside a dock space is `elsewhere`,
-and its home still has its square. Homes and a dock space are both there because they say
-different things: a home is one fixed spot the program laid out, and a dock space is room the
-user divides.
+space. The divider gives the panel another length. A panel beside a dock space is `elsewhere`.
+In a window that shows a dock space the homes have no squares: a home there takes no room, so
+its square by the edge and the space's square on that side put a panel in nearly the same
+spot, and two squares for one thing were one too many. A panel is dragged back beside the
+space, and goes to its home itself by a double click on its tab, by its floating window being
+closed, or by `ui::redock`. A window with no dock space keeps the homes' squares, which are
+the only way back by dragging there.
 
 **A tab's look is the panel's.** `dock_t::style` (`dock_style_t`) says how the panel's tab and
 the strip behind it are drawn: fill for each state of the tab, text colour, size, font and
@@ -2453,8 +2456,8 @@ another's panel that was in its home; tabs changing places; a whole leaf out and
 strip; the divider; a panel inside a panel, and both sent home in one turn; a window closed
 under a drag; a drop heard after the drag's end; `shares`; that the carried window is seen through over a place and not beside it; a
 home that holds nothing taking no room and its square; two such homes in one spot; none for a
-home in a hidden tab; a tab and strip drawn as a style says; a dock space's four squares, a
-panel dropped beside it at its own width, the divider there, the space growing with the window
+home in a hidden tab; a tab and strip drawn as a style says; a dock space's four squares and
+none for a home beside it, a panel dropped beside it at its own width, the divider there, the space growing with the window
 and whole again once the panel is sent home; and the
 display's drag by itself. On Windows (`test/test_win32.cpp`): an owned window, its content's
 place, which window is on top at a place, and the layered style coming and going with frames

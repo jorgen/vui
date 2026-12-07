@@ -112,9 +112,9 @@ readme.
   place may be drawn inside it: the drop squares are a component mounted `on_top()`. A home
   that holds nothing has no size, so the layout reports no box for it: the manager reads where
   it is from `runtime_placed`, after each layout (`dock_laid_out`), and its square is drawn over
-  the window from there. `ui::mount(child).dock_space()` is a site whose panel has no tab and
-  never leaves; a split made beside it keeps a `length` for the panel's side instead of a
-  ratio. The dock's own boxes are given `clear`: a box with no colour is opaque black.
+  the window from there, unless the window shows a dock space, whose squares stand in for the
+  homes'. `ui::mount(child).dock_space()` is a site whose panel has no tab and never leaves; a
+  split made beside it keeps a `length` for the panel's side instead of a ratio. The dock's own boxes are given `clear`: a box with no colour is opaque black.
   `dock_t::style` draws a panel's tab and strip.
   `ui::docked`, `ui::undock`, `ui::redock` are the program's side. `examples/ui_dock.cpp` is the
   sample; `vui_ui_dock --ui-test` is in ctest and in `run_linux.sh`.

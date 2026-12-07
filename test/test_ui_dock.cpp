@@ -1398,11 +1398,11 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       CHECK(space.x == 0);
       REQUIRE(space.width > 500);
 
-      // Over the space, beside its squares: one for each side and none in the middle, and the
-      // square of the home the panel left.
+      // Over the space, beside its squares: one for each side and none in the middle. The home
+      // the panel left has none in a window that shows a dock space.
       co_await drag_from(loop, *floating, {12, 8});
       auto held = co_await carry_to(loop, *floating, window, {space.x + 100.0, space.y + 40.0});
-      CHECK(squares(seen).size() == 5);
+      CHECK(squares(seen).size() == 4);
       CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
       held = co_await carry_to(loop, *floating, window, target(space, 0));
       CHECK(window.impl()->drop_answer == vui::drop_action_t::none);

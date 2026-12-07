@@ -189,8 +189,8 @@ Added on 7 December 2026 from Windows, with the Linux side built and run on a KD
 in a KWin of the tests' own. Nobody has yet dragged a panel by hand on any system.
 
 - **Everywhere, by hand:** `./build/vui_ui_dock`. Pull a tab out and see the window go with the
-  pointer; drop it on each of the five squares of another panel, on each of the four over the
-  document, and on the square of a home that holds nothing; pull the strip beside two tabs; drag
+  pointer; drop it on each of the five squares of another panel and on each of the four over the
+  document; pull the strip beside two tabs; drag
   a tab along its strip; double click a tab; close a floating window; drag the divider, between
   two panels and between a panel and the document. The console's lines should keep coming
   through all of it.

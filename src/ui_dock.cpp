@@ -932,6 +932,8 @@ public:
   // has no size, or the size its parent gives it, and takes no room for the drag's sake: a square
   // stands for it, in the middle of where it is, moved inside the window, and aside from the
   // square of another home it would cover (two empty homes side by side are in one spot).
+  // None in a window that shows a dock space: the squares over that are where a panel goes back
+  // in, and a home's square beside them is one more that does nearly the same.
   [[nodiscard]] std::vector<vacant_t> vacant_in(runtime_t &runtime) const
   {
     std::vector<vacant_t> found;
@@ -941,8 +943,16 @@ public:
     std::vector<dock_place_t *> homes;
     for (const auto &[key, site] : sites)
     {
-      if (!site->root && site->scope && site->runtime() == &runtime)
+      if (!site->scope || site->runtime() != &runtime)
+        continue;
+      if (!site->root)
         homes.push_back(site.get());
+      else if (site->own && site->own->settings.space)
+      {
+        const auto node = ui::mount(*site);
+        if (runtime_placed(runtime, node.component, node.view))
+          return found;
+      }
     }
     std::sort(homes.begin(), homes.end(), [](const dock_place_t *a, const dock_place_t *b) { return a->serial < b->serial; });
     const auto within = staying(runtime);

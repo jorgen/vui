@@ -29,10 +29,10 @@ Copyright (c) 2026 Jørgen Lind
 // stands on that side of the document, as large as it was, and the document has the rest. Over a
 // panel, in the first window or in a floating one, there are five: the middle one puts it among
 // that panel's tabs, the others beside it. Either way there is a divider to drag between the two.
-// A home that holds nothing takes no room; a square by the edge it is at stands for it, to put a
-// panel back exactly where it came from. A double click on a tab takes the panel out, or sends
-// it home; closing a floating window sends home what it holds; "Reset layout" sends everything
-// home.
+// A home that holds nothing takes no room and shows nothing: beside the document is where a panel
+// is dragged back to. A double click on a tab takes the panel out, or sends it home, exactly
+// where it came from; closing a floating window sends home what it holds; "Reset layout" sends
+// everything home.
 //
 // The two panels at the bottom have a look of their own (dock_style_t): tabs in the fixed-width
 // font, bold, with a line under the one that is shown. The other two are drawn as the theme does.

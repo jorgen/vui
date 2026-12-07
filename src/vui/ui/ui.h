@@ -1374,7 +1374,8 @@ struct mount_t
   // all of it. Where the parent mounts it is its home: it holds nothing and takes no room while
   // the panel is elsewhere, and is where the panel returns when its floating window is closed.
   // A panel dragged over the window is shown where it can go in squares drawn over it: five over
-  // the panel under the pointer, four over a dock space, and one for each home that holds nothing.
+  // the panel under the pointer, four over a dock space, and, in a window that shows no dock
+  // space, one for each home that holds nothing.
   std::shared_ptr<const dock_t> dock;
 
   // `ui::mount(inspector).dockable({.title = "Inspector"})`
