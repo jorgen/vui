@@ -48,6 +48,12 @@ namespace ui = vui::ui;
 
 namespace
 {
+// How often the first window has been laid out, which is what a pause watches to know that the
+// windows have come to rest.
+int layouts = 0;
+
+vio::task_t<void> settle(vio::event_loop_t &loop);
+
 struct seen_t
 {
   ui::rect_t rect;
@@ -71,14 +77,16 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                  {
                    auto window = vui::window_t::create(*display, {.size = {400, 300}});
                    ui::run_config_t config;
+                   layouts = 0;
                    config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
                    {
+                     ++layouts;
                      seen.clear();
                      for (const auto &item : items)
                        seen.push_back({item.rect, item.box->events.source});
                    };
                    auto running = ui::run(*window, root, std::move(config));
-                   (void)co_await vio::sleep(loop, 40ms);
+                   co_await settle(loop);
                    co_await act(loop, *window);
                    window->close();
                    co_await std::move(running);
@@ -87,9 +95,28 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                }(loop, root, seen, std::move(act)));
 }
 
+// The pause between a test's steps: time for the windows to take what was sent, lay out and draw.
+// A machine slow enough to hold the loop for longer than the pause (macOS CI, the first time a
+// window shapes its text) lets the pause's timer fire ahead of what was queued behind, and a test
+// then aims by a layout that is a step old. So it goes on in short turns until one has passed in
+// which the first window was not laid out again and no turn ran late.
 vio::task_t<void> settle(vio::event_loop_t &loop)
 {
+  using clock = std::chrono::steady_clock;
   (void)co_await vio::sleep(loop, 40ms);
+  for (int round = 0; round < 200; ++round)
+  {
+    const int before = layouts;
+    bool late = false;
+    for (int turn = 0; turn < 3; ++turn)
+    {
+      const auto started = clock::now();
+      (void)co_await vio::sleep(loop, 2ms);
+      late = late || clock::now() - started > 25ms;
+    }
+    if (layouts == before && !late)
+      break;
+  }
 }
 
 ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::pressable_t *source)

@@ -803,10 +803,28 @@ TEST_CASE("cocoa: a window that belongs to another floats, and a drag among the 
       // The window at a place is asked of the window server: with the owner left out, what is
       // under it is not the owner.
       auto *screen = display.impl()->backend.get();
-      const auto top = screen->window_at({250, 350}, nullptr);
+      // AppKit tells the window server where a window went when the turn is over, so the window
+      // is looked for there over a few of them.
+      auto top = screen->window_at({250, 350}, nullptr);
+      for (int i = 0; i < 40 && top && *top != owner->impl(); ++i)
+      {
+        (void)co_await vio::sleep(loop, 50ms);
+        top = screen->window_at({250, 350}, nullptr);
+      }
       REQUIRE(top.has_value());
       if ([NSApp isActive])
+      {
+        // What the window server has on top there, should it not be the owner: its number, the
+        // owner's, and where the window server has the owner.
+        NSScreen *primary = [[NSScreen screens] firstObject];
+        const NSInteger found = [NSWindow windowNumberAtPoint:NSMakePoint(250, primary.frame.size.height - 350) belowWindowWithWindowNumber:0];
+        CAPTURE(found);
+        CAPTURE([owner_window windowNumber]);
+        CAPTURE([owner_window isVisible]);
+        CAPTURE(NSStringFromRect([owner_window frame]).UTF8String);
+        CAPTURE(primary.frame.size.height);
         CHECK(*top == owner->impl());
+      }
       const auto below = screen->window_at({250, 350}, owner->impl());
       REQUIRE(below.has_value());
       CHECK(*below == nullptr);
