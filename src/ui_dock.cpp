@@ -33,8 +33,10 @@ Copyright (c) 2026 Jørgen Lind
 // of the leaf. Where the window system can move a window with a drag (window_t::carries_window)
 // what is dragged is in a window of its own from that moment and the window goes with the
 // pointer; elsewhere it stays put until it is let go. Over a window of the program the drag shows
-// where it would go: the middle of a leaf to become tabs there, a side to split it. Let go
-// anywhere else, it floats. A tab dragged along its own strip changes places with its neighbours.
+// where it would go, in squares drawn over the window: five over the leaf under the pointer, the
+// middle one to become a tab there and the others to split it on that side, and one for each
+// home in that window that holds nothing. Let go anywhere else, it floats. A tab dragged along its
+// own strip changes places with its neighbours.
 //
 // A panel that moves between windows moves between runtimes, and its slots go with it
 // (runtime_adopt): its behaviours never notice. The tabs, leaves and splits are the toolkit's and
@@ -55,14 +57,18 @@ namespace vui::ui::detail
 {
 namespace
 {
+// A box draws its colour, and one given none is black: every box here that only places what it
+// holds is given this one, so that a panel is drawn over what its parent draws, as a child
+// mounted without the setting is.
 constexpr color_t clear{0, 0, 0, 0};
-// How far a press on a tab goes before it is a drag, the divider between two panes, the squares a
-// drag is aimed at and the room between them, and an empty home while something is dragged.
+// How far a press on a tab goes before it is a drag, the divider between two panes, and the
+// squares a drag is aimed at with the room between them.
 constexpr double drag_distance = 6;
 constexpr int divider_width = 4;
 constexpr int target_size = 34;
 constexpr int target_gap = 6;
-constexpr int empty_home = 28;
+// The least a panel beside a dock space is given, and the least a divider leaves either side.
+constexpr int space_least = 40;
 constexpr extent_t smallest_float{200, 120};
 constexpr extent_t default_float{420, 300};
 // How much of a window that goes with the pointer is drawn while it is over a place.
@@ -161,6 +167,12 @@ mount_t without_dock(mount_t mount)
   mount.dock = nullptr;
   return mount;
 }
+
+// A colour of a panel's style, or the theme's where the style left it with no alpha.
+color_t or_theme(color_t styled, color_t themed) noexcept
+{
+  return styled.a > 0 ? styled : themed;
+}
 } // namespace
 
 class dock_place_t;
@@ -234,6 +246,11 @@ public:
   std::shared_ptr<dock_tree_t> b;
   bool horizontal = true;
   float ratio = 0.5f;
+  // Above 0, one side is this long and the other has the rest: what was dropped beside a dock
+  // space keeps its size and the space takes what a window that grows adds. `length_of_a` says
+  // which side.
+  int length = 0;
+  bool length_of_a = false;
   pressable_t pane_a;
   pressable_t pane_b;
   pressable_t divider;
@@ -241,17 +258,26 @@ public:
 };
 
 // What a drag shows over the leaf it is aimed at: the room the panel would take, and the five
-// squares to aim at. A component so that it is mounted on top (G46): drawn over everything in the
-// window and taking no room in its place, which would otherwise grow to hold it, be measured
+// squares to aim at. For a home that holds nothing it is that home's one square, and the room
+// once it is aimed at. A component so that it is mounted on top (G46): drawn over everything in
+// the window and taking no room in its place, which would otherwise grow to hold it, be measured
 // larger, and grow again.
 class dock_overlay_t
 {
 public:
   struct props_t
   {
-    // The leaf aimed at, from the corner of the place that shows this, and the square aimed at.
+    // The leaf aimed at, from the corner of the place that shows this; the square aimed at; and
+    // the room what is dragged would take there, shown while a square is aimed at.
     rect_t area;
     zone_t zone = zone_t::none;
+    rect_t room;
+    // Whether the middle square is among them: not over a dock space, which shares its room
+    // with nothing.
+    bool middle = true;
+    // A home that holds nothing: its one square, from the same corner. `zone` is the middle
+    // while it is aimed at.
+    std::optional<rect_t> home;
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
@@ -289,9 +315,15 @@ public:
   dock_manager_t &manager;
   bool site = true;
   dock_key_t key;
+  // The sites in the order they were first mounted, which is the order their parents lay them
+  // out in.
+  std::uint64_t serial = 0;
   // A site's own panel, wherever it is now.
   std::shared_ptr<dock_panel_t> own;
   std::shared_ptr<dock_tree_t> root;
+  // How large a site was when it last held something: the room a drag shows for it while it
+  // holds nothing and has no size of its own.
+  extent_t held;
   // A floating window: the window, and the runtime ui::run made for it while it runs.
   window_t window;
   runtime_t *shown_in = nullptr;
@@ -318,7 +350,21 @@ public:
     std::shared_ptr<dock_tree_t> leaf;
     rect_t area;
     zone_t zone = zone_t::none;
+    // The room what is dragged would take there. Beside a dock space it is as long as `length`,
+    // which the split then keeps; elsewhere `length` is 0 and a split halves the leaf.
+    rect_t room;
+    int length = 0;
     friend bool operator==(const aim_t &, const aim_t &) = default;
+  };
+  // A home that holds nothing, as a drag over its window shows it: where the home is, the square
+  // that stands for it and the room a panel put there would take, in the window's layout units.
+  struct vacant_t
+  {
+    dock_place_t *place = nullptr;
+    rect_t at;
+    rect_t square;
+    rect_t room;
+    friend bool operator==(const vacant_t &, const vacant_t &) = default;
   };
   struct drag_t
   {
@@ -330,6 +376,11 @@ public:
     // The runtime of the window it began in, which is the one told how it ended.
     runtime_t *source = nullptr;
     aim_t aim;
+    // The runtime of the window it is over now, and the homes there that hold nothing.
+    runtime_t *over = nullptr;
+    std::vector<vacant_t> vacant;
+    // Whether the window that goes with the pointer is drawn see-through now.
+    bool veiled = false;
   };
   struct float_t
   {
@@ -345,6 +396,7 @@ public:
     {
       place = std::make_shared<dock_place_t>(*this);
       place->key = key;
+      place->serial = ++serials;
       place->own = std::make_shared<dock_panel_t>(*this);
       place->own->home = place.get();
       place->own->declared = without_dock(declared);
@@ -367,6 +419,7 @@ public:
     sites.erase(it);
     if (drag)
     {
+      std::erase_if(drag->vacant, [&](const vacant_t &home) { return home.place == &site; });
       if (drag->aim.place.get() == &site)
         aim({});
       std::erase(drag->panels, site.own);
@@ -445,6 +498,12 @@ public:
     leaf->parent = nullptr;
     if (!split)
     {
+      if (place->site)
+      {
+        const auto was = place->area.laid_out();
+        if (was.width > 0 && was.height > 0)
+          place->held = {was.width, was.height};
+      }
       place->root.reset();
       place->touch();
       if (!place->site)
@@ -454,8 +513,9 @@ public:
     replace(*split, split->a.get() == leaf ? split->b : split->a);
   }
 
-  // A panel into a leaf: among its tabs, or into a new leaf beside it.
-  void join(const std::shared_ptr<dock_panel_t> &panel, dock_tree_t &target, zone_t zone)
+  // A panel into a leaf: among its tabs, or into a new leaf beside it, which is `length` long
+  // when that is given and has half the room otherwise.
+  void join(const std::shared_ptr<dock_panel_t> &panel, dock_tree_t &target, zone_t zone, int length = 0)
   {
     if (zone == zone_t::center || zone == zone_t::none)
     {
@@ -479,14 +539,23 @@ public:
     const bool first = zone == zone_t::left || zone == zone_t::top;
     split->a = first ? fresh : self;
     split->b = first ? self : fresh;
+    split->length = length;
+    split->length_of_a = first;
     fresh->parent = split.get();
     target.parent = split.get();
+  }
+
+  // Whether a leaf is a dock space's: the child the panels are docked around, which has no tab
+  // and shares its leaf with nothing.
+  [[nodiscard]] static bool is_space(const dock_tree_t &leaf) noexcept
+  {
+    return std::any_of(leaf.panels.begin(), leaf.panels.end(), [](const auto &panel) { return panel->settings.space; });
   }
 
   // A panel from wherever it is to a place: into `leaf` there, or into the place itself when that
   // holds nothing. Between two windows its slots go from the one runtime to the other, before
   // either draws another frame.
-  void move(const std::shared_ptr<dock_panel_t> &panel, dock_place_t &place, dock_tree_t *leaf, zone_t zone)
+  void move(const std::shared_ptr<dock_panel_t> &panel, dock_place_t &place, dock_tree_t *leaf, zone_t zone, int length = 0)
   {
     if (leaf && panel->leaf == leaf && (zone == zone_t::center || leaf->panels.size() == 1))
       return;
@@ -496,7 +565,7 @@ public:
     [[maybe_unused]] const auto keep_leaf = leaf ? leaf->shared_from_this() : nullptr;
     take(*panel);
     if (leaf)
-      join(panel, *leaf, zone);
+      join(panel, *leaf, zone, length);
     else if (place.root)
       join(panel, first_leaf(*place.root), zone_t::center);
     else
@@ -534,12 +603,12 @@ public:
 
   // The panels of one leaf together: the first makes the room and the rest join it there as tabs,
   // with the one that was shown still the one shown.
-  void move_all(const std::vector<std::shared_ptr<dock_panel_t>> &panels, dock_place_t &place, dock_tree_t *leaf, zone_t zone)
+  void move_all(const std::vector<std::shared_ptr<dock_panel_t>> &panels, dock_place_t &place, dock_tree_t *leaf, zone_t zone, int length = 0)
   {
     if (panels.empty())
       return;
     const auto shown = shown_of(panels);
-    move(panels.front(), place, leaf, zone);
+    move(panels.front(), place, leaf, zone, length);
     for (std::size_t i = 1; i < panels.size(); ++i)
       move(panels[i], place, panels.front()->leaf, zone_t::center);
     if (shown)
@@ -824,10 +893,12 @@ public:
 
   [[nodiscard]] static zone_t zone_at(const dock_tree_t &leaf, rect_t area, point_t position) noexcept
   {
-    if (leaf.strip.bounds().contains(position))
+    // A dock space has no tabs to join: only its sides.
+    const bool space = is_space(leaf);
+    if (!space && leaf.strip.bounds().contains(position))
       return zone_t::center;
     const auto targets = targets_in(area);
-    if (targets.center.contains(position))
+    if (!space && targets.center.contains(position))
       return zone_t::center;
     if (targets.left.contains(position))
       return zone_t::left;
@@ -840,39 +911,162 @@ public:
     return zone_t::none;
   }
 
-  // What is under the drag in a runtime's window: the innermost leaf, or a home that holds nothing.
+  // What stays where it is while it is dragged still shows what it holds, and nothing in there is
+  // a place for it: the box of the leaf it is dragged from, if that is in `runtime`'s window and no
+  // window goes with the pointer. Empty otherwise.
+  [[nodiscard]] rect_t staying(const runtime_t &runtime) const noexcept
+  {
+    const auto *moving = drag->panels.front()->leaf;
+    if (drag->carried || !moving || !moving->scope || !moving->place || moving->place->runtime() != &runtime)
+      return {};
+    if (moving->active >= moving->panels.size() || !drags(*moving->panels[moving->active]))
+      return {};
+    return moving->area.bounds();
+  }
+  [[nodiscard]] static bool holds(rect_t outer, rect_t r) noexcept
+  {
+    return outer.width > 0 && r.x >= outer.x && r.y >= outer.y && r.x + r.width <= outer.x + outer.width && r.y + r.height <= outer.y + outer.height;
+  }
+
+  // The homes that hold nothing in a runtime's window, as a drag over it shows them. Such a home
+  // has no size, or the size its parent gives it, and takes no room for the drag's sake: a square
+  // stands for it, in the middle of where it is, moved inside the window, and aside from the
+  // square of another home it would cover (two empty homes side by side are in one spot).
+  [[nodiscard]] std::vector<vacant_t> vacant_in(runtime_t &runtime) const
+  {
+    std::vector<vacant_t> found;
+    const auto window = runtime_extent(runtime);
+    if (window.width < target_size || window.height < target_size)
+      return found;
+    std::vector<dock_place_t *> homes;
+    for (const auto &[key, site] : sites)
+    {
+      if (!site->root && site->scope && site->runtime() == &runtime)
+        homes.push_back(site.get());
+    }
+    std::sort(homes.begin(), homes.end(), [](const dock_place_t *a, const dock_place_t *b) { return a->serial < b->serial; });
+    const auto within = staying(runtime);
+    const auto *moving = drag->panels.front()->leaf;
+    // As near an edge of the window as the squares over a leaf are to each other.
+    const auto into = [](int at, int room)
+    {
+      const int last = room - target_size - target_gap;
+      return last < target_gap ? (room - target_size) / 2 : std::clamp(at, target_gap, last);
+    };
+    const auto clear_of_others = [&](rect_t r)
+    {
+      return std::none_of(found.begin(), found.end(),
+                          [&](const vacant_t &other)
+                          {
+                            const auto &o = other.square;
+                            return r.x < o.x + o.width + target_gap && o.x < r.x + r.width + target_gap && r.y < o.y + o.height + target_gap && o.y < r.y + r.height + target_gap;
+                          });
+    };
+    for (auto *home : homes)
+    {
+      // Asked of the layout: a box with no size has no bounds. One it did not reach is in a tab
+      // that is not shown, or scrolled out of sight.
+      const auto node = ui::mount(*home);
+      const auto at = runtime_placed(runtime, node.component, node.view);
+      if (!at || at->x > window.width || at->y > window.height || at->x + at->width < 0 || at->y + at->height < 0 || holds(within, *at))
+        continue;
+      const rect_t first{into(at->x + (at->width - target_size) / 2, window.width), into(at->y + (at->height - target_size) / 2, window.height), target_size, target_size};
+      // Homes with no width stand side by side in a row; anything else is taken to be stacked.
+      const bool sideways = at->width == 0 && at->height > 0;
+      auto square = first;
+      for (int n = 1; n <= 16 && !clear_of_others(square); ++n)
+      {
+        for (const int steps : {n, -n})
+        {
+          auto tried = first;
+          (sideways ? tried.x : tried.y) += steps * (target_size + target_gap);
+          if (tried.x >= 0 && tried.y >= 0 && tried.x + tried.width <= window.width && tried.y + tried.height <= window.height && clear_of_others(tried))
+          {
+            square = tried;
+            break;
+          }
+        }
+      }
+      // The room a panel would take: where the home is, as large as it is along what its parent
+      // gives it, and along what it has nothing of, as large as it was with something in it.
+      extent_t guess = home->held;
+      if (guess.width <= 0 || guess.height <= 0)
+      {
+        guess = smallest_float;
+        if (moving && moving->scope)
+        {
+          const auto leaf = moving->area.laid_out();
+          if (leaf.width > 0 && leaf.height > 0)
+            guess = {leaf.width, leaf.height};
+        }
+      }
+      rect_t room{at->x, at->y, std::min(at->width > 0 ? at->width : guess.width, window.width), std::min(at->height > 0 ? at->height : guess.height, window.height)};
+      room.x = std::clamp(room.x, 0, window.width - room.width);
+      room.y = std::clamp(room.y, 0, window.height - room.height);
+      found.push_back(vacant_t{home, *at, square, room});
+    }
+    return found;
+  }
+
+  // The homes that hold nothing where the drag is, found again, and shown again if any is
+  // somewhere else than it was shown.
+  void survey()
+  {
+    auto found = drag->over ? vacant_in(*drag->over) : std::vector<vacant_t>{};
+    if (found == drag->vacant)
+      return;
+    drag->vacant = std::move(found);
+    veil();
+    touch_all();
+  }
+
+  // Which window the drag is over: the homes there that hold nothing show their squares.
+  void hover(runtime_t *runtime)
+  {
+    if (drag->over == runtime)
+      return;
+    drag->over = runtime;
+    survey();
+  }
+
+  // A window has been laid out: what a drag over it shows is where things are now.
+  void laid_out(const runtime_t &runtime)
+  {
+    if (drag && drag->over == &runtime)
+      survey();
+  }
+
+  // What is under the drag in a runtime's window: the square of a home that holds nothing, or the
+  // innermost leaf.
   [[nodiscard]] aim_t find(runtime_t &runtime, point_t position) const
   {
+    // The squares of the homes are drawn over everything else, and so come first.
+    if (drag->over == &runtime)
+    {
+      for (const auto &home : drag->vacant)
+      {
+        if (!home.place->root && home.square.contains(position))
+          return aim_t{home.place->shared_from_this(), nullptr, home.room, zone_t::center, home.room, 0};
+      }
+    }
     aim_t best;
     long best_size = 0;
     const auto *moving = drag->panels.front()->leaf;
     // Whether the leaf would have nothing left: then no side of it is a place for what leaves it.
     const bool all = moving && moving->panels.size() == drag->panels.size();
-    // What stays where it is while it is dragged still shows what it holds, and the homes in there
-    // are no place for it.
-    rect_t within;
-    if (!drag->carried && moving && moving->scope && moving->active < moving->panels.size() && drags(*moving->panels[moving->active]))
-      within = moving->area.bounds();
-    const auto inside = [&](rect_t r) { return within.width > 0 && r.x >= within.x && r.y >= within.y && r.x + r.width <= within.x + within.width && r.y + r.height <= within.y + within.height; };
+    const auto within = staying(runtime);
     const auto take_if_smaller = [&](rect_t r, const std::shared_ptr<dock_place_t> &place, std::shared_ptr<dock_tree_t> leaf, zone_t zone)
     {
       const long size = long(r.width) * long(r.height);
       if (best.place && size >= best_size)
         return;
-      best = aim_t{place, std::move(leaf), r, zone};
+      best = aim_t{place, std::move(leaf), r, zone, {}, 0};
       best_size = size;
     };
     const auto look = [&](const std::shared_ptr<dock_place_t> &place)
     {
-      if (place.get() == drag->carried || place->runtime() != &runtime || !place->scope)
+      if (place.get() == drag->carried || place->runtime() != &runtime || !place->scope || !place->root)
         return;
-      if (!place->root)
-      {
-        const auto r = place->area.bounds();
-        if (place->site && r.contains(position) && !inside(r))
-          take_if_smaller(r, place, nullptr, zone_t::center);
-        return;
-      }
       const auto walk = [&](const auto &self, const std::shared_ptr<dock_tree_t> &node) -> void
       {
         if (!node->is_leaf())
@@ -893,7 +1087,7 @@ public:
           if (all || zone == zone_t::center)
             zone = zone_t::none;
         }
-        else if (inside(r))
+        else if (holds(within, r))
           return;
         take_if_smaller(r, place, node, zone);
       };
@@ -903,6 +1097,33 @@ public:
       look(place);
     for (const auto &f : floats)
       look(f.place);
+    if (!best.leaf || best.zone == zone_t::none)
+      return best;
+    // The room it would take there: half of a leaf it splits. Beside a dock space it keeps the
+    // size it has where it comes from, up to half of what the space has, and the space the rest.
+    best.room = room_of(best.area, best.zone);
+    if (best.zone != zone_t::center && is_space(*best.leaf))
+    {
+      const bool sideways = best.zone == zone_t::left || best.zone == zone_t::right;
+      const int most = std::max((sideways ? best.area.width : best.area.height) / 2, 1);
+      const auto own = moving && moving->scope ? moving->area.laid_out() : rect_t{};
+      const int natural = sideways ? own.width : own.height;
+      best.length = std::clamp(natural > 0 ? natural : most, std::min(space_least, most), most);
+      auto &room = best.room;
+      room = best.area;
+      if (sideways)
+      {
+        if (best.zone == zone_t::right)
+          room.x += room.width - best.length;
+        room.width = best.length;
+      }
+      else
+      {
+        if (best.zone == zone_t::bottom)
+          room.y += room.height - best.length;
+        room.height = best.length;
+      }
+    }
     return best;
   }
 
@@ -912,13 +1133,21 @@ public:
       return;
     if (drag->aim.place)
       drag->aim.place->touch();
-    // The window that goes with the pointer hangs from it and would hide the squares it is aimed
-    // at: over a place it is seen through, where the window system can do that.
-    if (drag->carried && bool(aimed.place) != bool(drag->aim.place))
-      see_through(*drag->carried, bool(aimed.place));
     drag->aim = std::move(aimed);
     if (drag->aim.place)
       drag->aim.place->touch();
+    veil();
+  }
+
+  // The window that goes with the pointer hangs from it and would hide the squares under it: over
+  // a window that shows any it is seen through, where the window system can do that.
+  void veil()
+  {
+    const bool on = bool(drag->aim.place) || !drag->vacant.empty();
+    if (!drag->carried || on == drag->veiled)
+      return;
+    drag->veiled = on;
+    see_through(*drag->carried, on);
   }
 
   static void see_through(dock_place_t &carried, bool on)
@@ -933,11 +1162,18 @@ public:
       return drop_action_t::none;
     if (phase == drop_phase_t::leave)
     {
-      aim({});
+      // Each window hears of the drag in its own time: the next one may have heard it come
+      // before this one hears it go, and what it is aimed at there stands.
+      const auto *aimed_in = drag->aim.place ? drag->aim.place->runtime() : nullptr;
+      if (!aimed_in || aimed_in == &runtime)
+        aim({});
+      if (drag->over == &runtime)
+        hover(nullptr);
       return drop_action_t::none;
     }
     if (phase != drop_phase_t::drop)
     {
+      hover(&runtime);
       aim(find(runtime, position));
       return drag->aim.zone != zone_t::none ? drop_action_t::move : drop_action_t::none;
     }
@@ -960,7 +1196,7 @@ public:
       return false;
     if (aimed.leaf && attached(*aimed.leaf))
     {
-      move_all(session.panels, *aimed.place, aimed.leaf.get(), aimed.zone);
+      move_all(session.panels, *aimed.place, aimed.leaf.get(), aimed.zone, aimed.length);
       return true;
     }
     if (!aimed.leaf && !aimed.place->root)
@@ -994,7 +1230,8 @@ public:
     touch_all();
   }
 
-  // Everything that looks different while a panel is dragged: empty homes show, and its tab is lit.
+  // Everything that looks different while a panel is dragged: the homes that hold nothing have
+  // their squares, and its tab is lit.
   void touch_all() const
   {
     for (const auto &[key, place] : sites)
@@ -1008,6 +1245,7 @@ public:
 
   runtime_t &host;
   std::unordered_map<dock_key_t, std::shared_ptr<dock_place_t>, dock_key_hash_t> sites;
+  std::uint64_t serials = 0;
   std::vector<float_t> floats;
   std::optional<drag_t> drag;
   // The program is ending: nothing moves any more.
@@ -1019,16 +1257,28 @@ public:
 node_t dock_panel_t::view() const
 {
   const auto &t = theme();
+  const auto &style = settings.style;
   const bool shown = leaf && leaf->active < leaf->panels.size() && leaf->panels[leaf->active].get() == this;
   const bool moving = manager.drags(*this);
-  color_t fill = clear;
+  color_t fill = style.tab;
   if (moving)
-    fill = t.accent_held;
+    fill = or_theme(style.tab_dragged, t.accent_held);
   else if (shown)
-    fill = t.control;
+    fill = or_theme(style.tab_shown, t.control);
   else if (tab.hovered())
-    fill = t.control_hovered;
-  return box_t{.color = fill, .events = tab, .padding = edges_t{10, 5, 10, 5}, .children = {text_t{.text = title(), .size = t.text_size - 1, .color = shown || moving ? t.text : t.text_muted}}};
+    fill = or_theme(style.tab_hovered, t.control_hovered);
+  text_t label{.text = title(),
+               .size = style.text_size > 0 ? style.text_size : t.text_size - 1,
+               .color = shown || moving ? or_theme(style.text_shown, t.text) : or_theme(style.text, t.text_muted),
+               .font = style.font,
+               .style = style.font_style};
+  if (style.line_width <= 0)
+    return box_t{.color = fill, .radius = style.radius, .events = tab, .padding = style.padding, .children = {std::move(label)}};
+  // The line is under the title of every tab, drawn only on the one shown: tabs of one height.
+  column_t parts{.align = align_t::stretch};
+  parts.children.push_back(box_t{.color = clear, .padding = style.padding, .children = {std::move(label)}});
+  parts.children.push_back(box_t{.size = {0, style.line_width}, .color = shown ? or_theme(style.line, t.accent) : clear});
+  return box_t{.color = fill, .radius = style.radius, .events = tab, .children = {std::move(parts)}};
 }
 
 behaviour_t dock_panel_t::behave(scope_t &scope_)
@@ -1083,7 +1333,7 @@ node_t dock_tree_t::view() const
     // Two panes that divide the room by `ratio`, each cutting what it holds to its share.
     const auto pane = [](const pressable_t &events, const std::shared_ptr<dock_tree_t> &side, float share)
     {
-      return box_t{.events = events, .grow = share, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {ui::mount(side)}};
+      return box_t{.color = clear, .events = events, .grow = share, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {ui::mount(side)}};
     };
     const bool lit = divider.hovered() || divider.held();
     box_t bar{.size = horizontal ? extent_t{divider_width, 0} : extent_t{0, divider_width},
@@ -1091,10 +1341,21 @@ node_t dock_tree_t::view() const
               .events = divider,
               .cursor = horizontal ? cursor_t::resize_horizontal : cursor_t::resize_vertical};
     const float share = std::clamp(ratio, 0.05f, 0.95f);
+    // Beside a dock space: one pane as long as it was made, cut to that, and the other the rest.
+    const auto kept = [&](const pressable_t &events, const std::shared_ptr<dock_tree_t> &side)
+    {
+      return box_t{.size = horizontal ? extent_t{length, 0} : extent_t{0, length},
+                   .color = clear,
+                   .events = events,
+                   .align_x = align_t::stretch,
+                   .align_y = align_t::stretch,
+                   .clip = true,
+                   .children = {ui::mount(side)}};
+    };
     std::vector<node_t> sides;
-    sides.push_back(pane(pane_a, a, share));
+    sides.push_back(length > 0 && length_of_a ? kept(pane_a, a) : pane(pane_a, a, length > 0 ? 1 : share));
     sides.push_back(std::move(bar));
-    sides.push_back(pane(pane_b, b, 1 - share));
+    sides.push_back(length > 0 && !length_of_a ? kept(pane_b, b) : pane(pane_b, b, length > 0 ? 1 : 1 - share));
     if (horizontal)
       return row_t{.align = align_t::stretch, .children = std::move(sides), .shares = true};
     return column_t{.align = align_t::stretch, .children = std::move(sides), .shares = true};
@@ -1103,8 +1364,14 @@ node_t dock_tree_t::view() const
   for (const auto &panel : panels)
     tabs.children.push_back(ui::mount(panel));
   column_t whole{.align = align_t::stretch};
-  whole.children.push_back(box_t{.color = t.field, .events = strip, .align_x = align_t::start, .children = {std::move(tabs)}});
-  box_t content{.grow = 1, .align_x = align_t::stretch, .align_y = align_t::stretch};
+  // The strip is the title bar of what the leaf shows, and looks as that panel asks. A dock space
+  // has none: it is no panel, and nothing takes it anywhere.
+  if (!dock_manager_t::is_space(*this))
+  {
+    const color_t behind = active < panels.size() ? or_theme(panels[active]->settings.style.strip, t.field) : t.field;
+    whole.children.push_back(box_t{.color = behind, .events = strip, .align_x = align_t::start, .align_y = align_t::end, .children = {std::move(tabs)}});
+  }
+  box_t content{.color = clear, .grow = 1, .align_x = align_t::stretch, .align_y = align_t::stretch};
   if (active < panels.size())
     content.children.push_back(panels[active]->declared);
   whole.children.push_back(std::move(content));
@@ -1112,7 +1379,7 @@ node_t dock_tree_t::view() const
   {
     // The tabs that are not shown stay mounted, far out of sight and cut to nothing: a panel's
     // behaviours run whether it is looked at or not.
-    box_t hidden{.size = {1, 1}, .align_x = align_t::start, .align_y = align_t::start, .clip = true};
+    box_t hidden{.size = {1, 1}, .color = clear, .align_x = align_t::start, .align_y = align_t::start, .clip = true};
     for (std::size_t i = 0; i < panels.size(); ++i)
     {
       if (i != active)
@@ -1120,7 +1387,7 @@ node_t dock_tree_t::view() const
     }
     whole.children.push_back(at_t{.x = -100000, .y = -100000, .children = {std::move(hidden)}});
   }
-  return box_t{.events = area, .align_x = align_t::stretch, .align_y = align_t::stretch, .children = {std::move(whole)}};
+  return box_t{.color = clear, .events = area, .align_x = align_t::stretch, .align_y = align_t::stretch, .children = {std::move(whole)}};
 }
 
 behaviour_t dock_tree_t::behave(scope_t &scope_)
@@ -1161,12 +1428,21 @@ behaviour_t dock_tree_t::behave(scope_t &scope_)
     const auto first = pane_a.laid_out();
     const auto second = pane_b.laid_out();
     const double start = horizontal ? first.x : first.y;
-    const double length = horizontal ? first.width : first.height;
-    const double both = length + (horizontal ? second.width : second.height);
+    const double before = horizontal ? first.width : first.height;
+    const double both = before + (horizontal ? second.width : second.height);
     const double at = horizontal ? event->position.x : event->position.y;
     if (event->phase == drag_phase_t::begin)
-      grab = at - (start + length);
-    else if (event->phase == drag_phase_t::move && both > 0)
+      grab = at - (start + before);
+    else if (event->phase != drag_phase_t::move || both <= 0)
+      continue;
+    else if (length > 0)
+    {
+      // The pane that keeps its length is given another; the other still has the rest.
+      const double least = std::min(double(space_least), both / 2);
+      const double first_now = std::clamp(at - grab - start, least, both - least);
+      length = int(std::lround(length_of_a ? first_now : both - first_now));
+    }
+    else
       ratio = float(std::clamp((at - grab - start) / both, 0.05, 0.95));
   }
 }
@@ -1175,7 +1451,6 @@ behaviour_t dock_tree_t::behave(scope_t &scope_)
 
 node_t dock_place_t::view() const
 {
-  const auto &t = theme();
   if (site && own && props.dock)
   {
     // The parent's latest word on its child: passed on to wherever the panel is shown.
@@ -1189,25 +1464,31 @@ node_t dock_place_t::view() const
         own->leaf->touch();
     }
   }
-  box_t whole{.events = area, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = !site};
+  box_t whole{.color = clear, .events = area, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = !site};
   if (root)
     whole.children.push_back(ui::mount(root));
-  else if (site && manager.drag)
-  {
-    // A home with nothing in it shows while something is dragged: somewhere to put it back.
-    const bool aimed = manager.drag->aim.place.get() == this;
-    whole.children.push_back(box_t{.size = {empty_home, empty_home},
-                                   .color = aimed ? color_t{t.accent.r, t.accent.g, t.accent.b, 0.3f} : t.field,
-                                   .radius = 4,
-                                   .border_width = 1,
-                                   .border_color = aimed ? t.accent : t.border});
-  }
-  if (root && manager.drag && manager.drag->aim.place.get() == this && manager.drag->aim.leaf)
+  if (!manager.drag)
+    return whole;
+  const auto &aim = manager.drag->aim;
+  if (root && aim.place.get() == this && aim.leaf)
   {
     // Where the dragged panel would go, and the squares it is aimed at, over everything here.
-    const auto &aim = manager.drag->aim;
     const auto origin = area.laid_out();
-    whole.children.push_back(ui::mount(overlay, {.area = {aim.area.x - origin.x, aim.area.y - origin.y, aim.area.width, aim.area.height}, .zone = aim.zone}).on_top());
+    const auto from = [&](rect_t r) { return rect_t{r.x - origin.x, r.y - origin.y, r.width, r.height}; };
+    whole.children.push_back(ui::mount(overlay, {.area = from(aim.area), .zone = aim.zone, .room = from(aim.room), .middle = !dock_manager_t::is_space(*aim.leaf)}).on_top());
+  }
+  else if (!root)
+  {
+    // A home that holds nothing takes no room, dragged over or not. Its square is drawn over the
+    // window, from where the layout last had this home, and the room it stands for once the drag
+    // is aimed at it.
+    const auto &vacant = manager.drag->vacant;
+    const auto here = std::find_if(vacant.begin(), vacant.end(), [&](const auto &home) { return home.place == this; });
+    if (here != vacant.end())
+    {
+      const auto from = [&](rect_t r) { return rect_t{r.x - here->at.x, r.y - here->at.y, r.width, r.height}; };
+      whole.children.push_back(ui::mount(overlay, {.zone = aim.place.get() == this ? zone_t::center : zone_t::none, .room = from(here->room), .home = from(here->square)}).on_top());
+    }
   }
   return whole;
 }
@@ -1222,8 +1503,7 @@ node_t dock_overlay_t::view() const
     over.children.push_back(at_t{.x = float(r.x), .y = float(r.y), .children = {std::move(box)}});
   };
   if (props.zone != zone_t::none)
-    add(room_of(props.area, props.zone), box_t{.color = color_t{t.accent.r, t.accent.g, t.accent.b, 0.25f}, .border_width = 1, .border_color = t.accent});
-  const auto targets = targets_in(props.area);
+    add(props.room, box_t{.color = color_t{t.accent.r, t.accent.g, t.accent.b, 0.25f}, .border_width = 1, .border_color = t.accent});
   const auto square = [&](rect_t r, zone_t zone)
   {
     const bool hot = props.zone == zone;
@@ -1251,7 +1531,14 @@ node_t dock_overlay_t::view() const
                  .align_y = down,
                  .children = {box_t{.size = part, .color = hot ? t.text : t.text_muted, .radius = 2}}});
   };
-  square(targets.center, zone_t::center);
+  if (props.home)
+  {
+    square(*props.home, zone_t::center);
+    return over;
+  }
+  const auto targets = targets_in(props.area);
+  if (props.middle)
+    square(targets.center, zone_t::center);
   square(targets.left, zone_t::left);
   square(targets.right, zone_t::right);
   square(targets.top, zone_t::top);
@@ -1310,6 +1597,11 @@ void dock_drag_ended(dock_manager_t &manager, runtime_t &runtime, drop_action_t 
 {
   (void)runtime;
   manager.drag_ended(action);
+}
+
+void dock_laid_out(dock_manager_t &manager, runtime_t &runtime)
+{
+  manager.laid_out(runtime);
 }
 
 namespace
@@ -1394,7 +1686,7 @@ docked_t docked(runtime_t &runtime, void *component, node_t (*view)(const void *
 bool undock(runtime_t &runtime, void *component, node_t (*view)(const void *))
 {
   const auto panel = panel_of(runtime, component, view);
-  if (!panel || !panel->leaf || !panel->leaf->place->site || panel->manager.drag)
+  if (!panel || !panel->leaf || !panel->leaf->place->site || panel->manager.drag || panel->settings.space)
     return false;
   auto *place = panel->manager.float_out(panel);
   if (place)

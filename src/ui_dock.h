@@ -27,6 +27,7 @@ Copyright (c) 2026 Jørgen Lind
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <vio/task.h>
@@ -59,6 +60,10 @@ drop_action_t dock_dragged(dock_manager_t &manager, runtime_t &runtime, drop_pha
 // A drag of a panel that began in this runtime's window is over.
 void dock_drag_ended(dock_manager_t &manager, runtime_t &runtime, drop_action_t action);
 
+// A runtime has laid its window out: where the homes with nothing in them are is known anew, and
+// with it where a drag over that window shows their squares.
+void dock_laid_out(dock_manager_t &manager, runtime_t &runtime);
+
 // A home whose parent has stopped mounting it may hold panels that were declared elsewhere. Whether
 // `component` is such a home, and those panels sent to their own homes: what a runtime does with
 // a home it did not reach, before it unmounts anything, so that they are not unmounted with it.
@@ -78,6 +83,13 @@ vio::task_t<void> dock_shutdown(std::shared_ptr<dock_manager_t> manager);
 void runtime_wake(runtime_t &runtime) noexcept;
 // From layout units to the window system's, the other way from scope_t::to_logical.
 [[nodiscard]] point_t runtime_to_window(const runtime_t &runtime, point_t logical) noexcept;
+// The window's size in layout units, as it was last laid out.
+[[nodiscard]] extent_t runtime_extent(const runtime_t &runtime) noexcept;
+// Where the last layout put a mounted component, in layout units. A pressable's bounds do not say
+// it for a box with no size, which is what a home with nothing in it is. Nothing for a component
+// the layout did not reach: not mounted, far out of sight (a tab that is not shown), or with its
+// corner cut away by a clip.
+[[nodiscard]] std::optional<rect_t> runtime_placed(const runtime_t &runtime, void *component, node_t (*view)(const void *));
 
 // Move a mounted component, with everything mounted under it, from one runtime to another: slots,
 // scopes and the behaviours running in them, untouched. `to` shows it once one of its views mounts

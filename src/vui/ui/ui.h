@@ -1303,11 +1303,46 @@ struct polyline_t
   float marker = 0;
 };
 
+// How a panel's tab is drawn, and the strip the tab stands in, which is the title bar of what is
+// docked (G111). A colour with no alpha, and a size of 0, is the theme's. One style given to every
+// panel is a look for all of them; a strip several panels share is drawn as the one it shows asks.
+struct dock_style_t
+{
+  // The strip behind the tabs.
+  color_t strip{0, 0, 0, 0};
+  // A tab: of the panel that is shown, under the pointer, while it is dragged, and any other,
+  // which the theme leaves without a fill.
+  color_t tab_shown{0, 0, 0, 0};
+  color_t tab_hovered{0, 0, 0, 0};
+  color_t tab_dragged{0, 0, 0, 0};
+  color_t tab{0, 0, 0, 0};
+  // The title: on the tab of the panel that is shown, and on the others.
+  color_t text_shown{0, 0, 0, 0};
+  color_t text{0, 0, 0, 0};
+  float text_size = 0;
+  // Empty for the window's font; and which face of its family.
+  font_t font;
+  font_style_t font_style = font_style_t::regular;
+  // The room around the title, and how round the tab's corners are.
+  edges_t padding{10, 5, 10, 5};
+  float radius = 0;
+  // A line along the bottom of the tab of the panel that is shown, this thick; 0 for none. Every
+  // tab is that much taller, so that they stay in line.
+  color_t line{0, 0, 0, 0};
+  int line_width = 0;
+  friend bool operator==(const dock_style_t &, const dock_style_t &) = default;
+};
+
 // What makes a mounted child a panel the user can take out of its window (G111): mount_t::dockable.
 struct dock_t
 {
   // On the panel's tab, and the title of the window it floats in.
   std::string title;
+  // `ui::mount(log).dockable({.title = "Log", .style = {.tab_shown = blue, .line_width = 2}})`
+  dock_style_t style;
+  // Not a panel but somewhere to dock them (mount_t::dock_space): the child stays where it is
+  // mounted, with no tab, and gives the panels dropped on its sides room beside it.
+  bool space = false;
   friend bool operator==(const dock_t &, const dock_t &) = default;
 };
 
@@ -1336,13 +1371,28 @@ struct mount_t
   // A panel (G111): the child is shown under a tab with its title, and the tab is dragged to take
   // the child, with everything it mounts, out of the window into one of its own, or onto another
   // panel to share its place, beside it or as a tab among its tabs. Its behaviours run on through
-  // all of it. Where the parent mounts it is its home: empty while the panel is elsewhere, and
-  // where it returns when its floating window is closed.
+  // all of it. Where the parent mounts it is its home: it holds nothing and takes no room while
+  // the panel is elsewhere, and is where the panel returns when its floating window is closed.
+  // A panel dragged over the window is shown where it can go in squares drawn over it: five over
+  // the panel under the pointer, four over a dock space, and one for each home that holds nothing.
   std::shared_ptr<const dock_t> dock;
 
   // `ui::mount(inspector).dockable({.title = "Inspector"})`
   [[nodiscard]] mount_t dockable(dock_t settings = {}) &&
   {
+    dock = std::make_shared<const dock_t>(std::move(settings));
+    return std::move(*this);
+  }
+  // `ui::mount(document).dock_space()`: the child is what panels are docked around, as a document
+  // is in an editor (G111). It stays where it is mounted and has no tab. A panel dragged over it
+  // is shown a square for each of its sides, and one dropped there stands on that side of it, as
+  // large as the panel was, with a divider to drag; the child has what is left, and what a
+  // window that grows adds. Give it the room in its parent that the panels are to share with it:
+  // mount it in a box that grows.
+  [[nodiscard]] mount_t dock_space() &&
+  {
+    dock_t settings;
+    settings.space = true;
     dock = std::make_shared<const dock_t>(std::move(settings));
     return std::move(*this);
   }
@@ -1974,7 +2024,7 @@ enum class docked_t : std::uint8_t
   none,
   // Where its parent mounts it.
   home,
-  // In another panel's place, beside it or among its tabs.
+  // In another panel's place, beside it or among its tabs, or beside a dock space.
   elsewhere,
   // In a window of its own, alone or with other panels.
   floating,
@@ -1996,7 +2046,8 @@ template <component C>
   return detail::docked(detail::scope_runtime(scope), node.component, node.view);
 }
 // Take a dockable child out into a window of its own, as dragging its tab out does; the window
-// system places the window. False when it is no panel, floats already, or no window can be made.
+// system places the window. False when it is no panel (a dock space is none), floats already, or
+// no window can be made.
 template <component C>
 bool undock(scope_t &scope, const C &child)
 {

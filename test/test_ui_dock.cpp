@@ -58,16 +58,17 @@ struct seen_t
 {
   ui::rect_t rect;
   const ui::pressable_t *source = nullptr;
+  ui::color_t color;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
 
 template <typename C>
-void drive(C &root, std::vector<seen_t> &seen, act_t act)
+void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {400, 300})
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, C &root, std::vector<seen_t> &seen, act_t act) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -75,7 +76,7 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                  auto display = vui::display_t::open(loop, display_config);
                  REQUIRE(display.has_value());
                  {
-                   auto window = vui::window_t::create(*display, {.size = {400, 300}});
+                   auto window = vui::window_t::create(*display, {.size = size});
                    ui::run_config_t config;
                    layouts = 0;
                    config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
@@ -83,7 +84,7 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                      ++layouts;
                      seen.clear();
                      for (const auto &item : items)
-                       seen.push_back({item.rect, item.box->events.source});
+                       seen.push_back({item.rect, item.box->events.source, item.color});
                    };
                    auto running = ui::run(*window, root, std::move(config));
                    co_await settle(loop);
@@ -92,7 +93,7 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                    co_await std::move(running);
                  }
                  loop.stop();
-               }(loop, root, seen, std::move(act)));
+               }(loop, root, seen, std::move(act), size));
 }
 
 // The pause between a test's steps: time for the windows to take what was sent, lay out and draw.
@@ -150,13 +151,13 @@ vio::task_t<void> drag_from(vio::event_loop_t &loop, vui::window_t &window, vui:
   co_await settle(loop);
 }
 
-// A tab dragged out of the window and let go over nothing: its panel floats.
-vio::task_t<void> tear_out(vio::event_loop_t &loop, vui::window_t &window, vui::point_t tab)
+// A tab dragged out of the window and let go over nothing, at `to`: its panel floats.
+vio::task_t<void> tear_out(vio::event_loop_t &loop, vui::window_t &window, vui::point_t tab, vui::point_t to = {600, 150})
 {
   co_await drag_from(loop, window, tab);
-  move(window, {600, 150});
+  move(window, to);
   co_await settle(loop);
-  button(window, {600, 150}, false);
+  button(window, to, false);
   co_await settle(loop);
 }
 
@@ -190,11 +191,47 @@ std::vector<ui::rect_t> tabs_in(const std::vector<seen_t> &seen, const ui::rect_
   for (const auto &s : seen)
   {
     const auto &r = s.rect;
-    if (s.source && r.y == place.y && r.height > 0 && r.height < 40 && r.x >= place.x && r.width < place.width && r.x + r.width <= place.x + place.width)
+    if (s.source && r.y == place.y && r.height > 0 && r.height < 60 && r.x >= place.x && r.width < place.width && r.x + r.width <= place.x + place.width)
       tabs.push_back(r);
   }
   std::sort(tabs.begin(), tabs.end(), [](const ui::rect_t &a, const ui::rect_t &b) { return a.x < b.x; });
   return tabs;
+}
+
+// The squares a drag shows, as large as the manager draws them in a place this large: the five
+// over a leaf it is aimed at, and one for each home that holds nothing. Left to right.
+std::vector<ui::rect_t> squares(const std::vector<seen_t> &seen)
+{
+  std::vector<ui::rect_t> all;
+  for (const auto &s : seen)
+  {
+    if (!s.source && s.rect.width == 34 && s.rect.height == 34)
+      all.push_back(s.rect);
+  }
+  std::sort(all.begin(), all.end(), [](const ui::rect_t &a, const ui::rect_t &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+  return all;
+}
+
+// The strip of the leaf that fills `place`: as wide as the place, at its top.
+seen_t strip_in(const std::vector<seen_t> &seen, const ui::rect_t &place)
+{
+  for (const auto &s : seen)
+  {
+    if (s.source && s.rect.x == place.x && s.rect.y == place.y && s.rect.width == place.width && s.rect.height > 0 && s.rect.height < 60)
+      return s;
+  }
+  return {};
+}
+
+// What a pressable's box at `rect` is filled with.
+ui::color_t fill_at(const std::vector<seen_t> &seen, const ui::rect_t &rect)
+{
+  for (const auto &s : seen)
+  {
+    if (s.source && s.rect == rect)
+      return s.color;
+  }
+  return {};
 }
 
 // Where a panel is, by its component.
@@ -722,12 +759,21 @@ TEST_CASE("ui dock: tabs change places along their strip, and the strip beside t
           CHECK(left_at.window != &window);
           CHECK(left_at.window == right_at.window);
 
-          // And by its strip that window is taken back whole, to the left panel's home.
+          // And by its strip that window is taken back whole, to the left panel's home: both homes
+          // hold nothing, and over the first window each has its square, in the middle of its half.
           auto *floating = left_at.window;
           co_await drag_from(loop, *floating, {other.width - 20.0, 8.0});
           const auto back = rect_of(seen, &root.slot_left);
           REQUIRE(back.width > 0);
-          const auto held = co_await carry_to(loop, *floating, window, {back.x + 10.0, back.y + 10.0});
+          auto held = co_await carry_to(loop, *floating, window, {back.x + 10.0, back.y + 10.0});
+          const auto homes = squares(seen);
+          REQUIRE(homes.size() == 2);
+          CHECK(centre(homes[0]).x == doctest::Approx(centre(back).x).epsilon(0.02));
+          CHECK(centre(homes[0]).y == doctest::Approx(centre(back).y).epsilon(0.02));
+          // Beside the squares nothing takes it.
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+          held = co_await carry_to(loop, *floating, window, centre(homes[0]));
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
           button(*floating, held, false);
           co_await settle(loop);
           co_await settle(loop);
@@ -826,6 +872,152 @@ struct nest_root_t
   ui::node_t view() const
   {
     return ui::box_t{.align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(outer).dockable({.title = "Outer"})}};
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+// Two panels straight in a row, with something of the program's between them: a home that holds
+// nothing has no width there.
+struct flat_root_t
+{
+  panel_t left, right;
+  ui::pressable_t middle;
+  ui::pressable_t idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    return ui::row_t{.align = ui::align_t::stretch,
+                     .children = {ui::mount(left).dockable({.title = "Left"}), ui::box_t{.events = middle, .grow = 1}, ui::mount(right).dockable({.title = "Right"})}};
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+// Two panels side by side with nothing between them: with both out, their homes are in one spot.
+struct pair_root_t
+{
+  panel_t first, second;
+  ui::pressable_t rest;
+  ui::pressable_t idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    return ui::row_t{.align = ui::align_t::stretch,
+                     .children = {ui::mount(first).dockable({.title = "First"}), ui::mount(second).dockable({.title = "Second"}), ui::box_t{.events = rest, .grow = 1}}};
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+// A panel that holds a panel, beside one that holds none.
+struct nest_pair_root_t
+{
+  outer_t outer;
+  panel_t other;
+  ui::pressable_t slot_outer, slot_other;
+  ui::pressable_t idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    ui::row_t row{.align = ui::align_t::stretch};
+    row.children.push_back(ui::box_t{.events = slot_outer, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(outer).dockable({.title = "Outer"})}});
+    row.children.push_back(ui::box_t{.events = slot_other, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(other).dockable({.title = "Other"})}});
+    return row;
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+// What panels are docked around: it counts how often its behaviour started.
+struct document_t
+{
+  ui::pressable_t body;
+  int started = 0;
+
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {60, 60}, .events = body};
+  }
+  ui::behaviour_t behave(ui::scope_t &)
+  {
+    ++started;
+    auto pressed = ui::subscribe<ui::press_event_t>(body);
+    while (co_await pressed)
+    {
+    }
+  }
+};
+
+// A dock space between two panels, with the room that is left of the row.
+struct space_root_t
+{
+  panel_t left, right;
+  document_t document;
+  ui::pressable_t slot;
+  ui::pressable_t idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    ui::row_t row{.align = ui::align_t::stretch};
+    row.children.push_back(ui::mount(left).dockable({.title = "Left"}));
+    row.children.push_back(ui::box_t{.events = slot, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(document).dock_space()}});
+    row.children.push_back(ui::mount(right).dockable({.title = "Right"}));
+    return row;
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+// Two panels, the left one with a look of its own, which the test changes.
+struct styled_root_t
+{
+  panel_t left, right;
+  ui::pressable_t slot_left, slot_right;
+  ui::dock_style_t style;
+  ui::pressable_t idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    ui::row_t row{.align = ui::align_t::stretch};
+    row.children.push_back(ui::box_t{.events = slot_left, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(left).dockable({.title = "Left", .style = style})}});
+    row.children.push_back(ui::box_t{.events = slot_right, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(right).dockable({.title = "Right"})}});
+    return row;
   }
   ui::behaviour_t behave(ui::scope_t &s)
   {
@@ -953,6 +1145,350 @@ TEST_CASE("ui dock: a panel takes the panels inside it along, and they leave it 
           CHECK(inner.window == &window);
         });
   CHECK(root.outer.inner.ended == 1);
+}
+
+TEST_CASE("ui dock: a home that holds nothing takes no room, and a square over the window stands for it")
+{
+  flat_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          const auto before = rect_of(seen, &root.middle);
+          REQUIRE(before.x >= 120);
+          co_await tear_out(loop, window, {12, 8});
+          auto at = where(*root.scope, &root.left);
+          REQUIRE(at.floating);
+          auto *floating = at.window;
+          // What was beside it has its room now, and nothing stands where it was.
+          CHECK(rect_of(seen, &root.middle).x == 0);
+          CHECK(squares(seen).empty());
+
+          // Held by its tab and taken over the first window, beside every panel there: its home
+          // shows as a square by the edge it is at, over what is there, which stays where it is.
+          co_await drag_from(loop, *floating, {12, 8});
+          CHECK(squares(seen).empty());
+          auto held = co_await carry_to(loop, *floating, window, {200, 150});
+          const auto homes = squares(seen);
+          REQUIRE(homes.size() == 1);
+          CHECK(homes[0].x == 6);
+          CHECK(homes[0].y == (300 - 34) / 2);
+          CHECK(rect_of(seen, &root.middle).x == 0);
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+          // The window that goes with the pointer would hide the square: it is seen through.
+          CHECK(floating->impl()->opacity < 1.0f);
+
+          // Out of the window the square is gone, and back over it there again.
+          held = co_await carry_to(loop, *floating, window, {600, 150});
+          CHECK(squares(seen).empty());
+          CHECK(floating->impl()->opacity == 1.0f);
+          held = co_await carry_to(loop, *floating, window, centre(homes[0]));
+          REQUIRE(squares(seen).size() == 1);
+          // Aimed at, it shows the room the panel would take: where it was, as wide as it was.
+          CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
+          const ui::rect_t room{0, 0, before.x, 300};
+          CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !s.source && s.rect == room; }));
+          CHECK(rect_of(seen, &root.middle).x == 0);
+
+          button(*floating, held, false);
+          co_await settle(loop);
+          co_await settle(loop);
+          at = where(*root.scope, &root.left);
+          CHECK(at.home);
+          CHECK(at.window == &window);
+          CHECK(rect_of(seen, &root.middle).x == before.x);
+          CHECK(squares(seen).empty());
+          CHECK(root.left.started == 1);
+          CHECK(root.left.ended == 0);
+        });
+}
+
+TEST_CASE("ui dock: two homes that hold nothing in one spot each have a square, and either takes any panel")
+{
+  pair_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // Both out, the second let go clear of the first one's window. Its tab is where the
+          // first one's was, once that has left.
+          co_await tear_out(loop, window, {12, 8});
+          co_await tear_out(loop, window, {20, 8}, {460, 290});
+          auto first = where(*root.scope, &root.first);
+          auto second = where(*root.scope, &root.second);
+          REQUIRE(first.floating);
+          REQUIRE(second.floating);
+          REQUIRE(first.window != second.window);
+          CHECK(rect_of(seen, &root.rest).x == 0);
+
+          co_await drag_from(loop, *first.window, {12, 8});
+          auto held = co_await carry_to(loop, *first.window, window, {300, 150});
+          auto homes = squares(seen);
+          REQUIRE(homes.size() == 2);
+          CHECK(homes[0].x == 6);
+          CHECK(homes[1].x == 6 + 34 + 6);
+          CHECK(homes[0].y == homes[1].y);
+          // Onto the second square: the first panel is in the second one's home.
+          held = co_await carry_to(loop, *first.window, window, centre(homes[1]));
+          button(*first.window, held, false);
+          co_await settle(loop);
+          co_await settle(loop);
+          first = where(*root.scope, &root.first);
+          CHECK(!first.floating);
+          CHECK(!first.home);
+          CHECK(first.window == &window);
+          CHECK(rect_of(seen, &root.first.body).width > 0);
+
+          // And the second panel onto the square that is left, which is the first one's home.
+          co_await drag_from(loop, *second.window, {12, 8});
+          held = co_await carry_to(loop, *second.window, window, {300, 150});
+          homes = squares(seen);
+          REQUIRE(homes.size() == 1);
+          held = co_await carry_to(loop, *second.window, window, centre(homes[0]));
+          button(*second.window, held, false);
+          co_await settle(loop);
+          co_await settle(loop);
+          second = where(*root.scope, &root.second);
+          CHECK(!second.floating);
+          CHECK(!second.home);
+          CHECK(second.window == &window);
+          // Each where the other was declared: the second one first in the row.
+          CHECK(rect_of(seen, &root.second.body).x < rect_of(seen, &root.first.body).x);
+          CHECK(root.first.started == 1);
+          CHECK(root.second.started == 1);
+          CHECK(root.first.ended == 0);
+          CHECK(root.second.ended == 0);
+        });
+}
+
+TEST_CASE("ui dock: a home in a tab that is not shown has no square")
+{
+  nest_pair_root_t root;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          auto &scope = *root.scope;
+          auto &inner = root.outer.inner;
+          // The one inside is out, and the panel it belongs in is a tab of the other one's place.
+          REQUIRE(ui::undock(scope, inner));
+          co_await settle(loop);
+          co_await settle(loop);
+          auto *floating = where(scope, &inner).window;
+          REQUIRE(floating != nullptr);
+          REQUIRE(floating != &window);
+          co_await drag_from(loop, window, tab_of(rect_of(seen, &root.slot_outer)));
+          const auto other = rect_of(seen, &root.slot_other);
+          const auto aim = target(other, 0);
+          move(window, aim);
+          co_await settle(loop);
+          move(window, aim);
+          co_await settle(loop);
+          button(window, aim, false);
+          co_await settle(loop);
+          co_await settle(loop);
+          REQUIRE(where(scope, &root.outer).window == &window);
+          REQUIRE(!where(scope, &root.outer).home);
+          REQUIRE(rect_of(seen, &root.outer.body).width > 0);
+
+          // Over what the outer panel left, beside its square: two homes hold nothing and are in
+          // sight, the outer one's and, inside the outer panel where it is now, the inner one's.
+          const auto vacated = rect_of(seen, &root.slot_outer);
+          const auto shared = rect_of(seen, &root.slot_other);
+          REQUIRE(vacated.width > 60);
+          const vui::point_t beside{vacated.x + 10.0, vacated.y + 40.0};
+          co_await drag_from(loop, *floating, {12, 8});
+          auto held = co_await carry_to(loop, *floating, window, beside);
+          CHECK(squares(seen).size() == 2);
+          held = co_await carry_to(loop, *floating, window, {600, 150});
+          button(*floating, held, false);
+          co_await settle(loop);
+          REQUIRE(where(scope, &inner).floating);
+
+          // The other panel's tab is pressed: the outer one is a tab that is not shown, and the
+          // home inside it is nowhere a panel could be seen to go.
+          const auto tabs = tabs_in(seen, shared);
+          REQUIRE(tabs.size() == 2);
+          move(window, centre(tabs[0]));
+          co_await settle(loop);
+          button(window, centre(tabs[0]), true);
+          button(window, centre(tabs[0]), false);
+          co_await settle(loop);
+          REQUIRE(rect_of(seen, &root.outer.body).width == 0);
+          co_await drag_from(loop, *floating, {20, 8});
+          held = co_await carry_to(loop, *floating, window, beside);
+          CHECK(squares(seen).size() == 1);
+          held = co_await carry_to(loop, *floating, window, {600, 150});
+          button(*floating, held, false);
+          co_await settle(loop);
+          CHECK(inner.started == 1);
+          CHECK(inner.ended == 0);
+        });
+}
+
+TEST_CASE("ui dock: a tab and its strip are drawn as the panel's style says, and as the theme does where it says nothing")
+{
+  styled_root_t root;
+  root.style.strip = {0.1f, 0.2f, 0.3f, 1};
+  root.style.tab_shown = {0.9f, 0.1f, 0.1f, 1};
+  root.style.padding = {16, 7, 16, 7};
+  root.style.line = {0.1f, 0.9f, 0.1f, 1};
+  root.style.line_width = 3;
+  std::vector<seen_t> seen;
+  drive(root, seen,
+        [&](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
+        {
+          const auto &t = ui::theme();
+          const auto left = rect_of(seen, &root.slot_left);
+          const auto right = rect_of(seen, &root.slot_right);
+          auto styled = tabs_in(seen, left);
+          const auto plain = tabs_in(seen, right);
+          REQUIRE(styled.size() == 1);
+          REQUIRE(plain.size() == 1);
+          // The theme's, where nothing was said.
+          CHECK(fill_at(seen, plain[0]) == t.control);
+          CHECK(strip_in(seen, right).color == t.field);
+          // The style's.
+          CHECK(fill_at(seen, styled[0]) == root.style.tab_shown);
+          CHECK(strip_in(seen, left).color == root.style.strip);
+          // More room around the title, and the line under it.
+          CHECK(styled[0].height == plain[0].height + 2 * (7 - 5) + 3);
+          const ui::rect_t line{styled[0].x, styled[0].y + styled[0].height - 3, styled[0].width, 3};
+          CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return s.rect == line && s.color == root.style.line; }));
+          // A box that is given no colour is black. None of the toolkit's own is: what only places
+          // a panel draws nothing, so the panel is over whatever its parent draws.
+          const auto mine = [&](const ui::pressable_t *source) { return source == &root.slot_left || source == &root.slot_right || source == &root.left.body || source == &root.right.body; };
+          CHECK(std::none_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !mine(s.source) && s.color == ui::color_t{0, 0, 0, 1}; }));
+          // The strip is as tall as its tab, so what the panel shows starts under the taller one.
+          CHECK(rect_of(seen, &root.left.body).y > rect_of(seen, &root.right.body).y);
+
+          // A style the parent changes is a prop like any other: it reaches the tab.
+          root.style.tab_shown = {0.2f, 0.2f, 0.9f, 1};
+          root.style.text_size = 22;
+          root.scope->invalidate();
+          co_await settle(loop);
+          co_await settle(loop);
+          const auto restyled = tabs_in(seen, left);
+          REQUIRE(restyled.size() == 1);
+          CHECK(fill_at(seen, restyled[0]) == root.style.tab_shown);
+          CHECK(restyled[0].height > styled[0].height);
+          CHECK(root.left.started == 1);
+        });
+}
+
+TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a panel dropped there stands beside it at its own size")
+{
+  space_root_t root;
+  std::vector<seen_t> seen;
+  drive(
+    root, seen,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      auto &scope = *root.scope;
+      // A dock space is no panel: no tab over it, and nothing takes it out.
+      CHECK(rect_of(seen, &root.document.body).y == rect_of(seen, &root.slot).y);
+      CHECK(ui::docked(scope, root.document) == ui::docked_t::home);
+      CHECK(!ui::undock(scope, root.document));
+
+      co_await tear_out(loop, window, {12, 8}, {1100, 150});
+      auto at = where(scope, &root.left);
+      REQUIRE(at.floating);
+      auto *floating = at.window;
+      const auto space = rect_of(seen, &root.slot);
+      CHECK(space.x == 0);
+      REQUIRE(space.width > 500);
+
+      // Over the space, beside its squares: one for each side and none in the middle, and the
+      // square of the home the panel left.
+      co_await drag_from(loop, *floating, {12, 8});
+      auto held = co_await carry_to(loop, *floating, window, {space.x + 100.0, space.y + 40.0});
+      CHECK(squares(seen).size() == 5);
+      CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+      held = co_await carry_to(loop, *floating, window, target(space, 0));
+      CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+      // On its left square: the room shown is as wide as the panel is where it floats, not half
+      // of the space.
+      held = co_await carry_to(loop, *floating, window, target(space, 1));
+      CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
+      const ui::rect_t room{space.x, space.y, 200, space.height};
+      CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !s.source && s.rect == room; }));
+      button(*floating, held, false);
+      co_await settle(loop);
+      co_await settle(loop);
+
+      at = where(scope, &root.left);
+      CHECK(!at.floating);
+      CHECK(!at.home);
+      CHECK(at.window == &window);
+      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      auto panel = rect_of(seen, &root.left.body);
+      auto document = rect_of(seen, &root.document.body);
+      CHECK(panel.x == space.x);
+      CHECK(panel.width == 200);
+      CHECK(document.x == space.x + 200 + 4);
+      CHECK(document.x + document.width == space.x + space.width);
+      // The space is the component it was, and still has no tab.
+      CHECK(document.y == space.y);
+      CHECK(root.document.started == 1);
+      CHECK(root.left.started == 1);
+
+      // The divider gives the panel another width, and the space what is left.
+      ui::rect_t bar;
+      for (const auto &s : seen)
+      {
+        if (s.source && s.rect.width == 4 && s.rect.height >= space.height - 1)
+          bar = s.rect;
+      }
+      REQUIRE(bar.width == 4);
+      CHECK(bar.x == space.x + 200);
+      const auto grip = centre(bar);
+      move(window, grip);
+      co_await settle(loop);
+      button(window, grip, true);
+      co_await settle(loop);
+      move(window, {grip.x - 25, grip.y});
+      co_await settle(loop);
+      move(window, {grip.x - 50, grip.y});
+      co_await settle(loop);
+      button(window, {grip.x - 50, grip.y}, false);
+      co_await settle(loop);
+      panel = rect_of(seen, &root.left.body);
+      document = rect_of(seen, &root.document.body);
+      CHECK(panel.width == 150);
+      CHECK(document.x == space.x + 150 + 4);
+
+      // The other panel leaves the row: the space has its room too, and the panel beside it is as
+      // wide as it was.
+      const auto other = rect_of(seen, &root.right.body);
+      co_await tear_out(loop, window, {other.x + 12.0, 8.0}, {1100, 400});
+      REQUIRE(where(scope, &root.right).floating);
+      const auto wider = rect_of(seen, &root.slot);
+      CHECK(wider.width == space.width + other.width);
+      CHECK(rect_of(seen, &root.left.body).width == 150);
+      CHECK(rect_of(seen, &root.document.body).width == document.width + other.width);
+
+      // A window that grows adds to the space, and the panel beside it is as wide as it was.
+      REQUIRE(window.set_size({1000, 500}).has_value());
+      co_await settle(loop);
+      co_await settle(loop);
+      CHECK(rect_of(seen, &root.slot).width == 1000);
+      CHECK(rect_of(seen, &root.left.body).width == 150);
+      CHECK(rect_of(seen, &root.document.body).width == 1000 - 150 - 4);
+
+      // Sent home, the panel is where its parent mounts it, and the space is whole again.
+      ui::redock(scope, root.left);
+      co_await settle(loop);
+      co_await settle(loop);
+      CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+      const auto whole = rect_of(seen, &root.slot);
+      document = rect_of(seen, &root.document.body);
+      CHECK(document.x == whole.x);
+      CHECK(document.width == whole.width);
+      CHECK(root.document.started == 1);
+      CHECK(root.left.started == 1);
+      CHECK(root.left.ended == 0);
+    },
+    {900, 500});
 }
 
 TEST_CASE("ui layout: a row that shares divides its whole length by grow, whatever its children hold")

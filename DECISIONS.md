@@ -2386,9 +2386,41 @@ What is alone in a floating window takes that window as it is. A tab dragged alo
 strip changes places with its neighbours first, and leaves once it is out of the strip. A double
 click on a tab floats the panel, or sends a floating one home. Over a leaf five squares show:
 the middle one joins its tabs, the others split it on that side, and a tint shows the room the
-panel would get. A home with nothing in it shows while anything is dragged. The squares are
-mounted on top (G46): anything drawn inside the place would be part of what the place is as
-large as, and it grew by a frame's worth each frame when they were.
+panel would get. The squares are mounted on top (G46): anything drawn inside the place would be
+part of what the place is as large as, and it grew by a frame's worth each frame when they were.
+
+**Squares everywhere, and no empty area.** A home with nothing in it used to open a strip of
+room while anything was dragged, which moved everything beside it and looked nothing like the
+squares over a panel. Now a home that holds nothing takes no room, dragged over or not, and a
+drag over its window shows one square for it, drawn over the window where the home is: by the
+edge it lies at, moved clear of the square of another home in the same spot. Aimed at, it tints
+the room a panel put there would take, which is the size the home had when it last held
+something. A box of no size is not among what the layout reports, so the runtime stamps every
+slot with where the last layout put it (`runtime_placed`), and the manager reads the homes from
+that after each layout (`dock_laid_out`). A home in a tab that is not shown has no square.
+
+**A dock space.** `ui::mount(document).dock_space()` makes the child what panels are docked
+around, as the document is in an editor. It is a site whose panel has no tab and never leaves:
+no strip is drawn over it, `ui::undock` is false for it and `ui::docked` says `home`. Over it
+four squares show, one for each side and none in the middle, since it shares its room with
+nothing. A panel dropped on one stands on that side, as long as it was where it came from (at
+most half of what the space had, at least 40), and keeps that length: the split has a `length`
+for one side instead of a ratio, the space has the rest, and a window that grows adds to the
+space. The divider gives the panel another length. A panel beside a dock space is `elsewhere`,
+and its home still has its square. Homes and a dock space are both there because they say
+different things: a home is one fixed spot the program laid out, and a dock space is room the
+user divides.
+
+**A tab's look is the panel's.** `dock_t::style` (`dock_style_t`) says how the panel's tab and
+the strip behind it are drawn: fill for each state of the tab, text colour, size, font and
+style, padding, radius, and a line under the tab that is shown. A colour with no alpha and a
+size of 0 are the theme's, so a style says only what differs. The strip is drawn as the panel
+it shows asks.
+
+**The toolkit's own boxes draw nothing.** A box given no colour is opaque black, and the boxes
+that only place a panel (the site, the leaf, the panes, the padding of a tab) had none: a panel
+with no background of its own was black where a child mounted without the setting showed its
+parent. They are all clear now, and a test looks for a black box.
 
 **Seen through over a place.** The window that goes with the pointer hangs from it by its tab,
 and covers what is under and to the right of the pointer, most of the squares among it. While
@@ -2419,7 +2451,11 @@ window, and gets its parent's props there; dropped beside another panel, among i
 empty home; a floating window closed by the user; a child its parent stops mounting, and
 another's panel that was in its home; tabs changing places; a whole leaf out and back by its
 strip; the divider; a panel inside a panel, and both sent home in one turn; a window closed
-under a drag; a drop heard after the drag's end; `shares`; that the carried window is seen through over a place and not beside it; and the
+under a drag; a drop heard after the drag's end; `shares`; that the carried window is seen through over a place and not beside it; a
+home that holds nothing taking no room and its square; two such homes in one spot; none for a
+home in a hidden tab; a tab and strip drawn as a style says; a dock space's four squares, a
+panel dropped beside it at its own width, the divider there, the space growing with the window
+and whole again once the panel is sent home; and the
 display's drag by itself. On Windows (`test/test_win32.cpp`): an owned window, its content's
 place, which window is on top at a place, and the layered style coming and going with frames
 still delivered. On X11 (`test/test_x11.cpp`, Xvfb, bare and under
@@ -2428,8 +2464,8 @@ windows, placing, the stacking order, the drag, the opacity property. On Wayland
 (`test/wayland_mock.cpp`) for the requests, with and without `xdg_toplevel_drag_v1`, and a real
 KWin 6.8 of the test's own (`test/run_kwin.sh`, its fake input moving the pointer) for the drag
 itself and for the toolkit: a tab pulled out of a window `ui::run` draws, its window carried by
-the compositor, docked back by its tab, and out and beside the other panel in one pull; and the
-same with the protocol turned off (`VUI_WAYLAND_TOPLEVEL_DRAG=0`). `vui_ui_dock --ui-test`
+the compositor, docked back on the square of its home, and out and beside the other panel in
+one pull; and the same with the protocol turned off (`VUI_WAYLAND_TOPLEVEL_DRAG=0`). `vui_ui_dock --ui-test`
 floats panels and sends them home with a real renderer in each window, on Windows (Direct3D 11
 and Vulkan) and in `test/run_linux.sh` on X11 and weston under ASan.
 
@@ -2438,9 +2474,14 @@ backend and the Win32 calls under it by themselves; `vui_ui_dock` is to be tried
 anything on macOS, where the Cocoa code has not been compiled; the web past compiling and
 linking; compositors other than KWin with either protocol. A see-through window has been looked
 at on Windows only, with Direct3D 11: on X11 and Wayland the tests see what is asked of the
-window system, not what it draws.
+window system, not what it draws. A drop on a dock space is driven on the null backend only
+(the KWin test drops on a home's square), and the squares, the tinted room and a styled tab
+have been looked at as pictures Direct3D 11 drew of that test's display list and of the example
+at rest.
 
-Not done: saving a layout and putting it back, and placing a panel beside another from code; a
+Not done: a room too short for the panels beside a dock space does not shorten them, and they
+are cut where the window ends, as everything is; a panel's length there is not given from code;
+saving a layout and putting it back, and placing a panel beside another from code; a
 floating window that has been split is docked one leaf at a time; a drag begun by touch; a panel
 that shows a texture made in a GL context the program lent (G109) shows nothing in a floating
 window, whose renderer is another; Direct3D and Metal make a device for each floating window.

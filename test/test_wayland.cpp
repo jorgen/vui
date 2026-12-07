@@ -1018,8 +1018,8 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           CHECK(std::abs(in_floating.at.x - 12 / unit.x) <= 3);
           MESSAGE("the floating window's content is " << in_floating.at.y << " down from where the pointer came into it");
 
-          // By its tab the window is taken back, over the home it left, which shows while a panel
-          // is dragged.
+          // By its tab the window is taken back, onto the square that stands for the home it left
+          // while a panel is dragged over the window: in the middle of that home.
           const vui::point_t origin{pointer.at().x - in_floating.at.x, pointer.at().y - in_floating.at.y};
           co_await glide(loop, pointer, {origin.x + 12 / unit.x, origin.y + 8 / unit.y});
           REQUIRE(co_await eventually(loop, [&] { return in_floating.pointer_at(in_window(12, 8)); }));
@@ -1029,8 +1029,10 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           co_await vio::sleep(loop, 200ms);
           home = place_of(seen, &root.slot_left);
           REQUIRE(home.width > 0);
-          co_await glide(loop, pointer, on_output(home.x + 14, home.y + 14));
-          REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(home.x + 14, home.y + 14)); }));
+          const double square_x = home.x + home.width / 2.0;
+          const double square_y = home.y + home.height / 2.0;
+          co_await glide(loop, pointer, on_output(square_x, square_y));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(square_x, square_y)); }));
           co_await vio::sleep(loop, 150ms);
           pointer.button(false);
           REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::home; }));

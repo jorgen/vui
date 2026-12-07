@@ -145,6 +145,12 @@ struct slot_t
   std::size_t subtree_prims = 0;
   bool holder = false;
   chunk_t chunk;
+  // Where its corner was when the boxes were last gathered, at what scale, and the stamp of that
+  // layout (runtime_t::placed): a box with no size has no bounds to ask.
+  float placed_x = 0;
+  float placed_y = 0;
+  float placed_scale = 1;
+  std::uint64_t placed = 0;
 };
 
 // Where a press is aimed. A box with a source is that source wherever it moves; a box with only an
@@ -563,6 +569,10 @@ public:
     _items.clear();
     _popup_items.clear();
     _popup_rects.clear();
+    // Counted across every runtime: a slot or a pressable that came over from another window's
+    // runtime (G111) carries that one's stamp, which must not pass for this layout's.
+    static std::uint64_t layouts = 0;
+    _bounds_frame = ++layouts;
     collect_items(*_root, 0, 0, 1);
     for (auto &popup : _popups)
     {
@@ -582,6 +592,9 @@ public:
       _popup_rects.push_back(rect_t{x, y, int(std::ceil(right)) - x, int(std::ceil(bottom)) - y});
     }
     update_bounds();
+    // A drag of a panel shows where it can go by where things are now (G111).
+    if (_dock)
+      dock_laid_out(*_dock, *this);
     take_focus_request();
     _stats.display_list = clock::now() - emitting;
     _stats.prims = _prims.size();
@@ -923,6 +936,23 @@ public:
   [[nodiscard]] point_t to_window(point_t logical) const noexcept
   {
     return {_input_x > 0 ? logical.x / _input_x : logical.x, _input_y > 0 ? logical.y / _input_y : logical.y};
+  }
+  [[nodiscard]] extent_t extent() const noexcept
+  {
+    return _logical;
+  }
+  // Where the last layout put a mounted component, in layout units; nothing for one it did not
+  // reach: not mounted, far out of sight, or with its corner cut away by a clip.
+  [[nodiscard]] std::optional<rect_t> placed(void *component, node_t (*view)(const void *)) const
+  {
+    const auto it = _slots.find(key_t{component, view});
+    if (it == _slots.end() || it->second->placed != _bounds_frame)
+      return std::nullopt;
+    const auto &slot = *it->second;
+    const int x = int(std::lround(slot.placed_x));
+    const int y = int(std::lround(slot.placed_y));
+    return rect_t{x, y, int(std::lround(slot.placed_x + float(slot.size.width) * slot.placed_scale)) - x,
+                  int(std::lround(slot.placed_y + float(slot.size.height) * slot.placed_scale)) - y};
   }
 
   // Take the component `mount` mounts, and everything mounted under it, over from `from`: the
@@ -2350,6 +2380,13 @@ private:
   {
     // Only what a press can be aimed at, unless someone asked for every box.
     const bool every_box = bool(_config.on_layout);
+    if (x >= clip[0] && y >= clip[1] && x <= clip[2] && y <= clip[3])
+    {
+      slot.placed = _bounds_frame;
+      slot.placed_x = x;
+      slot.placed_y = y;
+      slot.placed_scale = s;
+    }
     if (!every_box && slot.targets == 0)
       return;
     std::vector<clip_rect_t> clips;
@@ -2400,10 +2437,6 @@ private:
   // component that shows it, which is how a view learns its own size (G50).
   void update_bounds()
   {
-    // Counted across every runtime: a pressable that came over from another window's runtime
-    // (G111) carries that one's stamp, which must not pass for this frame's.
-    static std::uint64_t frames = 0;
-    _bounds_frame = ++frames;
     // A new scale is a new size in pixels for every box, though none moved.
     const bool rescaled = _scale != _bounds_scale;
     _bounds_scale = _scale;
@@ -2999,6 +3032,16 @@ void runtime_wake(runtime_t &runtime) noexcept
 point_t runtime_to_window(const runtime_t &runtime, point_t logical) noexcept
 {
   return runtime.to_window(logical);
+}
+
+extent_t runtime_extent(const runtime_t &runtime) noexcept
+{
+  return runtime.extent();
+}
+
+std::optional<rect_t> runtime_placed(const runtime_t &runtime, void *component, node_t (*view)(const void *))
+{
+  return runtime.placed(component, view);
 }
 
 bool runtime_adopt(runtime_t &to, runtime_t &from, const mount_t &mount, const std::vector<void *> &ends)

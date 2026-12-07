@@ -20,15 +20,22 @@ Copyright (c) 2026 Jørgen Lind
   THE SOFTWARE.
 */
 
-// Panels that leave their window (G111): four parts of a window, each mounted with dockable().
+// Panels that leave their window (G111): four parts of a window, each mounted with dockable(),
+// around a document mounted with dock_space().
 //
 // Drag a tab out and its panel is a window of its own, which goes with the pointer; let it go
-// anywhere and it stays there. Drag it by its tab over a panel, in the first window or in another
-// floating one, and five squares show: the middle one puts it among that panel's tabs, the others
-// beside it, left, right, above or below, with a divider to drag between the two. An empty home
-// shows while something is dragged, to put a panel back where it came from. A double click on a
-// tab takes the panel out, or sends it home; closing a floating window sends home what it holds;
-// "Reset layout" sends everything home.
+// anywhere and it stays there. Drag it by its tab over the first window and squares show where
+// it can go. Over the document there are four, one for each side: dropped on one, the panel
+// stands on that side of the document, as large as it was, and the document has the rest. Over a
+// panel, in the first window or in a floating one, there are five: the middle one puts it among
+// that panel's tabs, the others beside it. Either way there is a divider to drag between the two.
+// A home that holds nothing takes no room; a square by the edge it is at stands for it, to put a
+// panel back exactly where it came from. A double click on a tab takes the panel out, or sends
+// it home; closing a floating window sends home what it holds; "Reset layout" sends everything
+// home.
+//
+// The two panels at the bottom have a look of their own (dock_style_t): tabs in the fixed-width
+// font, bold, with a line under the one that is shown. The other two are drawn as the theme does.
 //
 // Each panel keeps running through all of it: the console's lines keep coming whether it is at
 // home, in a tab nobody looks at, or in another window, and the counters keep their counts.
@@ -67,6 +74,23 @@ ui::node_t panel_body(std::vector<ui::node_t> rows, vui::extent_t size)
                    .align_y = ui::align_t::start,
                    .clip = true,
                    .children = {ui::column_t{.gap = 8, .children = std::move(rows)}}};
+}
+
+// How the tabs of the console and the notes are drawn, and the strip they stand in. What a style
+// leaves unsaid is the theme's.
+ui::dock_style_t log_tabs()
+{
+  ui::dock_style_t style;
+  style.strip = {0.09f, 0.11f, 0.15f, 1};
+  style.tab_shown = {0.15f, 0.19f, 0.27f, 1};
+  style.tab_hovered = {0.12f, 0.15f, 0.21f, 1};
+  style.text_shown = {0.78f, 0.89f, 1.0f, 1};
+  style.font = ui::monospace_font();
+  style.font_style = ui::font_style_t::bold;
+  style.padding = {14, 6, 14, 6};
+  style.line = {0.35f, 0.65f, 1.0f, 1};
+  style.line_width = 2;
+  return style;
 }
 
 // A list of names; a press picks one.
@@ -154,9 +178,20 @@ struct counter_t
   }
 };
 
+// What the panels are docked around. It is mounted as a dock space: it stays where it is, with no
+// tab, and a panel dragged over it is shown a square for each of its sides.
+struct document_t
+{
+  ui::node_t view() const
+  {
+    return ui::box_t{.color = ui::theme().field, .clip = true, .children = {ui::label({.text = "The document", .muted = true})}};
+  }
+};
+
 struct app_t
 {
   files_t files;
+  document_t document;
   console_t console;
   counter_t inspector{.what = "Inspected"};
   counter_t notes{.what = "Notes"};
@@ -170,18 +205,20 @@ struct app_t
   {
     const auto &t = ui::theme();
     ui::row_t top{.gap = 12, .align = ui::align_t::center, .padding = {12, 8}};
-    top.children.push_back(ui::label({.text = "Drag a tab out, or onto another panel.", .muted = true}));
+    top.children.push_back(ui::label({.text = "Drag a tab out, onto another panel, or onto a side of the document.", .muted = true}));
     top.children.push_back(ui::spacer_t{.grow = 1});
     top.children.push_back(ui::mount(reset, {.label = "Reset layout"}));
 
     ui::row_t middle{.align = ui::align_t::stretch, .grow = 1};
     middle.children.push_back(ui::mount(files).dockable({.title = "Files"}));
-    middle.children.push_back(ui::box_t{.color = t.field, .grow = 1, .clip = true, .children = {ui::label({.text = "The document", .muted = true})}});
+    // The document has the room the panels leave, and shares it with the ones dropped on it.
+    middle.children.push_back(ui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(document).dock_space()}});
     middle.children.push_back(ui::mount(inspector).dockable({.title = "Inspector"}));
 
     ui::row_t bottom{.align = ui::align_t::stretch};
-    bottom.children.push_back(ui::box_t{.events = console_home, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(console).dockable({.title = "Console"})}});
-    bottom.children.push_back(ui::mount(notes).dockable({.title = "Notes"}));
+    bottom.children.push_back(
+      ui::box_t{.color = {0, 0, 0, 0}, .events = console_home, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(console).dockable({.title = "Console", .style = log_tabs()})}});
+    bottom.children.push_back(ui::mount(notes).dockable({.title = "Notes", .style = log_tabs()}));
 
     return ui::column_t{.align = ui::align_t::stretch, .children = {std::move(top), std::move(middle), std::move(bottom)}};
   }
