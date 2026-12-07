@@ -162,6 +162,8 @@ struct device_t
   std::uint32_t family = 0;
   bool owned = false;
   bool presents = false;
+  // A renderer failed on it: none starts on it again (made_device).
+  bool spent = false;
   VkPhysicalDeviceMemoryProperties memory{};
   std::string name;
 
@@ -456,6 +458,30 @@ bool borrow_device(device_t &d, const vulkan_device_t &shared, bool presents, st
   d.owned = false;
   d.presents = presents;
   return d.load_instance(why) && d.load_device(why);
+}
+
+// The device this file made for a window, which every other window's renderer then draws on too
+// (G111): one instance and one device however many windows a program has, so a window that opens
+// while another is shown, as a panel that leaves its window does, makes neither. Each renderer
+// borrows it as it would the program's and holds it, and it goes with the last of them. It is also
+// what keeps NVIDIA's driver alive on Wayland: of two instances on one connection, the one that
+// stays crashes in its next vkAcquireNextImageKHR once the other is destroyed.
+std::weak_ptr<device_t> &made_device() noexcept
+{
+  static std::weak_ptr<device_t> device;
+  return device;
+}
+
+vulkan_device_t lend(const device_t &d) noexcept
+{
+  vulkan_device_t lent;
+  lent.instance = d.instance;
+  lent.physical_device = d.physical;
+  lent.device = d.device;
+  lent.queue = d.queue;
+  lent.queue_family = d.family;
+  lent.get_instance_proc_addr = reinterpret_cast<decltype(lent.get_instance_proc_addr)>(d.get_instance);
+  return lent;
 }
 
 // ---- the pipeline: one render pass, one pipeline, the vertex buffer of prims read per instance.
@@ -1202,25 +1228,17 @@ public:
 
   bool open(window_t &window, const std::optional<vulkan_device_t> &shared, std::string &why)
   {
-    const auto platform = window.native().platform;
-    const auto extensions = vulkan::required_instance_extensions(platform);
     if (shared)
     {
       if (!borrow_device(_d, *shared, true, why))
         return false;
-    }
-    else if (!create_instance(_d, extensions, why))
-      return false;
-
-    auto surface = vulkan::create_surface(window, _d.instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(_d.get_instance));
-    if (!surface)
-    {
-      why = "vkCreate*SurfaceKHR failed: " + surface.error().msg;
-      return false;
-    }
-    _surface = reinterpret_cast<VkSurfaceKHR>(*surface);
-    if (shared)
-    {
+      auto surface = vulkan::create_surface(window, _d.instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(_d.get_instance));
+      if (!surface)
+      {
+        why = "vkCreate*SurfaceKHR failed: " + surface.error().msg;
+        return false;
+      }
+      _surface = reinterpret_cast<VkSurfaceKHR>(*surface);
       VkBool32 present = VK_FALSE;
       _d.vkGetPhysicalDeviceSurfaceSupportKHR(_d.physical, _d.family, _surface, &present);
       if (!present)
@@ -1229,7 +1247,7 @@ public:
         return false;
       }
     }
-    else if (!create_device(_d, _surface, why))
+    else if (!join(window) && !make(window, why))
       return false;
     finish_device(_d);
 
@@ -1266,6 +1284,66 @@ public:
   }
 
   bool render(const display_list_t &list) override
+  {
+    if (draw(list))
+      return true;
+    // Whatever went wrong may be the device's: the renderer that replaces this one, and any after
+    // it, starts on a new one.
+    if (_made)
+      _made->spent = true;
+    return false;
+  }
+
+private:
+  // On the device this file made for another window, if there is one and it presents to this one.
+  bool join(window_t &window)
+  {
+    auto made = made_device().lock();
+    if (!made || made->spent)
+      return false;
+    auto surface = vulkan::create_surface(window, made->instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(made->get_instance));
+    if (!surface)
+      return false;
+    const auto raw = reinterpret_cast<VkSurfaceKHR>(*surface);
+    VkBool32 present = VK_FALSE;
+    made->vkGetPhysicalDeviceSurfaceSupportKHR(made->physical, made->family, raw, &present);
+    std::string ignored;
+    if (!present || !borrow_device(_d, lend(*made), true, ignored))
+    {
+      made->vkDestroySurfaceKHR(made->instance, raw, nullptr);
+      return false;
+    }
+    _surface = raw;
+    _made = std::move(made);
+    return true;
+  }
+
+  // A device of this file's own, picked for this window, and from now on every other window's.
+  bool make(window_t &window, std::string &why)
+  {
+    const auto extensions = vulkan::required_instance_extensions(window.native().platform);
+    auto made = std::make_shared<device_t>();
+    if (!create_instance(*made, extensions, why))
+      return false;
+    auto surface = vulkan::create_surface(window, made->instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(made->get_instance));
+    if (!surface)
+    {
+      why = "vkCreate*SurfaceKHR failed: " + surface.error().msg;
+      return false;
+    }
+    const auto raw = reinterpret_cast<VkSurfaceKHR>(*surface);
+    if (!create_device(*made, raw, why) || !borrow_device(_d, lend(*made), true, why))
+    {
+      made->vkDestroySurfaceKHR(made->instance, raw, nullptr);
+      return false;
+    }
+    _surface = raw;
+    made_device() = made;
+    _made = std::move(made);
+    return true;
+  }
+
+  bool draw(const display_list_t &list)
   {
     // Whatever path leaves without recording a frame has not uploaded the atlas's changes.
     struct skipped_t
@@ -1501,7 +1579,9 @@ private:
     _swapchain = VK_NULL_HANDLE;
   }
 
-  // Declared first, destroyed last: everything below is made from it.
+  // Declared first, destroyed last: everything below is made from it. `_made` is the device this
+  // file made, which `_d` then borrows, and is empty on a device of the program's.
+  std::shared_ptr<device_t> _made;
   device_t _d;
   VkSurfaceKHR _surface = VK_NULL_HANDLE;
   VkCommandPool _pool = VK_NULL_HANDLE;
