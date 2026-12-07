@@ -33,6 +33,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/event_loop.h>
 
+#include "ui_dock.h"
 #include "ui_renderer.h"
 #include "ui_text.h"
 #include "vui/context.h"
@@ -434,6 +435,15 @@ public:
       report_drop_answer();
   }
 
+  // Everything still waiting to be resumed or freed here, now: the runtime's last act. With panels
+  // moving between windows (G111) a behaviour that lives on in another runtime may have been woken
+  // through this one, and must not be left in a list that is about to go.
+  void flush()
+  {
+    while (!_ready.empty() || !_dead.empty())
+      beat();
+  }
+
   // ---- invalidation
   void invalidate(slot_t &slot) noexcept
   {
@@ -493,6 +503,8 @@ public:
       slot->reached = false;
     const auto owners = tracked_owners();
     build(*_root);
+    if (_dock)
+      keep_strays();
     _items.clear();
     _popup_items.clear();
     _popup_rects.clear();
@@ -832,6 +844,20 @@ public:
   void window_drop(const vui::drop_event_t &event)
   {
     const auto position = to_logical(event.position);
+    // A panel on its way to another place (G111): the dock manager's to answer, not a pressable's.
+    if (event.phase == drop_phase_t::enter)
+      _dock_drag = _dock && event.data && dock_carries(*event.data);
+    if (_dock_drag)
+    {
+      const auto answer = dock_dragged(*_dock, *this, event.phase, position);
+      // Gone or dropped, there is nothing left to answer, and the next drag is answered afresh.
+      const bool over = event.phase == drop_phase_t::leave || event.phase == drop_phase_t::drop;
+      if (over)
+        _dock_drag = false;
+      _reported_answer = over ? drop_action_t::none : answer;
+      _window.accept_drop(_reported_answer);
+      return;
+    }
     _drop_modifiers = event.modifiers;
     switch (event.phase)
     {
@@ -865,7 +891,145 @@ public:
   {
     if (_drag && _drag->handed_off)
       finish_drag(event.action, _pointer, modifier_t::none);
+    else if (_dock)
+      dock_drag_ended(*_dock, *this, event.action);
   }
+
+  // ---- panels that leave the window (G111)
+
+  // The manager, made the first time a view here mounts a dockable child.
+  [[nodiscard]] dock_manager_t &dock()
+  {
+    if (!_dock)
+    {
+      _dock = make_dock_manager(*this);
+      _dock_host = true;
+    }
+    return *_dock;
+  }
+  void set_dock(std::shared_ptr<dock_manager_t> dock) noexcept
+  {
+    _dock = std::move(dock);
+  }
+  // The manager if this runtime made it, to shut it down with.
+  [[nodiscard]] std::shared_ptr<dock_manager_t> hosted_dock() const noexcept
+  {
+    return _dock_host ? _dock : nullptr;
+  }
+  [[nodiscard]] dock_manager_t *dock_if_any() const noexcept
+  {
+    return _dock.get();
+  }
+  [[nodiscard]] point_t to_window(point_t logical) const noexcept
+  {
+    return {_input_x > 0 ? logical.x / _input_x : logical.x, _input_y > 0 ? logical.y / _input_y : logical.y};
+  }
+
+  // Take the component `mount` mounts, and everything mounted under it, over from `from`: the
+  // slots themselves, so their scopes and the behaviours in them go on as they were. What `from`
+  // knew of them is forgotten there, and here they are laid out and drawn afresh, at this window's
+  // scale and into this window's atlas. What a component among `ends` mounts stays behind: a
+  // panel's home, whose view may not have run since what it holds changed, so that what it last
+  // mounted is not what it holds. The dock manager says what goes with it.
+  bool adopt(runtime_t &from, const mount_t &mount, const std::vector<void *> &ends)
+  {
+    if (&from == this)
+      return false;
+    // One that is mounted here already is not taken: two slots cannot have one key.
+    const auto here = [&](const slot_t &slot) { return _slots.contains(key_t{slot.component, slot.view}); };
+    auto *top = from.existing(mount);
+    if (!top || top == from._root || here(*top))
+      return false;
+    std::vector<slot_t *> moved{top};
+    for (std::size_t i = 0; i < moved.size(); ++i)
+    {
+      if (std::find(ends.begin(), ends.end(), moved[i]->component) != ends.end())
+        continue;
+      for (const auto *below : moved[i]->mounts)
+      {
+        auto *child = from.existing(*below);
+        if (child && !here(*child) && std::find(moved.begin(), moved.end(), child) == moved.end())
+          moved.push_back(child);
+      }
+    }
+    const auto *focused = from.let_go(moved);
+    for (auto *slot : moved)
+    {
+      auto node = from._slots.extract(key_t{slot->component, slot->view});
+      slot->scope->_home->runtime = this;
+      slot->dirty = true;
+      slot->subtree_dirty = false;
+      slot->reached = false;
+      slot->laid_out = false;
+      slot->natural_valid = false;
+      slot->holder = false;
+      slot->want = {-1, -1};
+      slot->entries.clear();
+      slot->subtree_prims = 0;
+      slot->targets = 0;
+      slot->chunk = {};
+      _slots.insert(std::move(node));
+    }
+    from.wake_frame();
+    wake_frame();
+    // The keyboard goes with what had it.
+    if (focused)
+      request_focus(focused);
+    return true;
+  }
+
+private:
+  // Forget slots that are leaving for another runtime: nothing here points at them or at their
+  // pressables afterwards, and what the pointer was doing with them is over. Returns the pressable
+  // that had the keyboard, if it was one of theirs.
+  const pressable_t *let_go(const std::vector<slot_t *> &slots)
+  {
+    const auto leaving = [&](const pressable_t *source)
+    {
+      const auto *owner = source ? owner_of(source) : nullptr;
+      return owner && std::find(slots.begin(), slots.end(), owner) != slots.end();
+    };
+    const pressable_t *focused = nullptr;
+    if (leaving(_hovered))
+      set_hovered(nullptr);
+    if (leaving(_focused))
+    {
+      focused = _focused;
+      set_focus(nullptr, false);
+    }
+    if (_held.source ? leaving(_held.source) : std::find(slots.begin(), slots.end(), _held.slot) != slots.end())
+    {
+      if (_held.source)
+        set_flag(_held.source, &pressable_t::_held, false);
+      _held = {};
+    }
+    if (leaving(_mouse_capture))
+    {
+      _mouse_capture = nullptr;
+      _mouse_held = 0;
+    }
+    if (leaving(_drop_target))
+      _drop_target = nullptr;
+    if (leaving(_focus_request))
+      _focus_request = nullptr;
+    if (leaving(_click_source))
+      _click_source = nullptr;
+    if (_drag && leaving(_drag->source))
+      _drag.reset();
+    // What is on screen until the next frame still names their boxes: those entries take nothing
+    // from now on. They keep their place in the list, which the popups' ranges count on.
+    static const box_t nothing;
+    for (auto &item : _items)
+    {
+      if (std::find(slots.begin(), slots.end(), item.slot) != slots.end())
+        item.box = &nothing;
+    }
+    for (auto *slot : slots)
+      std::erase(_touched, slot);
+    return focused;
+  }
+
+public:
 
   // The pointer's shape: the cursor of the topmost box under it that takes events, or the arrow.
   // Held still while a press is, so dragging off a thin grip does not flicker back to the arrow.
@@ -1224,6 +1388,12 @@ public:
     _prims.clear();
     _runs.clear();
     _textures.clear();
+    // What the pointer left on a pressable goes with the window: one that is shown in another by
+    // now, the tab of a panel that went home from here (G111), is not hovered or held there.
+    if (_hovered)
+      const_cast<pressable_t *>(_hovered)->_hovered = false;
+    if (_held.source)
+      const_cast<pressable_t *>(_held.source)->_held = false;
     _hovered = nullptr;
     _focused = nullptr;
     _focus_request = nullptr;
@@ -1349,6 +1519,56 @@ private:
     return it == _slots.end() ? nullptr : it->second.get();
   }
 
+  // Whether `below` is mounted somewhere under `slot`, by the views as they last ran.
+  [[nodiscard]] bool mounts_below(const slot_t &slot, const slot_t &below) const
+  {
+    std::vector<const slot_t *> seen{&slot};
+    for (std::size_t i = 0; i < seen.size(); ++i)
+    {
+      for (const auto *mount : seen[i]->mounts)
+      {
+        const auto *child = existing(*mount);
+        if (child == &below)
+          return true;
+        if (child && std::find(seen.begin(), seen.end(), child) == seen.end())
+          seen.push_back(child);
+      }
+    }
+    return false;
+  }
+
+  // A panel's home that was not reached is leaving, and may hold panels that were declared
+  // elsewhere (G111). Those go to their own homes before anything is unmounted, and the views are
+  // built again to find them there, or they would be unmounted with it and start afresh at home.
+  // The outermost such homes first: one inside a panel that is sent home is not leaving at all,
+  // and keeps what it holds. Each pass leaves fewer panels astray, so this ends; the count is for
+  // a tree that does not hold what the manager thinks it does.
+  void keep_strays()
+  {
+    for (int pass = 0; pass < 32; ++pass)
+    {
+      std::vector<slot_t *> holders;
+      for (auto &[key, slot] : _slots)
+      {
+        if (!slot->reached && dock_holds_strays(*_dock, slot->component))
+          holders.push_back(slot.get());
+      }
+      std::vector<const void *> outermost;
+      for (const auto *holder : holders)
+      {
+        if (std::none_of(holders.begin(), holders.end(), [&](const slot_t *other) { return other != holder && mounts_below(*other, *holder); }))
+          outermost.push_back(holder->component);
+      }
+      if (outermost.empty())
+        return;
+      for (const auto *home : outermost)
+        dock_send_strays_home(*_dock, home);
+      for (auto &[key, slot] : _slots)
+        slot->reached = false;
+      build(*_root);
+    }
+  }
+
   // Re-run the views that are dirty, starting at `slot`, and mark what is still mounted. Returns
   // whether anything at or below `slot` changed, which is what marks it subtree_dirty: the mark
   // travels up through the return values and never re-runs a view.
@@ -1377,16 +1597,21 @@ private:
     return slot.subtree_dirty;
   }
 
-  static void find_mounts(const node_t &node, std::vector<const mount_t *> &out)
+  // The mounts in a view's output. A dockable one (G111) is replaced, there in the output, by the
+  // mount of its home, which shows the child when the child is at home: from here on nothing in the
+  // runtime knows a dockable mount from any other.
+  void find_mounts(node_t &node, std::vector<const mount_t *> &out)
   {
-    if (const auto *mount = std::get_if<mount_t>(&node))
+    if (auto *mount = std::get_if<mount_t>(&node))
     {
+      if (mount->dock)
+        *mount = dock_site(dock(), *mount);
       out.push_back(mount);
       return;
     }
-    if (const auto *children = children_of(node))
+    if (auto *children = const_cast<std::vector<node_t> *>(children_of(node)))
     {
-      for (const auto &child : *children)
+      for (auto &child : *children)
         find_mounts(child, out);
     }
   }
@@ -1622,11 +1847,11 @@ private:
       return {scaled(child->size, s)};
     }
     if (const auto *row = std::get_if<row_t>(&node))
-      return place_line(slot, row->children, true, row->gap, row->align, row->padding, x, y, ordinal, want);
+      return place_line(slot, row->children, true, row->gap, row->align, row->padding, x, y, ordinal, want, row->shares);
     if (const auto *grid = std::get_if<grid_t>(&node))
       return place_grid(slot, *grid, x, y, ordinal, want);
     const auto &column = std::get<column_t>(node);
-    return place_line(slot, column.children, false, column.gap, column.align, column.padding, x, y, ordinal, want);
+    return place_line(slot, column.children, false, column.gap, column.align, column.padding, x, y, ordinal, want, column.shares);
   }
 
   placed_t place_box(slot_t &slot, const box_t &box, float x, float y, int &ordinal, extent_t want)
@@ -1715,7 +1940,7 @@ private:
     return std::max({own, content, given});
   }
 
-  placed_t place_line(slot_t &slot, const std::vector<node_t> &nodes, bool horizontal, int gap, align_t align, const edges_t &pad, float x, float y, int &ordinal, extent_t want)
+  placed_t place_line(slot_t &slot, const std::vector<node_t> &nodes, bool horizontal, int gap, align_t align, const edges_t &pad, float x, float y, int &ordinal, extent_t want, bool shares = false)
   {
     const int pad_along = horizontal ? pad.left + pad.right : pad.top + pad.bottom;
     const int pad_across = horizontal ? pad.top + pad.bottom : pad.left + pad.right;
@@ -1751,11 +1976,31 @@ private:
         if (grow_of(nodes[i]) > 0)
           last = i;
       }
+      // A line that shares (row_t::shares) divides everything its growing children have between
+      // them: the length it is given, or what they all need, less what the others take.
+      int whole = 0;
+      if (shares)
+      {
+        int fixed = 0;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+        {
+          if (grow_of(nodes[i]) <= 0)
+            fixed += horizontal ? naturals[i].width : naturals[i].height;
+        }
+        const int gaps = nodes.empty() ? 0 : gap * int(nodes.size() - 1);
+        whole = std::max((want_along >= 0 ? want_along - pad_along : natural_along) - fixed - gaps, 0);
+      }
       for (std::size_t i = 0; i < nodes.size(); ++i)
       {
         auto &w = wants[i];
         const float g = std::max(grow_of(nodes[i]), 0.0f);
-        if (g > 0 && extra > 0)
+        if (g > 0 && shares)
+        {
+          const int share = i == last ? whole - handed : int(float(whole) * g / total_grow);
+          handed += share;
+          (horizontal ? w.width : w.height) = share;
+        }
+        else if (g > 0 && extra > 0)
         {
           const int share = i == last ? extra - handed : int(float(extra) * g / total_grow);
           handed += share;
@@ -2155,7 +2400,10 @@ private:
   // component that shows it, which is how a view learns its own size (G50).
   void update_bounds()
   {
-    ++_bounds_frame;
+    // Counted across every runtime: a pressable that came over from another window's runtime
+    // (G111) carries that one's stamp, which must not pass for this frame's.
+    static std::uint64_t frames = 0;
+    _bounds_frame = ++frames;
     // A new scale is a new size in pixels for every box, though none moved.
     const bool rescaled = _scale != _bounds_scale;
     _bounds_scale = _scale;
@@ -2305,12 +2553,21 @@ private:
 
   void unmount(slot_t &slot, const tracked_owners_t &owners)
   {
+    // What the pointer left behind on the pressable goes with it: a component mounted again later,
+    // a tab that moved to another window's strip (G111), is not hovered or held there.
     if (owners.hovered == &slot)
+    {
+      const_cast<pressable_t *>(_hovered)->_hovered = false;
       _hovered = nullptr;
+    }
     if (owners.focused == &slot)
       _focused = nullptr;
     if (_held.slot == &slot || owners.held == &slot)
+    {
+      if (_held.source)
+        const_cast<pressable_t *>(_held.source)->_held = false;
       _held = {};
+    }
     std::erase(_touched, &slot);
     slot.scope->cancel();
   }
@@ -2415,6 +2672,11 @@ private:
   std::optional<drag_session_t> _drag;
   // The press under way became a drag: its release is no press, and its end came from the drag.
   bool _dragged = false;
+  // Panels that leave their window (G111): the manager, whether this runtime made it, and whether
+  // the drag now over the window is a panel's.
+  std::shared_ptr<dock_manager_t> _dock;
+  bool _dock_host = false;
+  bool _dock_drag = false;
   const pressable_t *_drop_target = nullptr;
   std::shared_ptr<const drag_data_t> _drop_data;
   drop_action_t _drop_allowed = drop_action_t::none;
@@ -2657,12 +2919,20 @@ void set_renderer_source(renderer_source_t source)
 
 vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
 {
+  return run_root(window, std::move(root), std::move(config), nullptr, nullptr);
+}
+
+vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, std::shared_ptr<dock_manager_t> dock, runtime_t **started)
+{
   // A renderer that fails is replaced (G88), but only so many times before a frame draws: a
   // device that fails again at once would otherwise be made and lost every frame.
   constexpr int most_replaced = 3;
   int replaced = 0;
   runtime_t runtime(window, std::move(config));
   runtime.set_root(root);
+  runtime.set_dock(std::move(dock));
+  if (started)
+    *started = &runtime;
   auto renderer = co_await choose_renderer(window, runtime.config());
   auto pointer = pointer_loop(window, runtime);
   auto keys = key_loop(window, runtime);
@@ -2696,12 +2966,49 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
     if (runtime.config().on_stats)
       runtime.config().on_stats(runtime.stats());
   }
+  // The windows panels float in go first (G111): what they show are components of the program's,
+  // which is free to go once this returns.
+  if (auto hosted = runtime.hosted_dock())
+    co_await dock_shutdown(std::move(hosted));
+  if (started)
+    *started = nullptr;
   renderer.reset();
   runtime.shutdown();
   co_await std::move(pointer);
   co_await std::move(keys);
   co_await std::move(repaints);
   co_await runtime.drained();
+  runtime.flush();
+}
+
+window_t &runtime_window(runtime_t &runtime) noexcept
+{
+  return runtime.window();
+}
+
+const run_config_t &runtime_config(const runtime_t &runtime) noexcept
+{
+  return runtime.config();
+}
+
+void runtime_wake(runtime_t &runtime) noexcept
+{
+  runtime.wake_frame();
+}
+
+point_t runtime_to_window(const runtime_t &runtime, point_t logical) noexcept
+{
+  return runtime.to_window(logical);
+}
+
+bool runtime_adopt(runtime_t &to, runtime_t &from, const mount_t &mount, const std::vector<void *> &ends)
+{
+  return to.adopt(from, mount, ends);
+}
+
+dock_manager_t *runtime_dock(runtime_t &runtime) noexcept
+{
+  return runtime.dock_if_any();
 }
 
 void ready(runtime_t &runtime, waiter_t &waiter) noexcept
@@ -2731,7 +3038,12 @@ bool scope_cancelled(const scope_t &scope) noexcept
 
 runtime_t &scope_runtime(scope_t &scope) noexcept
 {
-  return *scope._runtime;
+  return *scope._home->runtime;
+}
+
+std::shared_ptr<home_t> scope_home(scope_t &scope) noexcept
+{
+  return scope._home;
 }
 
 vio::cancellation_t &scope_token(scope_t &scope) noexcept
@@ -2747,18 +3059,18 @@ void scope_woke(scope_t &scope) noexcept
 void scope_refused(scope_t &scope, std::coroutine_handle<> frame) noexcept
 {
   scope.forget(frame);
-  scope._runtime->bury(frame);
+  scope._home->runtime->bury(frame);
 }
 
 void scope_finished(scope_t &scope, std::coroutine_handle<> frame) noexcept
 {
   scope.forget(frame);
-  scope._runtime->bury(frame);
+  scope._home->runtime->bury(frame);
 }
 } // namespace detail
 
 scope_t::scope_t(scope_t &parent)
-  : _runtime(parent._runtime)
+  : _home(parent._home)
   , _slot(parent._slot)
 {
   if (parent._token.is_cancelled())
@@ -2789,32 +3101,32 @@ void scope_t::start(std::coroutine_handle<> frame)
 void scope_t::invalidate() noexcept
 {
   if (_slot)
-    _runtime->invalidate(*_slot);
+    _home->runtime->invalidate(*_slot);
 }
 
 vio::event_loop_t &scope_t::loop() const noexcept
 {
-  return _runtime->loop();
+  return _home->runtime->loop();
 }
 
 vui::window_t &scope_t::window() const noexcept
 {
-  return _runtime->window();
+  return _home->runtime->window();
 }
 
 point_t scope_t::to_logical(point_t position) const noexcept
 {
-  return _runtime->to_logical(position);
+  return _home->runtime->to_logical(position);
 }
 
 extent_t scope_t::viewport() const noexcept
 {
-  return _runtime->viewport();
+  return _home->runtime->viewport();
 }
 
 float scope_t::scale() const noexcept
 {
-  return _runtime->scale();
+  return _home->runtime->scale();
 }
 
 void pressable_t::take_formats(std::vector<std::string> names)
@@ -2832,6 +3144,6 @@ void scope_t::forget(std::coroutine_handle<> frame) noexcept
 {
   std::erase(_running, frame);
   if (_running.empty() && _joiner)
-    _runtime->ready(*std::exchange(_joiner, nullptr));
+    _home->runtime->ready(*std::exchange(_joiner, nullptr));
 }
 } // namespace vui::ui

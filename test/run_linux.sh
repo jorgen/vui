@@ -27,6 +27,7 @@ for backend in x11 wayland; do
   "$examples/vui_windows_and_network" 1300
   "$examples/vui_explorer" --ui-test
   "$examples/vui_ui_dragdrop" --ui-test
+  "$examples/vui_ui_dock" --ui-test
   "$examples/vui_drop_echo" 300
   if [ -x "$examples/vui_vulkan_clear" ]; then
     "$examples/vui_vulkan_clear" 30

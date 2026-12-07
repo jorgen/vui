@@ -183,8 +183,34 @@ per window system below.
 - The exact refresh rate is read on Windows only (G99); X11 (RandR) and macOS use what they had.
 - Frames are not timed to the compositor's own clock anywhere (G96).
 
-## 4. Switches
+## 4. Panels that leave their window (G111): what is left to check
+
+Added on 7 December 2026 from Windows, with the Linux side built and run on a KDE box over ssh,
+in a KWin of the tests' own. Nobody has yet dragged a panel by hand on any system.
+
+- **Everywhere, by hand:** `./build/vui_ui_dock`. Pull a tab out and see the window go with the
+  pointer; drop it on each of the five squares of another panel, and on an empty home; pull the
+  strip beside two tabs; drag a tab along its strip; double click a tab; close a floating
+  window; drag the divider. The console's lines should keep coming through all of it.
+- **Windows:** the display carries the drag from `GetCursorPos` and the stacking order, which no
+  test can drive without moving the real pointer. Try it over other programs' windows too: a
+  window of another program on top of ours should not let the panel be dropped through it.
+- **macOS:** `src/backend_cocoa.mm` (owner windows, `content_position`, `pointer_position`,
+  `window_at`, `set_opacity`) and its test in `test/test_cocoa.mm` were written and never compiled. Owned
+  windows float and hide while the application is inactive, which CI will meet.
+- **Wayland:** only KWin 6.8 has run `xdg_toplevel_drag_v1`. weston has no way to inject input,
+  so the path without the protocol ran on the mock and on KWin with the global left unbound.
+  A compositor that refuses the drag leaves its source until the display closes.
+- **X11:** KWin and Mutter as the window manager were not tried (openbox, metacity and twm were).
+- **The see-through window** (`set_opacity`) has been seen only on Windows with Direct3D 11. Look
+  at it on X11 under a compositing manager and on Wayland, and on Windows with Direct3D 12,
+  Vulkan and GL, whose swap chains have not met a layered window.
+- **The web:** nothing was run in a browser. Nothing floats there by design.
+- Not done is listed at the end of G111.
+
+## 5. Switches
 
 `VUI_RENDER_API=vulkan|gl|d3d11|d3d12|metal|webgpu` picks the renderer for a program that left the
-choice open. `VUI_BACKEND=x11|wayland` picks the Linux backend. `VUI_VULKAN_PRESENT`,
+choice open. `VUI_BACKEND=x11|wayland` picks the Linux backend. `VUI_WAYLAND_TOPLEVEL_DRAG=0`
+leaves `xdg_toplevel_drag_v1` unbound, as on a compositor without it. `VUI_VULKAN_PRESENT`,
 `VUI_D3D11_WARP`, `VUI_D3D12_WARP`, `VUI_D3D11_DEBUG` and `VUI_D3D12_DEBUG` are Windows only.

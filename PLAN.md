@@ -256,6 +256,16 @@ its props (`.content = ui::mount(controls, {...})`), a handle shuts and opens it
 edge is dragged to another width, and it scrolls what is taller than it. `open` and `width` are
 the parent's, as with the rest.
 
+Panels that leave their window (G111): `ui::mount(child).dockable({.title = "Inspector"})` shows
+the child under a tab, and the tab is dragged to take the child, with everything it mounts, into
+a window of its own, or onto another panel to share its place, beside it or among its tabs. Its
+behaviours run through all of it: the slots move from the one window's runtime to the other's.
+Where the parent mounts it is its home, where it returns when its floating window is closed.
+`ui::docked`, `ui::undock` and `ui::redock` ask and move from code. The drag is the window
+layer's `start_local_drag`, which takes the floating window along with the pointer: by the
+display's own doing on Windows, X11 and macOS, through `xdg_toplevel_drag_v1` on Wayland.
+`examples/ui_dock.cpp` shows four panels around a document.
+
 File dialogs (G81): `co_await window.file_dialog(options)` asks the window system (the common item
 dialog, an NSOpenPanel sheet, the desktop portal), and `ui::file_dialog` falls back to
 `ui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
@@ -571,6 +581,7 @@ Open:
 | -- | A program's own GPU picture in a view: it lends its device (G31, G98, G108), or its GL context (G109), and `texture_t` shows a texture made on it (G107). **In on Windows** for Direct3D 11, Direct3D 12, Vulkan and GL; **Metal written, not yet built**; Vulkan's tests also run on Linux CI | `test/test_ui_texture.cpp`, the texture cases of `test_ui_d3d11.cpp`, `test_ui_d3d12.cpp`, `test_ui_render.cpp`, `test_ui_metal.mm`; `vui_ui_texture` |
 | -- | Drag and drop: OLE on Windows, AppKit on macOS (G103), XDND on X11 (G104), `wl_data_device` on Wayland (G105), the runtime's own inside a window elsewhere (G72, G91, G95). **The web has none with other programs** | `vui_ui_dragdrop --ui-test`; the `x11:`, `wayland:` and `cocoa:` drag cases; `--real-drag-test` by hand on Windows |
 | -- | Widgets: `button_t`, `checkbox_t`, `combobox_t`; keyboard focus; popups (G46); `drawer_t`, a panel that holds a component of the program's (G110). **In on Windows** | `vui_ui_widgets`; `test/test_ui_widgets.cpp` |
+| -- | Panels that leave their window: `mount_t::dockable`, floating windows, tabs and splits, a drag among the program's windows that carries one (G111). **In on Windows, X11 and Wayland; macOS written, not compiled** | `vui_ui_dock`; `test/test_ui_dock.cpp`, `test/test_local_drag.cpp`, `test/run_kwin.sh` |
 | -- | File dialogs: the system's, awaited, and `file_picker_t` where there is none. **In on Windows and Linux; macOS compiled in CI** (G81) | `test/test_win32.cpp`, `test/test_portal.cpp`, `test/test_ui_file_dialog.cpp` |
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |

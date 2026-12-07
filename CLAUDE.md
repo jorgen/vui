@@ -100,6 +100,33 @@ readme.
   on a thread (libwayland-server), built into `vui_tests` when wayland-server is found.
   `start_drag` is false without a left press held on the window, so a test presses first. Wayland
   has no link action; a drag with no key held proposes copy first on Linux.
+- Panels that leave their window (G111, `src/ui_dock.cpp`): `ui::mount(child).dockable({...})`
+  shows the child under a tab. The runtime puts a site of the toolkit's where the mount was, and
+  one manager per `ui::run` keeps the places (sites and floating windows), each a tree of leaves
+  (tabs) and splits. A panel that changes window changes runtime, and its slots are moved, not
+  rebuilt (`runtime_t::adopt`): a scope finds its runtime through the `home_t` it shares, so
+  never keep a `runtime_t &` taken from a scope across an await. What a home's view last mounted
+  is a frame behind the manager's trees, so `adopt` stops at each home and the manager says which
+  panels go along (`carry`), and a home the views no longer reach has the panels of other homes
+  sent to their own before anything is unmounted (`keep_strays`). Nothing that should not size a
+  place may be drawn inside it: the drop squares are a component mounted `on_top()`.
+  `ui::docked`, `ui::undock`, `ui::redock` are the program's side. `examples/ui_dock.cpp` is the
+  sample; `vui_ui_dock --ui-test` is in ctest and in `run_linux.sh`.
+- The drag under it is `window_t::start_local_drag` (G111): among the program's own windows,
+  carrying one. The display carries it (`display_impl_t` in `src/display.cpp`, with the backend's
+  `pointer_position`, `window_at` and `move_content_to`) everywhere but Wayland, where it is a
+  `wl_data_device` drag and `xdg_toplevel_drag_v1` moves the window; where
+  `window_t::carries_window()` is false (weston, the web) nothing goes with the pointer. Real
+  backends read the real pointer, so a drag sent with `on_input` drives only the null backend:
+  that is where `test/test_ui_dock.cpp` and `test/test_local_drag.cpp` run. `test/run_kwin.sh
+  build/vui_tests` runs the real-pointer Wayland tests in a KWin of its own, never in a desktop
+  session; `VUI_WAYLAND_TOPLEVEL_DRAG=0` takes the protocol away, and an ASan binary there
+  wants `ASAN_OPTIONS=detect_leaks=0` (the host's GPU driver leaks in libdbus). `VUI_REAL_DRAG=1
+  ./build/vui_tests -tc="x11: a real drag*"` moves the server's pointer through XTEST (libXtst).
+  The carried window is drawn see-through over a place (`window_t::set_opacity`).
+- The Vulkan renderers of a process share one instance and device (`made_device` in
+  `src/ui_vulkan.cpp`, G111): of two instances on one Wayland connection, NVIDIA's driver
+  crashes the survivor when the other is destroyed.
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
   is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;

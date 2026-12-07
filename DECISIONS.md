@@ -2312,3 +2312,135 @@ seen drawn only there, in dewfall's viewer.
 Not done: any edge but the left; scrolling by the keyboard or by dragging the thumb; a drawer
 in `vui_ui_widgets`. A slide rebuilds every component in the panel that shows a pressable once
 a frame, since a box that moved rebuilds the component showing it (G50).
+
+## G111. Panels that leave their window
+
+Dear ImGui lets any part of a window be pulled out into a window of its own, dropped beside
+another part or among its tabs, and a floating window be docked back. vui has it now, on every
+window system it runs on: a setting on a mount makes the child a panel.
+
+```cpp
+ui::mount(inspector, {.target = picked}).dockable({.title = "Inspector"})
+```
+
+**A setting on the mount, nothing in the child.** Any component can be a panel, with whatever it
+mounts: the runtime finds the dockable mount in the view's output and puts the mount of a *site*
+there instead, a component of the toolkit's own. The site is the panel's home. It takes the
+declared mount as its props (a mount among props, G110), so what the parent gives its child
+reaches the panel wherever it is shown. A parent that stops mounting the child ends the panel,
+wherever it was. Panels of other homes that had been dropped in its home go to their own, and run
+on: a runtime that no longer reaches a home asks the manager what it holds before it unmounts
+anything, and builds its views once more to find those panels where they went.
+
+**Places, leaves and splits.** A place is a site or a floating window, and holds a tree. A leaf
+is a strip of tabs over the one panel shown; the tabs not shown stay mounted, far out of sight,
+because a panel's behaviours run whether it is looked at or not. A split is two trees with a
+divider that is dragged. Its panes divide the room by a ratio whatever they hold, which rows
+and columns could not say: `row_t::shares` and `column_t::shares` give each growing child its
+share of the whole length rather than of what is left over.
+
+**The slots move, and the behaviours never notice.** A floating window has a `ui::run` of its
+own, so a panel that changes window changes runtime. Its slot, and every slot under it, is taken
+out of the one runtime and put in the other (`runtime_t::adopt`): the same component, the same
+coroutines, still waiting on what they waited on. A scope finds its runtime through a
+`home_t` it shares with every scope under it, so one assignment moves them all, and
+`scope.window()` is the new window from then on. What the old runtime remembered of them (hover,
+focus, a held press, the boxes it would hit-test) is let go. A panel inside a panel goes along
+with it, and leaves it on its own. What goes along is what the manager's trees say: `adopt` stops
+at each home, because a home's view is a frame behind a panel that came or went in the same turn,
+and a panel sent home just before the panel around it was would be left behind and start afresh.
+
+**One manager for one `ui::run`** (`src/ui_dock.cpp`), made when the first dockable mount is
+seen and shared with the runtimes of the windows it opens. A floating window is an ordinary
+decorated window that belongs to the program's (`window_config_t::owner`): over it, off the task
+bar, gone with it. Closing one sends what it holds home. When the program's `ui::run` ends, the
+floating windows close first.
+
+**The drag is the window layer's: a local drag.** `window_t::start_local_drag(data, {carry,
+grab})` is a drag among the program's own windows that can take a window along. It is not
+`start_drag`: no other program may take a panel, and OLE, XDND and AppKit's session move no
+window. The windows under the pointer hear `drop_event_t` with `allowed = move` and answer with
+`accept_drop`, as for any drag; the window it began in hears `drag_end_event_t`. Everywhere but
+Wayland the display carries it itself: the backend says where the pointer is on the screen
+(`pointer_position`), which of the program's windows is on top there (`window_at`, by the window
+system's own stacking order, the carried one left out), and moves the carried window
+(`move_content_to`). Escape ends it as `none`. The window a panel is dropped on and the window
+the drag began in each hear of the end in their own turn, in either order, so the manager puts
+the panel where it was last aimed on whichever it hears first. A drag does not outlast the window
+it carries or the one it began in: closed under the pointer, the drag is over.
+
+**Wayland.** A client there cannot place a window, move one, or learn where the pointer is
+outside its own surfaces. So a local drag is a real `wl_data_device` drag with a format only
+this program knows, and the window goes with it through `xdg_toplevel_drag_v1`, which is what
+that protocol is for (KWin has it; wayland-protocols 1.34 has the XML, and the build does without
+when it is older). Where the compositor lacks it, `window_t::carries_window()` is false and the
+toolkit does what is left: the panel stays where it is while its tab is dragged, the places in
+the program's windows show where it can go, and let go over nothing it floats, in a window the
+compositor places. Escape and a release over nothing cannot be told apart there, so both float
+it. On KWin a decorated window hangs from its frame's corner, a title bar above where its tab
+was held.
+
+**What is dragged, and where it goes.** A tab takes its panel. The strip beside the tabs takes
+all the panels of the leaf, which is how a floating window with several tabs is docked as one.
+What is alone in a floating window takes that window as it is. A tab dragged along its own
+strip changes places with its neighbours first, and leaves once it is out of the strip. A double
+click on a tab floats the panel, or sends a floating one home. Over a leaf five squares show:
+the middle one joins its tabs, the others split it on that side, and a tint shows the room the
+panel would get. A home with nothing in it shows while anything is dragged. The squares are
+mounted on top (G46): anything drawn inside the place would be part of what the place is as
+large as, and it grew by a frame's worth each frame when they were.
+
+**Seen through over a place.** The window that goes with the pointer hangs from it by its tab,
+and covers what is under and to the right of the pointer, most of the squares among it. While
+the drag is over a place it is drawn see-through: `window_t::set_opacity`, which is a layered
+window on Windows, `_NET_WM_WINDOW_OPACITY` on X11 for a compositing manager to honour,
+`wp_alpha_modifier_v1` on Wayland where the compositor has it (KWin does), the window's
+`alphaValue` on macOS, and nothing elsewhere.
+
+**From code:** `ui::docked(scope, child)` says `none`, `home`, `elsewhere` or `floating`;
+`ui::undock` and `ui::redock` do what the double click does.
+
+**One Vulkan device for every window.** A floating window that closed took the program down on
+NVIDIA under Wayland: each renderer had made an instance of its own, and of two instances on one
+connection the driver's survivor crashes in its next `vkAcquireNextImageKHR` once the other is
+destroyed. The renderers of a process now share the first one's instance and device
+(`made_device` in `src/ui_vulkan.cpp`), each borrowing it as it would the program's (G31) and
+holding it, so it goes with the last of them. Opening a floating window no longer creates a
+device either. A device that was lost is not shared again, so the renderer made after that makes
+its own: the one case left with two instances.
+
+**In a browser** a page has canvases where it lays them out and no windows, so nothing floats:
+panels are docked beside each other and among each other's tabs inside the canvas, and a tab let
+go over nothing stays where it was.
+
+Tested. On the null backend (`test/test_ui_dock.cpp`, `test/test_local_drag.cpp`): a tab pulled
+out floats and its window goes with the pointer; the same behaviour runs on, hears its new
+window, and gets its parent's props there; dropped beside another panel, among its tabs, into an
+empty home; a floating window closed by the user; a child its parent stops mounting, and
+another's panel that was in its home; tabs changing places; a whole leaf out and back by its
+strip; the divider; a panel inside a panel, and both sent home in one turn; a window closed
+under a drag; a drop heard after the drag's end; `shares`; that the carried window is seen through over a place and not beside it; and the
+display's drag by itself. On Windows (`test/test_win32.cpp`): an owned window, its content's
+place, which window is on top at a place, and the layered style coming and going with frames
+still delivered. On X11 (`test/test_x11.cpp`, Xvfb, bare and under
+openbox, metacity and twm, with a real pointer through XTEST when `VUI_REAL_DRAG=1`): owner
+windows, placing, the stacking order, the drag, the opacity property. On Wayland: the mock compositor
+(`test/wayland_mock.cpp`) for the requests, with and without `xdg_toplevel_drag_v1`, and a real
+KWin 6.8 of the test's own (`test/run_kwin.sh`, its fake input moving the pointer) for the drag
+itself and for the toolkit: a tab pulled out of a window `ui::run` draws, its window carried by
+the compositor, docked back by its tab, and out and beside the other panel in one pull; and the
+same with the protocol turned off (`VUI_WAYLAND_TOPLEVEL_DRAG=0`). `vui_ui_dock --ui-test`
+floats panels and sends them home with a real renderer in each window, on Windows (Direct3D 11
+and Vulkan) and in `test/run_linux.sh` on X11 and weston under ASan.
+
+Not verified: a drag by a real pointer on Windows (the display's part is tested on the null
+backend and the Win32 calls under it by themselves; `vui_ui_dock` is to be tried by hand);
+anything on macOS, where the Cocoa code has not been compiled; the web past compiling and
+linking; compositors other than KWin with either protocol. A see-through window has been looked
+at on Windows only, with Direct3D 11: on X11 and Wayland the tests see what is asked of the
+window system, not what it draws.
+
+Not done: saving a layout and putting it back, and placing a panel beside another from code; a
+floating window that has been split is docked one leaf at a time; a drag begun by touch; a panel
+that shows a texture made in a GL context the program lent (G109) shows nothing in a floating
+window, whose renderer is another; Direct3D and Metal make a device for each floating window.

@@ -31,7 +31,9 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -39,11 +41,13 @@ Copyright (c) 2026 Jørgen Lind
 #include <unistd.h>
 
 #include <vio/event_loop.h>
+#include <vui/ui/ui.h>
 #include <vui/vui.h>
 #include <vio/operation/sleep.h>
 #include <vio/task.h>
 
 #include "gui_test_helpers.h"
+#include "ui_dock.h"
 
 #include <wayland-client.h>
 
@@ -846,6 +850,258 @@ TEST_CASE("wayland: a real local drag moves a window with the pointer and gives 
     }
     loop.stop();
   }(loop));
+}
+
+// The same through the toolkit (G111): a panel's tab is pulled out of a window that ui::run draws,
+// its window goes with the pointer, and it is docked back, by the same pointer in the same private
+// compositor. Where no window can be carried the panel stays until it is let go.
+
+namespace
+{
+namespace ui = vui::ui;
+
+struct dock_part_t
+{
+  ui::pressable_t body;
+  int started = 0;
+  int ended = 0;
+
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {160, 120}, .color = {0.2f, 0.3f, 0.45f, 1}, .events = body};
+  }
+  ui::behaviour_t behave(ui::scope_t &)
+  {
+    struct ended_t
+    {
+      int &count;
+      ~ended_t()
+      {
+        ++count;
+      }
+    } at_end{ended};
+    ++started;
+    auto presses = ui::subscribe<ui::press_event_t>(body);
+    while (co_await presses)
+    {
+    }
+  }
+};
+
+struct dock_root_t
+{
+  dock_part_t left, right;
+  ui::pressable_t slot_left, slot_right, idle;
+  ui::scope_t *scope = nullptr;
+
+  ui::node_t view() const
+  {
+    ui::row_t row{.align = ui::align_t::stretch};
+    row.children.push_back(ui::box_t{.events = slot_left, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(left).dockable({.title = "Left"})}});
+    row.children.push_back(ui::box_t{.events = slot_right, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(right).dockable({.title = "Right"})}});
+    return row;
+  }
+  ui::behaviour_t behave(ui::scope_t &s)
+  {
+    scope = &s;
+    auto never = ui::subscribe<ui::press_event_t>(idle);
+    while (co_await never)
+    {
+    }
+  }
+};
+
+using dock_seen_t = std::vector<std::pair<ui::rect_t, const ui::pressable_t *>>;
+
+ui::rect_t place_of(const dock_seen_t &seen, const ui::pressable_t *source)
+{
+  for (const auto &[rect, from] : seen)
+  {
+    if (from == source)
+      return rect;
+  }
+  return {};
+}
+
+// The middle of the square a drag is aimed at over a leaf, as the toolkit lays the squares out:
+// the one in the middle, or the one to its right.
+vui::point_t dock_square(const ui::rect_t &leaf, bool right)
+{
+  const int size = std::clamp((std::min(leaf.width, leaf.height) - 24) / 3, 12, 34);
+  const double x = leaf.x + (leaf.width - size) / 2 + size / 2.0;
+  const double y = leaf.y + (leaf.height - size) / 2 + size / 2.0;
+  return {right ? x + size + 6 : x, y};
+}
+} // namespace
+
+TEST_CASE("wayland: a real local drag takes a panel out of its window and docks it back")
+{
+  const char *wanted = std::getenv("VUI_REAL_LOCAL_DRAG");
+  if (!wanted || std::string(wanted) != "1")
+  {
+    MESSAGE("set VUI_REAL_LOCAL_DRAG=1 inside a compositor of the test's own (test/run_kwin.sh) to drag a panel through it, skipped");
+    return;
+  }
+  REQUIRE(wayland_available());
+  vio::event_loop_t loop;
+  run_gui_test(
+    loop,
+    [](vio::event_loop_t &loop) -> vio::task_t<void> {
+      auto display = open_wayland(loop);
+      auto *wayland = static_cast<wl_display *>(display.native_display());
+      {
+        fake_pointer_t pointer(wayland);
+        REQUIRE(pointer.available());
+        const vui::extent_t main_size{560, 360};
+        auto main = vui::window_t::create(display, {.title = "vui dock: main", .size = main_size});
+        REQUIRE(main.has_value());
+        heard_t in_main;
+        auto main_listens = listen(*main, in_main);
+        dock_root_t root;
+        dock_seen_t seen;
+        ui::run_config_t config;
+        config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+        {
+          seen.clear();
+          for (const auto &item : items)
+            seen.emplace_back(item.rect, item.box->events.source);
+        };
+        auto running = ui::run(*main, root, std::move(config));
+        REQUIRE(co_await eventually(loop, [&] { return root.scope != nullptr && place_of(seen, &root.slot_left).width > 0; }));
+        co_await vio::sleep(loop, 200ms);
+        pointer.home();
+        const auto found = co_await locate(loop, pointer, in_main, main_size);
+        REQUIRE(found.has_value());
+        REQUIRE(found->x >= 120);
+        REQUIRE(found->y >= 120);
+        // A place in the layout as one in the window, and as one on the output.
+        const auto unit = root.scope->to_logical({1, 1});
+        const auto in_window = [unit](double x, double y) { return vui::point_t{x / unit.x, y / unit.y}; };
+        const auto on_output = [unit, origin = *found](double x, double y) { return vui::point_t{origin.x + x / unit.x, origin.y + y / unit.y}; };
+        const auto where = [&] { return ui::docked(*root.scope, root.left); };
+        const bool carries = main->carries_window();
+        MESSAGE("the main window's content is at " << found->x << "," << found->y << ", and a drag carries a window: " << carries);
+
+        // The left panel's tab is pressed and pulled.
+        auto home = place_of(seen, &root.slot_left);
+        const vui::point_t tab{home.x + 12.0, home.y + 8.0};
+        co_await glide(loop, pointer, on_output(tab.x, tab.y));
+        REQUIRE(co_await eventually(loop, [&] { return in_main.pointer_at(in_window(tab.x, tab.y)); }));
+        pointer.button(true);
+        REQUIRE(co_await eventually(loop, [&] { return in_main.presses == 1; }));
+        co_await glide(loop, pointer, on_output(tab.x + 30, tab.y + 20));
+
+        if (carries)
+        {
+          // It is in a window of its own at once, and that window goes with the pointer.
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          vui::window_t *floating = nullptr;
+          for (const auto &info : ui::detail::dock_panels(*root.scope))
+          {
+            if (info.component == &root.left)
+              floating = info.window;
+          }
+          REQUIRE(floating != nullptr);
+          REQUIRE(floating != &*main);
+          heard_t in_floating;
+          auto floating_listens = listen(*floating, in_floating);
+          co_await glide(loop, pointer, on_output(-90, -90));
+          co_await vio::sleep(loop, 100ms);
+          pointer.button(false);
+          REQUIRE(co_await eventually(loop, [&] { return in_main.ends.size() == 1; }));
+          CHECK(in_main.ends.back() == vui::drop_action_t::none);
+          CHECK(where() == ui::docked_t::floating);
+          CHECK(root.left.started == 1);
+          // The window is where the pointer let it go: straight down from the pointer, past the
+          // frame the compositor gave it, is its content, as far in as the tab was held.
+          REQUIRE(co_await into(loop, pointer, in_floating));
+          CHECK(std::abs(in_floating.at.x - 12 / unit.x) <= 3);
+          MESSAGE("the floating window's content is " << in_floating.at.y << " down from where the pointer came into it");
+
+          // By its tab the window is taken back, over the home it left, which shows while a panel
+          // is dragged.
+          const vui::point_t origin{pointer.at().x - in_floating.at.x, pointer.at().y - in_floating.at.y};
+          co_await glide(loop, pointer, {origin.x + 12 / unit.x, origin.y + 8 / unit.y});
+          REQUIRE(co_await eventually(loop, [&] { return in_floating.pointer_at(in_window(12, 8)); }));
+          pointer.button(true);
+          REQUIRE(co_await eventually(loop, [&] { return in_floating.presses == 1; }));
+          co_await glide(loop, pointer, {pointer.at().x + 24, pointer.at().y + 16});
+          co_await vio::sleep(loop, 200ms);
+          home = place_of(seen, &root.slot_left);
+          REQUIRE(home.width > 0);
+          co_await glide(loop, pointer, on_output(home.x + 14, home.y + 14));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(home.x + 14, home.y + 14)); }));
+          co_await vio::sleep(loop, 150ms);
+          pointer.button(false);
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::home; }));
+          CHECK(root.left.started == 1);
+          CHECK(root.left.ended == 0);
+          // The window it left is gone.
+          REQUIRE(co_await eventually(loop, [&] { return floating_listens.done(); }));
+          co_await std::move(floating_listens);
+
+          // Out again and, in the same pull, beside the other panel: on the square to its right.
+          co_await vio::sleep(loop, 200ms);
+          home = place_of(seen, &root.slot_left);
+          const vui::point_t again{home.x + 12.0, home.y + 8.0};
+          co_await glide(loop, pointer, on_output(again.x, again.y));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.pointer_at(in_window(again.x, again.y)); }));
+          pointer.button(true);
+          REQUIRE(co_await eventually(loop, [&] { return in_main.presses == 2; }));
+          co_await glide(loop, pointer, on_output(again.x + 30, again.y + 20));
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          co_await vio::sleep(loop, 200ms);
+          const auto aim = dock_square(place_of(seen, &root.slot_right), true);
+          co_await glide(loop, pointer, on_output(aim.x, aim.y));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(aim.x, aim.y)); }));
+          co_await vio::sleep(loop, 150ms);
+          pointer.button(false);
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::elsewhere; }));
+          CHECK(root.left.started == 1);
+          CHECK(root.right.started == 1);
+        }
+        else
+        {
+          // Nothing can go with the pointer here: the panel stays until it is let go. Over the
+          // other panel's middle square it becomes a tab there.
+          co_await vio::sleep(loop, 200ms);
+          CHECK(where() == ui::docked_t::home);
+          const auto aim = dock_square(place_of(seen, &root.slot_right), false);
+          co_await glide(loop, pointer, on_output(aim.x, aim.y));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(aim.x, aim.y)); }));
+          co_await vio::sleep(loop, 150ms);
+          pointer.button(false);
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::elsewhere; }));
+          CHECK(root.left.started == 1);
+
+          // Home again, pulled out of the window and let go over nothing: it floats, where the
+          // compositor puts its window.
+          ui::redock(*root.scope, root.left);
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::home; }));
+          co_await vio::sleep(loop, 200ms);
+          home = place_of(seen, &root.slot_left);
+          const vui::point_t again{home.x + 12.0, home.y + 8.0};
+          co_await glide(loop, pointer, on_output(again.x, again.y));
+          REQUIRE(co_await eventually(loop, [&] { return in_main.pointer_at(in_window(again.x, again.y)); }));
+          pointer.button(true);
+          REQUIRE(co_await eventually(loop, [&] { return in_main.presses == 2; }));
+          co_await glide(loop, pointer, on_output(-90, -90));
+          co_await vio::sleep(loop, 100ms);
+          CHECK(where() == ui::docked_t::home);
+          pointer.button(false);
+          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          CHECK(root.left.started == 1);
+          CHECK(root.left.ended == 0);
+        }
+        co_await vio::sleep(loop, 200ms);
+        CHECK(wl_display_get_error(wayland) == 0);
+        main->close();
+        co_await std::move(running);
+        co_await std::move(main_listens);
+      }
+      loop.stop();
+    }(loop),
+    60s);
 }
 
 #if defined(VUI_HAVE_WAYLAND_MOCK)

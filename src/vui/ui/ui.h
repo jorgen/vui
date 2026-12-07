@@ -962,6 +962,12 @@ struct row_t
   // As box_t::grow, inside a row or column of its own.
   float grow = 0;
   std::vector<node_t> children;
+  // The children that grow divide the whole length among them by their `grow`, each taking its
+  // share whatever it holds, rather than sharing out what is left over once each has what it needs
+  // (G111): two panes with a divider between them. The length is what the row is given, and with
+  // nothing given what its children need together. A child that grows should clip, or what it
+  // holds decides its size after all.
+  bool shares = false;
 };
 
 // Children top to bottom. `align` places each across the column's width.
@@ -972,6 +978,8 @@ struct column_t
   edges_t padding;
   float grow = 0;
   std::vector<node_t> children;
+  // As row_t::shares.
+  bool shares = false;
 };
 
 // Children in `columns` columns of one width, filled row by row from the top left (G66). A column
@@ -1295,6 +1303,14 @@ struct polyline_t
   float marker = 0;
 };
 
+// What makes a mounted child a panel the user can take out of its window (G111): mount_t::dockable.
+struct dock_t
+{
+  // On the panel's tab, and the title of the window it floats in.
+  std::string title;
+  friend bool operator==(const dock_t &, const dock_t &) = default;
+};
+
 // A child component in its parent's output. It refers to the child; it does not hold its nodes, so
 // rebuilding the parent does not rebuild the child.
 struct mount_t
@@ -1317,7 +1333,19 @@ struct mount_t
   // outside it goes to that pressable instead of to what lies under it -- how a menu closes.
   bool popup = false;
   const pressable_t *dismiss = nullptr;
+  // A panel (G111): the child is shown under a tab with its title, and the tab is dragged to take
+  // the child, with everything it mounts, out of the window into one of its own, or onto another
+  // panel to share its place, beside it or as a tab among its tabs. Its behaviours run on through
+  // all of it. Where the parent mounts it is its home: empty while the panel is elsewhere, and
+  // where it returns when its floating window is closed.
+  std::shared_ptr<const dock_t> dock;
 
+  // `ui::mount(inspector).dockable({.title = "Inspector"})`
+  [[nodiscard]] mount_t dockable(dock_t settings = {}) &&
+  {
+    dock = std::make_shared<const dock_t>(std::move(settings));
+    return std::move(*this);
+  }
   // `ui::mount(child).scaled(2)`
   [[nodiscard]] mount_t scaled(float factor) &&
   {
@@ -1343,7 +1371,8 @@ struct mount_t
   friend bool operator==(const mount_t &a, const mount_t &b)
   {
     const auto has_them = [](const mount_t &m) { return !m.props || (m.props_equal && m.props_equal(m.component, m.props.get())); };
-    return a.component == b.component && a.view == b.view && a.keep == b.keep && a.scale == b.scale && a.popup == b.popup && a.dismiss == b.dismiss && has_them(a) && has_them(b);
+    const bool docked_alike = a.dock == b.dock || (a.dock && b.dock && *a.dock == *b.dock);
+    return a.component == b.component && a.view == b.view && a.keep == b.keep && a.scale == b.scale && a.popup == b.popup && a.dismiss == b.dismiss && docked_alike && has_them(a) && has_them(b);
   }
 };
 
@@ -1377,7 +1406,15 @@ concept ui_uninterruptible = requires { requires std::remove_cvref_t<T>::uninter
 
 // Implemented in ui.cpp, so the templates below need only declarations.
 [[nodiscard]] bool scope_cancelled(const scope_t &scope) noexcept;
+// Where a mounted component is: the runtime of the window it is shown in. Asked each time and never
+// kept, since a panel taken out of its window goes on in another window's runtime with its
+// behaviours running (G111); what must outlast a suspension holds the home_t, which is told.
+struct home_t
+{
+  runtime_t *runtime = nullptr;
+};
 [[nodiscard]] runtime_t &scope_runtime(scope_t &scope) noexcept;
+[[nodiscard]] std::shared_ptr<home_t> scope_home(scope_t &scope) noexcept;
 [[nodiscard]] vio::cancellation_t &scope_token(scope_t &scope) noexcept;
 void scope_woke(scope_t &scope) noexcept;
 void scope_refused(scope_t &scope, std::coroutine_handle<> frame) noexcept;
@@ -1423,8 +1460,8 @@ public:
     if constexpr (ui_cancellable<std::remove_reference_t<Awaiter>>)
     {
       auto *inner = &_inner;
-      auto *runtime = &scope_runtime(*_scope);
-      _cancel = scope_token(*_scope).register_callback([inner, runtime] { inner->cancel_wait(*runtime); });
+      auto *scope = _scope;
+      _cancel = scope_token(*_scope).register_callback([inner, scope] { inner->cancel_wait(scope_runtime(*scope)); });
     }
     // Nothing of this object may be touched after the inner await_suspend: an operation that
     // completes inside it can resume the frame, run it on, and end this await.
@@ -1534,14 +1571,14 @@ struct job_state_t
 {
   std::optional<T> value;
   bool done = false;
-  runtime_t *runtime = nullptr;
+  std::shared_ptr<home_t> home;
   waiter_t *waiter = nullptr;
 
   void finish() noexcept
   {
     done = true;
     if (auto *w = std::exchange(waiter, nullptr))
-      ready(*runtime, *w);
+      ready(*home->runtime, *w);
   }
 };
 } // namespace detail
@@ -1621,7 +1658,7 @@ public:
 
     job_t get_return_object()
     {
-      state->runtime = &detail::scope_runtime(*scope);
+      state->home = detail::scope_home(*scope);
       return job_t(std::coroutine_handle<promise_type>::from_promise(*this));
     }
     template <typename V>
@@ -1721,8 +1758,8 @@ private:
 class scope_t
 {
 public:
-  scope_t(detail::runtime_t &runtime, detail::slot_t *slot) noexcept
-    : _runtime(&runtime)
+  scope_t(detail::runtime_t &runtime, detail::slot_t *slot)
+    : _home(std::make_shared<detail::home_t>(detail::home_t{&runtime}))
     , _slot(slot)
   {
   }
@@ -1833,6 +1870,7 @@ private:
   friend class detail::runtime_t;
   friend bool detail::scope_cancelled(const scope_t &) noexcept;
   friend detail::runtime_t &detail::scope_runtime(scope_t &) noexcept;
+  friend std::shared_ptr<detail::home_t> detail::scope_home(scope_t &) noexcept;
   friend vio::cancellation_t &detail::scope_token(scope_t &) noexcept;
   friend void detail::scope_woke(scope_t &) noexcept;
   friend void detail::scope_refused(scope_t &, std::coroutine_handle<>) noexcept;
@@ -1841,7 +1879,8 @@ private:
   void start(std::coroutine_handle<> frame);
   void forget(std::coroutine_handle<> frame) noexcept;
 
-  detail::runtime_t *_runtime;
+  // Shared with every scope made under this one, so all of them move together (G111).
+  std::shared_ptr<detail::home_t> _home;
   detail::slot_t *_slot;
   vio::cancellation_t _token;
   vio::registration_t _on_parent;
@@ -1926,6 +1965,51 @@ inline bool start_drag(scope_t &scope, drag_data_t data, drop_action_t allowed =
 inline bool start_drag(scope_t &scope, std::vector<std::string> paths, drop_action_t allowed = drop_action_t::copy | drop_action_t::move)
 {
   return start_drag(scope, drag_data_t{std::move(paths), {}}, allowed);
+}
+
+// Where a dockable child is (G111): ui::docked.
+enum class docked_t : std::uint8_t
+{
+  // Not a panel: not mounted, or not mounted with mount_t::dockable.
+  none,
+  // Where its parent mounts it.
+  home,
+  // In another panel's place, beside it or among its tabs.
+  elsewhere,
+  // In a window of its own, alone or with other panels.
+  floating,
+};
+
+namespace detail
+{
+[[nodiscard]] docked_t docked(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
+bool undock(runtime_t &runtime, void *component, node_t (*view)(const void *));
+void redock(runtime_t &runtime, void *component, node_t (*view)(const void *));
+} // namespace detail
+
+// Where a child mounted with dockable() is now, asked from a behaviour of the program's: any
+// component's scope will do, the panels of one ui::run are known to all of it.
+template <component C>
+[[nodiscard]] docked_t docked(scope_t &scope, const C &child) noexcept
+{
+  const auto node = mount(child);
+  return detail::docked(detail::scope_runtime(scope), node.component, node.view);
+}
+// Take a dockable child out into a window of its own, as dragging its tab out does; the window
+// system places the window. False when it is no panel, floats already, or no window can be made.
+template <component C>
+bool undock(scope_t &scope, const C &child)
+{
+  const auto node = mount(child);
+  return detail::undock(detail::scope_runtime(scope), node.component, node.view);
+}
+// Put a dockable child back where its parent mounts it, from wherever it is: what a "reset the
+// layout" command does for each panel.
+template <component C>
+void redock(scope_t &scope, const C &child)
+{
+  const auto node = mount(child);
+  detail::redock(detail::scope_runtime(scope), node.component, node.view);
 }
 
 // Give `source` keyboard focus, from a behaviour, as soon as a box showing it has been drawn: a field
