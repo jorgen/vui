@@ -221,6 +221,33 @@ load_cursor_t themed_cursor_loader()
 
 class x11_display_t;
 
+struct incoming_drag_t
+{
+  Window source = None;
+  int version = 0;
+  bool own = false;
+  std::vector<std::string> names;
+  std::shared_ptr<drag_data_t> reading;
+  std::shared_ptr<const drag_data_t> data;
+  std::deque<drag_read_t> reads;
+  std::vector<drag_read_t> failed;
+  std::string bytes;
+  Atom property = None;
+  bool incr = false;
+  drop_action_t listed = drop_action_t::none;
+  drop_action_t allowed = drop_action_t::none;
+  drop_action_t proposed = drop_action_t::none;
+  drop_action_t told = drop_action_t::none;
+  point_t position;
+  modifier_t modifiers = modifier_t::none;
+  Time time = CurrentTime;
+  bool have_position = false;
+  bool entered = false;
+  bool status_due = false;
+  bool dropped = false;
+  int turns = 0;
+};
+
 class x11_window_t final : public window_backend_t
 {
 public:
@@ -271,32 +298,6 @@ public:
 
 private:
   static void tick(void *context);
-  struct incoming_t
-  {
-    Window source = None;
-    int version = 0;
-    bool own = false;
-    std::vector<std::string> names;
-    std::shared_ptr<drag_data_t> reading;
-    std::shared_ptr<const drag_data_t> data;
-    std::deque<drag_read_t> reads;
-    std::vector<drag_read_t> failed;
-    std::string bytes;
-    Atom property = None;
-    bool incr = false;
-    drop_action_t listed = drop_action_t::none;
-    drop_action_t allowed = drop_action_t::none;
-    drop_action_t proposed = drop_action_t::none;
-    drop_action_t told = drop_action_t::none;
-    point_t position;
-    modifier_t modifiers = modifier_t::none;
-    Time time = CurrentTime;
-    bool have_position = false;
-    bool entered = false;
-    bool status_due = false;
-    bool dropped = false;
-    int turns = 0;
-  };
 
   void send_state(long action, Atom first, Atom second);
   void apply_size_hints();
@@ -319,7 +320,7 @@ private:
 
   x11_display_t &_display;
   window_impl_t &_window;
-  std::optional<incoming_t> _in;
+  std::optional<incoming_drag_t> _in;
   unsigned _conversions = 0;
   Window _handle = 0;
   VisualID _visual = 0;
@@ -1869,7 +1870,7 @@ void x11_window_t::drag_dropped(const long *l)
 void x11_window_t::finish_drop()
 {
   const auto &xdnd = _display.xdnd;
-  const incoming_t in = *_in;
+  const incoming_drag_t in = *_in;
   if (in.told == drop_action_t::move && in.data->paths.empty() && !in.own)
     XConvertSelection(_display.display, xdnd[xdnd_selection], xdnd[xdnd_delete], xdnd[xdnd_property + _conversions++ % 8], _handle, in.time);
   _display.send(in.source, in.source, xdnd[xdnd_finished], {static_cast<long>(_handle), 1, static_cast<long>(_display.action_atom(in.told)), 0, 0});
@@ -1879,7 +1880,7 @@ void x11_window_t::finish_drop()
 
 void x11_window_t::end_incoming(bool leave)
 {
-  const incoming_t in = std::move(*_in);
+  const incoming_drag_t in = std::move(*_in);
   _in.reset();
   _display.incoming_ended(this);
   if (!in.own && !_display.owns(in.source))
