@@ -2875,3 +2875,157 @@ while the count of builds went along to the other window.
 
 Not verified: Linux and macOS, where this has not been compiled; docking by hand on X11 and
 Wayland with it.
+
+## G116. A chunk is kept in pages, and what draws on nothing in the window is passed over
+
+A chunk (G29) was one array: the prims of its holder and of everything below it too small to
+hold a chunk of its own. One prim changing anywhere below flattened all of it again under
+another id, and a renderer that keeps chunks (G114) was sent all of it. The tree's rows of 50
+are too small for a chunk each, so one cell changing flattened and sent all 100,002 prims, 8 to
+9 ms of a frame; a glyph typed into a chip's label sent 13,597. And what was drawn went by layout
+boxes: a chunk was left out when its box, grown by 64 units, was outside the window, and a
+holder's own prims were drawn wherever they were. A box says neither what is drawn outside it
+(a shadow, text that overflows) nor what a clipping box cuts away, and zoomed in to the labels
+the chips drew 117,068 prims with a quarter of them in the window.
+
+Now:
+
+- **Pages.** A chunk is a list of pages (`page_t`), each the prims and segments of a stretch of
+  the holder's entries in painter's order, with an id of its own (G114). Towards a page a prim
+  counts one, a child that holds a chunk one, and a child that holds none all its prims; the
+  entry that brings it to `run_config_t::chunk_page` (512) closes it.
+- **What a page was made from** is kept beside its prims: each child, where it was, whether it
+  held a chunk, how many prims and textures it added, and what its mount says of how it is
+  drawn (scale, popup, the size stated for a lazy one); each clip opened and closed. When
+  something below a holder has changed, `refresh` goes through the holder's entries once and
+  compares, the holder's own prims byte for byte. It looks at nothing below the entries: a
+  child that is not marked added what it added before. What a mount says has to be compared
+  because a view that runs gives it to the child without marking the child (G115).
+- A page that is still what its entries make is kept as it is. One that is not is flattened
+  when it is next drawn (`flatten_page`), and not before. If flattening gives the prims it had,
+  it keeps its id: a child chunk that moved changes a segment and no prim.
+- **Pages are cut again** when the holder has another number of entries, when a page has grown
+  past two pages and a threshold, and when there are more than twice the pages there need be.
+  A page cut from the same entries as before is kept, so a row added at the end of a list
+  leaves every page but the last as it was.
+- **What is drawn on** (`ink_t`) is kept for each slot, found at layout from its entries, and
+  for each page, found by `refresh`: a box in the subtree's own units, how far past the box it
+  draws in the window's units at any scale, and the clipping box around it. From how the shader
+  places each kind (`src/shaders/ui.slang`): a shape is its rectangle and three sigmas of its
+  blur; a glyph is a point and a rectangle of pixels at an offset from it, the same pixels in a
+  scaled run (G45), so that is reach and not box; a line segment is the box around its ends
+  grown by two and a half widths and nine pixels, which is how far a mitred end reaches at the
+  mitre limit; an area is the box around its points; and every edge is antialiased over a
+  pixel. A child's is its own, placed and scaled.
+- The clipping box is kept apart from the box (`ink_t::bound`) and cut with only where the two
+  are used. Under one clip the boxes join as they are, so a page of rows that a scroll box cuts
+  away is known to draw on nothing. Brought inside the clip first, each row would be a sliver
+  on the clip's edge, and the page would be drawn; that is how it first stood. Under two clips
+  each box is brought inside its own, which can make it larger than what is drawn and never
+  smaller.
+- **Emit passes over** a page whose ink, cut by the clips above it, is not in the window. It
+  does not look inside. In a page that is drawn, a child chunk is emitted when its own ink is in
+  the window and inside the clip there. Two things are not a matter of what is drawn, and are
+  kept apart in `drawn_t`: a popup, which is drawn wherever it fits (G46), so a page or chunk
+  with one mounted in it is looked into, a chunk while its box is at the window as before; and
+  lazy children (G112), whose ink is not known until their view has run and which are kept
+  while they are near the view, so the box around their stated sizes is what decides.
+- **What changes out of view** costs the comparison and no more: nothing is flattened and
+  nothing sent until it is drawn. A page passed over while something below it had changed
+  tells the chunks on the way (`forget_chunks`), which are compared when next drawn; and a page
+  or chunk that is no longer what its entries make lets go of the program's textures at once
+  (G107), as its view may no longer show them.
+- The hit-test list goes by layout boxes still (`box_in_window`); it is rebuilt every frame and
+  is what is left of the tree's third case.
+- `slot_t` begins with what a parent reads of a child (scale, popup, lazy, whether it holds a
+  chunk, sizes, counts, what it draws on) and is aligned to 64 bytes, and the passes over a
+  slot's entries ask for the child 16 entries ahead (`fetch_ahead`): the entries of a list of
+  100,000 name slots in no order of memory, and layout's pass over them was 5 ms slower with
+  what is drawn on added, each child a wait for memory. With these it is 0.7 ms slower.
+
+`vui_ui_tree --bench`, Release, Direct3D 11, RX 5700 XT, the commit before and this one run in
+turn, the mean of three. Layout, display list and render in ms a frame, before and after;
+drawn and sent in prims a frame:
+
+| case | layout | display list | render | drawn | sent |
+|---|---|---|---|---|---|
+| one cell changes | 0.09, 0.11 | 0.04, 0.07 | 0.09, 0.09 | 100,002, 100,002 | 499, 497 |
+| a box beside the tree changes | 0.07, 0.09 | 0.02, 0.05 | 0.07, 0.08 | 100,002, 100,002 | 2, 2 |
+| moved a unit, every cell pressable | 0.05, 0.05 | 19.2, 20.0 | 0.11, 0.11 | 100,002, 100,002 | 2, 2 |
+| rows of 50 in one chunk, one cell changes | 0.27, 0.27 | 9.09, 0.10 | 0.58, 0.02 | 100,002, 29,702 | 100,002, 410 |
+| 100,000 lazy rows, a box beside changes | 22.0, 22.7 | 13.1, 4.8 | 0.10, 0.08 | 1,314, 1,190 | 2, 2 |
+
+`vui_ui_chips --bench`, the same way. CPU is views, layout, display list and render without
+the wait, ms a frame:
+
+| workload | CPU | drawn | sent |
+|---|---|---|---|
+| all 200,000 in view, panning | 0.43, 0.39 | 200,070, 200,070 | 68, 51 |
+| zoomed in to labels, panning | 0.78, 0.83 | 117,068, 28,940 | 859, 627 |
+| zooming, all in view | 5.88, 6.17 | 200,062, 200,062 | 20,614, 20,871 |
+| dragging a chip, all in view | 0.53, 0.56 | 200,068, 200,068 | 725, 645 |
+| typing into a label, zoomed in | 4.92, 5.08 | 54,070, 25,885 | 13,597, 8 |
+
+What it costs. Layout finds what each slot it lays out draws on: 0.15 ms more in the chips'
+zooming and typing (1.31 to 1.46 and 1.50 to 1.65), 0.02 ms in the tree's first two cases. The
+display list of those two is 0.03 ms more: the root compares its 401 rows with what its pages
+were made from, where a chunk whose holder was marked was flattened with no questions, and each
+row's pages are asked whether they are in the window. The machine was running other work
+during these runs; the two columns were run in turn and compare with each other, not with the
+tables of G114 and G115.
+
+Screenshots of the commit before and this one on Direct3D 11: `vui_ui_widgets`, `vui_ui_list`,
+`vui_ui_dock` and `vui_ui_text` are the same to the pixel; `vui_ui_chips` at five zooms differs
+in its line of statistics and in the window's rounded corners, where two shots of one build
+differ as much; `vui_ui_tree` in the one cell it recolours.
+
+What it does not do:
+
+- A row put into the middle of a long list moves every entry after it, and prims are in the
+  holder's coordinates: every page from there on is cut anew, flattened and sent. Pages with an
+  origin of their own would keep them.
+- `refresh` and layout go over every entry of a holder that something changed below. With
+  100,000 lazy rows as the root's entries that is the 4.8 and 22.7 ms above, for a box beside
+  them changing. A holder's entries are not yet kept by what changed among them.
+- A page is one run at least, where a chunk was one: the rows of 50 went from 1 run to 54.
+- The hit-test list, as above.
+
+Tested, all in `test/test_ui_frame.cpp` on the null backend, with a renderer that keeps
+chunks. A change is sent as the page it is in, a view that runs and changes nothing sends
+nothing, and a row added at the end leaves the other pages their ids; a chunk that the others
+move around keeps its id, and so do they. What changes out of view, as a row in the root's
+chunk, as a row with a chunk of its own and as a chunk below a row that holds none, is neither
+flattened nor sent until it is in view, and is drawn as it then is. A shadow whose box is
+outside the window is drawn where it reaches in, text that begins left of the window or above
+it where it is in it, a line beside the window by its width, and a filled area whose
+stretches all begin outside it. A chunk inside the window that a clipping box cuts away is not
+drawn, nor is one whose clipping box is outside the window though what the box cuts away
+would be in it; rows that a clipping box cuts away are passed over a page at a time; and what
+a page draws before a clipping box opens is drawn though the box is out of the window. A scene
+of fifteen steps, with all of these in it and most of it outside a window of 300 by 200, draws
+in that window what reaches into it when the same steps are drawn in a window of 2400 by
+2400, with chunks kept and not. A popup is drawn though the page it is mounted in is not, and
+one in a chunk that draws nothing while that chunk's box is at the window; a lazy child just
+out of view is kept, in a page that is not drawn and below a chunk that is not; pages are cut
+again when what is in them grows and when it shrinks; a texture that a page out of view no
+longer shows is let go of at once; and a mount that gives a component another scale or stated
+size, or makes it a popup or lazy, is seen to in a page that was not being drawn.
+
+Each fails with its part broken, 34 ways in all: a changed or moved child, or a changed prim of
+the holder's own, leaving its page as it was; a page begun with no clip open; ink not cut to
+its clip, cut as one to either side of a clip's edge, or not brought inside each of two; a
+mount's scale, stated size or popup not compared; what a page draws on not found again when a
+chunk in it changed; a shadow with no tail, a glyph with no extent, a line with no width, an
+area at its first point; a page passed over that tells no chunk below it, or only the children
+that hold one; a popup or a lazy child not looked for in a page out of view, or below a chunk
+that draws nothing; textures kept by a page passed over, by a chunk that was told, or by the
+array pages are flattened into; a page flattened to what it was, or whose child chunk moved,
+given another id; pages not cut again for another number of entries (which crashed), for a
+page that grew, or for pages that shrank, and every page made anew by a cut; a page out of
+view drawn, a child chunk drawn wherever it is, and a page drawn before it was flattened. The
+first run of these found one that was no test's fault: only a child holding a chunk made its
+page stale, so a chunk that changed below a child holding none, in a page passed over, went on
+drawing what it had been.
+
+Not verified: Linux and macOS, where this has not been compiled; any renderer but Direct3D 11
+by eye, though none was changed.

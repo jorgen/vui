@@ -224,7 +224,7 @@ platform code, and its tests run on the null backend.
 - **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
 - Not done is listed at the end of G112.
 
-## 6. What a frame costs (G113, G114, G115): what is left to check
+## 6. What a frame costs (G113, G114, G115, G116): what is left to check
 
 Added on 21 December 2026 from Windows.
 
@@ -252,7 +252,17 @@ Added on 21 December 2026 from Windows.
   beside and onto another panel, close a floating window that holds a panel from elsewhere. A
   panel keeps what was typed or scrolled in it through each; one that starts afresh was
   unmounted on the way.
-- Not done is listed at the end of G114.
+- **Pages and what is drawn on (G116)** are all in `src/ui.cpp` too, and neither GCC nor Clang
+  has compiled them. Two things there are per compiler: `fetch_ahead` is `__builtin_prefetch`
+  for both, and `slot_t` is `alignas(64)`, so it is made with the aligned `new`.
+  `./build/vui_tests -tc="ui frame*"`. Then by hand, `./build/vui_ui_chips`: zoom in until the
+  labels show and pan slowly. A chip half in the window, a label that begins left of it and a
+  shadow whose box is outside must be drawn up to the window's edge; one that comes in late, or
+  all at once, was passed over on a box too small for what it draws on (`add_drawn` in
+  `src/ui.cpp`). `./build/vui_ui_widgets`: open each combobox with the window made so small
+  that the box it hangs from is partly out of it; the list of choices is a popup and is drawn
+  whatever else is passed over.
+- Not done is listed at the end of G114 and of G116.
 
 ## 7. Switches
 

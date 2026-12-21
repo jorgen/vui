@@ -25,7 +25,9 @@ Copyright (c) 2026 Jørgen Lind
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -74,13 +76,14 @@ using frames_t = std::vector<frame_seen_t>;
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
 using configure_t = std::function<void(ui::run_config_t &)>;
 
-// Run `root` in a 300x200 null window, keeping every frame: settle, then `act`, then close.
+// Run `root` in a null window, 300x200 unless told otherwise, keeping every frame: settle, then
+// `act`, then close.
 template <typename C>
-void drive(C &root, frames_t &frames, act_t act, configure_t configure = {})
+void drive(C &root, frames_t &frames, act_t act, configure_t configure = {}, vui::extent_t size = {300, 200})
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, C &root, frames_t &frames, act_t act, configure_t configure) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, C &root, frames_t &frames, act_t act, configure_t configure, vui::extent_t size) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -88,7 +91,7 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {})
                  auto display = vui::display_t::open(loop, display_config);
                  REQUIRE(display.has_value());
                  {
-                   auto window = vui::window_t::create(*display, {.size = {300, 200}});
+                   auto window = vui::window_t::create(*display, {.size = size});
                    ui::run_config_t config;
                    // The display list is reported first, then the frame's counts.
                    config.on_display_list = [&frames](const ui::display_list_t &list)
@@ -124,7 +127,7 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {})
                    co_await std::move(running);
                  }
                  loop.stop();
-               }(loop, root, frames, std::move(act), std::move(configure)));
+               }(loop, root, frames, std::move(act), std::move(configure), size));
 }
 
 vio::task_t<void> settle(vio::event_loop_t &loop)
@@ -413,8 +416,10 @@ TEST_CASE("ui frame: a renderer that keeps chunks is given them by id, and sent 
   CHECK(most == rest_prims);
 
   // The six moved: their chunk is still the one it was, drawn from another origin, and not sent.
+  // Nor is the chunk they are a place in, which has the prims it had (G116).
   const auto &moved = frames[run.moved - 1];
   CHECK(chunk_of(moved, 6) == six);
+  CHECK(chunk_of(moved, 6, false) == chunk_of(grown, 6, false));
   const auto origin = [](const frame_seen_t &frame)
   {
     for (const auto &each : frame.runs)
@@ -427,7 +432,7 @@ TEST_CASE("ui frame: a renderer that keeps chunks is given them by id, and sent 
   CHECK(origin(grown) == 60);
   CHECK(origin(moved) == 100);
   for (std::size_t i = run.grown; i < run.moved; ++i)
-    CHECK(frames[i].stats.sent <= rest_prims);
+    CHECK(frames[i].stats.sent == 0);
 
   // Drawn again with nothing changed: the same chunks, and nothing sent.
   for (std::size_t i = run.moved; i < run.damaged; ++i)
@@ -1233,4 +1238,1286 @@ TEST_CASE("ui frame: a view that mounts 20,000 components runs again for less th
           CHECK(root.leaves[0]->started == 1);
           CHECK(root.leaves[19999]->views == 1);
         });
+}
+
+// ---- a chunk is kept in pages, and what is drawn is what draws on the view (G116)
+
+namespace
+{
+// A row of eight boxes, 3 units square, in the colour it is given.
+struct strip_t
+{
+  struct props_t
+  {
+    int colour = 0;
+    int boxes = 8;
+    // Nothing of what it shows: another value runs its view again, to make what it made.
+    int again = 0;
+    bool operator==(const props_t &) const = default;
+  } props;
+  mutable int views = 0;
+  ui::node_t view() const
+  {
+    ++views;
+    std::vector<ui::node_t> cells;
+    for (int i = 0; i < props.boxes; ++i)
+      cells.push_back(ui::box_t{.size = {3, 3}, .color = {0.5f, float(props.colour) / 8, float(i) / 16, 1}});
+    return ui::row_t{.gap = 1, .children = std::move(cells)};
+  }
+};
+
+// A strip at half its size, in a box of a row's height: a chunk of its own for its scale, inside
+// a component that holds none.
+struct wrapped_t
+{
+  struct props_t
+  {
+    int colour = 0;
+    bool operator==(const props_t &) const = default;
+  } props;
+  strip_t inner;
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {40, 3}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(inner, {.colour = props.colour}).scaled(0.5f)}};
+  }
+};
+
+// Sixty such rows in a column at x = 30, all in one chunk: a row is too few prims for one of its
+// own. Each step gives one row a colour of its own, which it keeps, and may move the column up.
+struct strips_t : stepper_t
+{
+  std::vector<std::unique_ptr<strip_t>> rows;
+  std::vector<std::unique_ptr<wrapped_t>> wrapped;
+  // The row whose colour is the step's, and how far up the column is, for each step.
+  std::vector<int> hot{-1};
+  std::vector<float> up{0};
+  // How many boxes a row has, and how many rows there are besides the ones it began with.
+  std::vector<int> boxes{8};
+  std::vector<int> more{0};
+  // The step from which the fifth row is given another `again`.
+  int again_from = 1000;
+  // Each row a wrapped_t.
+  bool wrap = false;
+  int count = 0;
+  explicit strips_t(int count_ = 60) : count(count_)
+  {
+    for (int i = 0; i < count + 4; ++i)
+    {
+      rows.push_back(std::make_unique<strip_t>());
+      wrapped.push_back(std::make_unique<wrapped_t>());
+    }
+  }
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> all;
+    const std::size_t shown = std::size_t(count + at(more));
+    for (std::size_t i = 0; i < shown; ++i)
+    {
+      int colour = 0;
+      for (int s = 1; s <= step && s < int(hot.size()); ++s)
+        colour = hot[std::size_t(s)] == int(i) ? 1 + int(i) % 7 : colour;
+      if (wrap)
+        all.push_back(ui::mount(*wrapped[i], {.colour = colour}));
+      else
+        all.push_back(ui::mount(*rows[i], {.colour = colour, .boxes = at(boxes), .again = i == 5 && step >= again_from ? 1 : 0}));
+    }
+    return stage({ui::at_t{.x = 30, .y = -at(up), .children = {ui::column_t{.children = std::move(all)}}}});
+  }
+};
+
+// The ids of a frame's chunks, each with how many prims it has.
+std::vector<std::pair<std::uint64_t, std::size_t>> pages_of(const frame_seen_t &frame)
+{
+  auto pages = frame.chunks;
+  std::sort(pages.begin(), pages.end());
+  return pages;
+}
+
+std::size_t not_in(const std::vector<std::pair<std::uint64_t, std::size_t>> &pages, const std::vector<std::pair<std::uint64_t, std::size_t>> &of)
+{
+  std::size_t count = 0;
+  for (const auto &page : pages)
+    count += std::find(of.begin(), of.end(), page) == of.end() ? 1 : 0;
+  return count;
+}
+} // namespace
+
+TEST_CASE("ui frame: a chunk is kept in pages, and a change sends the page it is in")
+{
+  strips_t root;
+  root.hot = {-1, 17, 17, 42, 42};
+  root.again_from = 4;
+  root.more = {0, 0, 0, 0, 0, 1};
+  frames_t frames;
+  {
+    fakes_t fakes;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        REQUIRE(!frames.empty());
+        // 480 prims of the rows and the stage's own: one chunk, as no row holds one, in pages.
+        const auto first = pages_of(frames.back());
+        CHECK(frames.back().stats.prims >= 481);
+        CHECK(first.size() >= 10);
+        for (const auto &[id, prims] : first)
+          CHECK(prims <= 48);
+        CHECK(frames[0].stats.sent == frames[0].drawn.size());
+
+        // One row is another colour: one page is another, and that page is what is sent.
+        std::size_t before = frames.size();
+        co_await press_next(loop, window);
+        const auto second = pages_of(frames.back());
+        CHECK(second.size() == first.size());
+        CHECK(not_in(second, first) == 1);
+        std::size_t sent = 0;
+        for (std::size_t i = before; i < frames.size(); ++i)
+          sent += frames[i].stats.sent;
+        CHECK(sent >= 8);
+        CHECK(sent <= 48);
+        CHECK(root.rows[17]->views == 2);
+        CHECK(root.rows[16]->views == 1);
+
+        // The root's view runs again and makes what it made: no page is another, nothing is sent.
+        before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(pages_of(frames.back()) == second);
+        for (std::size_t i = before; i < frames.size(); ++i)
+          CHECK(frames[i].stats.sent == 0);
+
+        // Another row, in another page.
+        before = frames.size();
+        co_await press_next(loop, window);
+        const auto fourth = pages_of(frames.back());
+        CHECK(not_in(fourth, second) == 1);
+        sent = 0;
+        for (std::size_t i = before; i < frames.size(); ++i)
+          sent += frames[i].stats.sent;
+        CHECK(sent <= 48);
+
+        // A row's view runs again and makes what it made: its page is flattened again to what it
+        // was, and is the page it was.
+        before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(root.rows[5]->views == 2);
+        CHECK(pages_of(frames.back()) == fourth);
+        for (std::size_t i = before; i < frames.size(); ++i)
+          CHECK(frames[i].stats.sent == 0);
+
+        // A row more at the end: the pages before it are the pages they were.
+        before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(root.rows[60]->views == 1);
+        const auto sixth = pages_of(frames.back());
+        CHECK(not_in(sixth, fourth) == 1);
+        CHECK(not_in(fourth, sixth) <= 1);
+        sent = 0;
+        for (std::size_t i = before; i < frames.size(); ++i)
+          sent += frames[i].stats.sent;
+        CHECK(sent >= 8);
+        CHECK(sent <= 48);
+      },
+      [](ui::run_config_t &config) { config.chunk_page = 32; });
+  }
+}
+
+TEST_CASE("ui frame: what changes out of view is not flattened or sent until it is in view")
+{
+  // The rows in the root's chunk; each with a chunk of its own; and each a component that holds
+  // none, with a chunk below it.
+  for (const int kind : {0, 1, 2})
+  {
+    CAPTURE(kind);
+    // 200 rows, 600 units of them in a window of 200. Drawn once 400 units along, with row 150
+    // in view, then from the top, where that row is far below the window; there it changes.
+    strips_t root(200);
+    root.wrap = kind == 2;
+    root.hot = {-1, -1, 150, 150};
+    root.up = {400, 0, 0, 400};
+    const auto &changed = kind == 2 ? root.wrapped[150]->inner : *root.rows[150];
+    frames_t frames;
+    {
+      fakes_t fakes;
+      drive(
+        root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          REQUIRE(!frames.empty());
+          // Pages out of the window are not drawn, and so not sent.
+          const std::size_t all = 200 * 8;
+          CHECK(frames.back().stats.prims < all / 2);
+          CHECK(frames.back().stats.prims >= 66 * 8);
+          const auto first = pages_of(frames.back());
+          co_await press_next(loop, window);
+          CHECK(frames.back().stats.prims < all / 2);
+          std::size_t before = frames.size();
+          co_await press_next(loop, window);
+          CHECK(changed.views == 2);
+          for (std::size_t i = before; i < frames.size(); ++i)
+            CHECK(frames[i].stats.sent == 0);
+          // Up by 400 again, row 150 is at 50 in the window, in the colour it was given, which is
+          // 1 + 150 % 7. What is drawn is flattened again, as it was moved and moved back, and to
+          // what it was: the page that changed is another, and so is the page with the stage's
+          // own box, which is as tall as what is in it and was drawn in between. (All of it is
+          // sent: a renderer keeps what it draws.)
+          before = frames.size();
+          co_await press_next(loop, window);
+          std::size_t found = 0;
+          std::size_t old = 0;
+          for (const auto &prim : frames.back().placed)
+          {
+            if (prim.y != 50 || prim.x < 30 || prim.fill.r != 0.5f)
+              continue;
+            found += prim.fill.g == 4.0f / 8 ? 1 : 0;
+            old += prim.fill.g == 0 ? 1 : 0;
+          }
+          CHECK(found == 8);
+          CHECK(old == 0);
+          std::size_t sent = 0;
+          for (std::size_t i = before; i < frames.size(); ++i)
+            sent += frames[i].stats.sent;
+          CHECK(sent >= 8);
+          CHECK(sent < all);
+          CHECK(not_in(pages_of(frames.back()), first) == 2);
+        },
+        [kind](ui::run_config_t &config)
+        {
+          config.chunk_page = 32;
+          if (kind == 1)
+            config.chunk_threshold = 4;
+        });
+    }
+  }
+}
+
+namespace
+{
+// A box with a wide shadow, and a holder of its own when chunks are small enough.
+struct shadowed_t
+{
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {20, 20}, .color = green, .shadow = {.blur = 50, .color = {0, 0, 0, 1}}};
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a shadow that reaches into the window is drawn, however far out its box is")
+{
+  struct root_t : stepper_t
+  {
+    shadowed_t shadowed;
+    ui::node_t view() const
+    {
+      // 100 units past the right edge: its shadow's tail, three times its blur, is 50 units in.
+      // Then 200 past, where nothing of it is.
+      return stage({ui::at_t{.x = at({400.0f, 500.0f}), .y = 80, .children = {ui::mount(shadowed)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      REQUIRE(!frames.empty());
+      const auto shadows = [](const frame_seen_t &frame)
+      {
+        std::size_t count = 0;
+        for (const auto &prim : frame.placed)
+          count += prim.blur > 0 ? 1 : 0;
+        return count;
+      };
+      CHECK(shadows(frames.back()) == 1);
+      co_await press_next(loop, window);
+      CHECK(shadows(frames.back()) == 0);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+}
+
+TEST_CASE("ui frame: text that begins out of the window is drawn where it is in it")
+{
+  struct label_t
+  {
+    ui::node_t view() const
+    {
+      return ui::text_t{.text = "a line of text some way longer than its beginning", .size = 12};
+    }
+  };
+  struct root_t : stepper_t
+  {
+    label_t left;
+    label_t above;
+    label_t gone;
+    ui::node_t view() const
+    {
+      // Each a chunk of its own, of glyphs only: one that begins 60 units left of the window,
+      // one a few units above it, and one that ends left of it.
+      return stage({ui::at_t{.x = -60, .y = 100, .children = {ui::mount(left)}}, ui::at_t{.x = 100, .y = -6, .children = {ui::mount(above)}}, ui::at_t{.x = -900, .y = 150, .children = {ui::mount(gone)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
+    {
+      co_await settle(loop);
+      REQUIRE(!frames.empty());
+      std::size_t left = 0;
+      std::size_t above = 0;
+      std::size_t gone = 0;
+      for (const auto &prim : frames.back().placed)
+      {
+        if (prim.kind != ui::prim_kind_t::coverage)
+          continue;
+        left += prim.y == 100 ? 1 : 0;
+        above += prim.y == -6 ? 1 : 0;
+        gone += prim.y == 150 ? 1 : 0;
+      }
+      CHECK(left > 20);
+      CHECK(above > 20);
+      CHECK(gone == 0);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+}
+
+TEST_CASE("ui frame: a line and a filled area that begin out of the window are drawn where they reach into it")
+{
+  struct thick_t
+  {
+    ui::node_t view() const
+    {
+      // Along its own top edge and 12 units wide, so 6 to either side of it.
+      return ui::polyline_t{.size = {200, 10}, .points = {{0, 0}, {60, 0}, {130, 0}, {200, 0}}, .width = 12, .color = green};
+    }
+  };
+  struct filled_t
+  {
+    ui::node_t view() const
+    {
+      // No line, and what is below it filled: a stretch of 40 units and then one of 80.
+      return ui::polyline_t{.size = {120, 40}, .points = {{0, 10}, {40, 10}, {120, 10}}, .width = 0, .fill = green};
+    }
+  };
+  struct root_t : stepper_t
+  {
+    thick_t thick;
+    filled_t filled;
+    ui::node_t view() const
+    {
+      // Each a chunk of its own. The line runs 4 units above the window, so 2 units of its width
+      // are in it; then 60 above, and nothing of it is. Both stretches of the area begin left of
+      // the window and the second ends 30 units in; then all of it is 500 to the left.
+      return stage({ui::at_t{.x = 50, .y = at({-4.0f, -60.0f}), .children = {ui::mount(thick)}}, ui::at_t{.x = at({-90.0f, -500.0f}), .y = 100, .children = {ui::mount(filled)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      REQUIRE(!frames.empty());
+      const auto count = [](const frame_seen_t &frame, ui::prim_kind_t kind)
+      {
+        std::size_t found = 0;
+        for (const auto &prim : frame.placed)
+          found += prim.kind == kind ? 1 : 0;
+        return found;
+      };
+      CHECK(count(frames.back(), ui::prim_kind_t::segment) >= 3);
+      CHECK(count(frames.back(), ui::prim_kind_t::area) == 2);
+      co_await press_next(loop, window);
+      CHECK(count(frames.back(), ui::prim_kind_t::segment) == 0);
+      CHECK(count(frames.back(), ui::prim_kind_t::area) == 0);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+}
+
+TEST_CASE("ui frame: what a page draws before a clipping box opens is drawn, though the clipping box is out of the window")
+{
+  struct root_t : stepper_t
+  {
+    ui::node_t view() const
+    {
+      // A green box in the window, and after it a clipping box below the window with rows enough
+      // in it that the page the green box is in ends inside the clip. That clip cuts the rows and
+      // not what came before them.
+      std::vector<ui::node_t> rows;
+      for (int i = 0; i < 40; ++i)
+        rows.push_back(ui::box_t{.size = {50, 4}, .color = blue});
+      return stage({ui::at_t{.x = 100, .y = 50, .children = {ui::box_t{.size = {20, 20}, .color = green}}},
+                    ui::at_t{.x = 100, .y = 400, .children = {ui::box_t{.size = {60, 30}, .color = clear, .clip = true, .children = {ui::column_t{.children = std::move(rows)}}}}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
+    {
+      co_await settle(loop);
+      REQUIRE(!frames.empty());
+      std::size_t boxes = 0;
+      std::size_t buttons = 0;
+      for (const auto &prim : frames.back().placed)
+      {
+        boxes += prim.x == 100 && prim.y == 50 && prim.width == 20 ? 1 : 0;
+        buttons += prim.x == 0 && prim.y == 0 && prim.width == 20 ? 1 : 0;
+      }
+      CHECK(boxes == 1);
+      CHECK(buttons == 1);
+    },
+    [](ui::run_config_t &config) { config.chunk_page = 8; });
+}
+
+TEST_CASE("ui frame: a chunk cut away by a clipping box is not drawn, though it is inside the window")
+{
+  struct root_t : stepper_t
+  {
+    strip_t above;
+    strip_t below;
+    ui::node_t view() const
+    {
+      // A clipping box 40 high at y = 50, with one strip at its top and one 60 below that, out of
+      // it and well inside the window. The second step brings the lower one up into it.
+      return stage({ui::at_t{.x = 30, .y = 50, .children = {ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true,
+                                                                       .children = {ui::at_t{.y = at({0.0f, -40.0f}), .children = {ui::mount(above)}}, ui::at_t{.y = at({60.0f, 20.0f}), .children = {ui::mount(below, {.colour = 4})}}}}}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      REQUIRE(!frames.empty());
+      const auto strips = [](const frame_seen_t &frame, float green_of)
+      {
+        std::size_t count = 0;
+        for (const auto &prim : frame.placed)
+          count += prim.fill.r == 0.5f && prim.fill.g == green_of ? 1 : 0;
+        return count;
+      };
+      CHECK(strips(frames.back(), 0) == 8);
+      CHECK(strips(frames.back(), 0.5f) == 0);
+      co_await press_next(loop, window);
+      CHECK(strips(frames.back(), 0) == 0);
+      CHECK(strips(frames.back(), 0.5f) == 8);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+}
+
+namespace
+{
+// ---- what is drawn in a window is what would be drawn there if nothing were left out
+
+// A row of the scene: some boxes, and now and then a label.
+struct line_t
+{
+  struct props_t
+  {
+    int colour = 0;
+    int boxes = 6;
+    bool label = false;
+    bool operator==(const props_t &) const = default;
+  } props;
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> cells;
+    for (int i = 0; i < props.boxes; ++i)
+      cells.push_back(ui::box_t{.size = {5, 3}, .color = {0.25f, float(props.colour % 16) / 16, float(i) / 16, 1}});
+    if (props.label)
+      cells.push_back(ui::text_t{.text = "row", .size = 8});
+    return ui::row_t{.gap = 1, .children = std::move(cells)};
+  }
+};
+
+// A component large enough for a chunk of its own: a grid of boxes.
+struct block_t
+{
+  struct props_t
+  {
+    int hot = -1;
+    bool operator==(const props_t &) const = default;
+  } props;
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> rows;
+    for (int y = 0; y < 30; ++y)
+    {
+      std::vector<ui::node_t> cells;
+      for (int x = 0; x < 30; ++x)
+        cells.push_back(ui::box_t{.size = {4, 4}, .color = {0.75f, y * 30 + x == props.hot ? 1.0f : 0.0f, float(x) / 32, 1}});
+      rows.push_back(ui::row_t{.gap = 1, .children = std::move(cells)});
+    }
+    return ui::column_t{.gap = 1, .children = std::move(rows)};
+  }
+};
+
+// What a lazy row shows, with a shadow that spreads past its stated size.
+struct late_t
+{
+  int number = 0;
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {40, 16}, .color = {0.1f, 0.9f, float(number % 16) / 16, 1}, .shadow = {.blur = 4, .color = {0, 0, 0, 1}}};
+  }
+};
+
+struct scene_step_t
+{
+  float scroll = 0;
+  float clip_scroll = 0;
+  float lazy_scroll = 0;
+  float dx = 0;
+  float dy = 0;
+  int hot_block = -1;
+};
+
+// Everything at once, most of it out of a window of 300 by 200: a long column of rows that are
+// too small for chunks of their own, rows inside a clipping box, a block with its own chunk half
+// out of the window, a scaled child, lazy rows, a wide shadow, and text. Drawn `offset` in.
+struct scene_t
+{
+  ui::pressable_t next;
+  int step = 0;
+  float offset = 0;
+  vui::extent_t window{300, 200};
+  std::vector<std::unique_ptr<line_t>> lines;
+  // What each line is given: changed by the steps, as is how many there are.
+  std::vector<line_t::props_t> given;
+  std::vector<std::unique_ptr<line_t>> clipped;
+  block_t block;
+  line_t scaled;
+  std::vector<std::unique_ptr<late_t>> late;
+  std::vector<scene_step_t> steps;
+
+  scene_t()
+  {
+    for (int i = 0; i < 140; ++i)
+    {
+      lines.push_back(std::make_unique<line_t>());
+      given.push_back({.colour = i, .boxes = 4 + i % 4, .label = i % 9 == 0});
+    }
+    for (int i = 0; i < 40; ++i)
+      clipped.push_back(std::make_unique<line_t>());
+    for (int i = 0; i < 30; ++i)
+    {
+      late.push_back(std::make_unique<late_t>());
+      late.back()->number = i;
+    }
+    steps.resize(15);
+    steps[1].scroll = 150;
+    steps[2] = steps[1];
+    steps[3] = steps[2];
+    steps[4] = {};
+    steps[5].scroll = 330;
+    steps[6] = steps[5];
+    steps[7] = steps[6];
+    steps[8] = steps[7];
+    steps[8].clip_scroll = 50;
+    steps[9] = steps[8];
+    steps[9].hot_block = 31;
+    steps[10] = steps[9];
+    steps[11] = steps[10];
+    steps[11].lazy_scroll = 200;
+    steps[12] = steps[11];
+    steps[12].dx = -40;
+    steps[12].dy = 10;
+    // The block changes while it is out of view, above the window, and is then brought back.
+    steps[13].scroll = 600;
+    steps[13].hot_block = 62;
+    steps[14].hot_block = 62;
+  }
+
+  // What a step changes besides where things are.
+  void apply(int now)
+  {
+    if (now == 2)
+      given[40].colour = 99;
+    if (now == 3)
+      given[120].colour = 77;
+    if (now == 6)
+    {
+      lines.insert(lines.begin() + 3, std::make_unique<line_t>());
+      given.insert(given.begin() + 3, {.colour = 5, .boxes = 7, .label = true});
+    }
+    if (now == 7)
+    {
+      lines.erase(lines.begin() + 60, lines.begin() + 70);
+      given.erase(given.begin() + 60, given.begin() + 70);
+    }
+    if (now == 10)
+    {
+      given[100].boxes = 12;
+      given[101].label = !given[101].label;
+    }
+  }
+
+  ui::node_t view() const
+  {
+    const auto &now = steps[std::min<std::size_t>(std::size_t(step), steps.size() - 1)];
+    std::vector<ui::node_t> column;
+    for (std::size_t i = 0; i < lines.size(); ++i)
+      column.push_back(ui::mount(*lines[i], given[i]));
+    std::vector<ui::node_t> inside;
+    for (std::size_t i = 0; i < clipped.size(); ++i)
+      inside.push_back(ui::mount(*clipped[i], {.colour = int(i) + 3, .boxes = 5}));
+    std::vector<ui::node_t> lazy;
+    for (const auto &each : late)
+      lazy.push_back(ui::mount(*each).lazy({40, 20}));
+    std::vector<ui::node_t> all;
+    all.push_back(ui::box_t{.size = {20, 20}, .color = red, .events = next});
+    all.push_back(ui::at_t{.x = 30, .y = -now.scroll, .children = {ui::column_t{.gap = 1, .children = std::move(column)}}});
+    all.push_back(ui::at_t{.x = 100, .y = 30, .children = {ui::box_t{.size = {50, 80}, .color = {0.2f, 0.2f, 0.2f, 1}, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true,
+                                                                   .children = {ui::at_t{.y = -now.clip_scroll, .children = {ui::column_t{.gap = 1, .children = std::move(inside)}}}}}}});
+    all.push_back(ui::at_t{.x = 160, .y = 120 - now.scroll / 2, .children = {ui::mount(block, {.hot = now.hot_block})}});
+    all.push_back(ui::at_t{.x = 100, .y = 150, .children = {ui::mount(scaled, {.colour = 9, .boxes = 9, .label = true}).scaled(2.5f)}});
+    all.push_back(ui::at_t{.x = 250, .y = -now.lazy_scroll, .children = {ui::column_t{.children = std::move(lazy)}}});
+    all.push_back(ui::at_t{.x = 330, .y = 60, .children = {ui::box_t{.size = {10, 10}, .color = blue, .shadow = {.blur = 20, .color = {0, 0, 0, 1}}}}});
+    all.push_back(ui::at_t{.x = -30, .y = 190, .children = {ui::text_t{.text = "a label that begins out of view", .size = 10}}});
+    return ui::box_t{.size = window,
+                     .color = clear,
+                     .align_x = ui::align_t::start,
+                     .align_y = ui::align_t::start,
+                     .children = {ui::at_t{.x = offset + now.dx, .y = offset + now.dy, .children = std::move(all)}}};
+  }
+
+  ui::behaviour_t behave(ui::scope_t &)
+  {
+    auto presses = ui::subscribe<ui::press_event_t>(next);
+    while (co_await presses)
+    {
+      ++step;
+      apply(step);
+    }
+  }
+};
+
+// One prim as a frame draws it: where its run puts it, how large its run makes it, and what its
+// run cuts it to; all from `offset` in.
+struct shown_t
+{
+  ui::prim_t prim;
+  float scale = 1;
+  std::array<float, 4> clip{};
+};
+
+// The part of a prim that is certainly drawn: a box's own rectangle without its edge or its
+// shadow's tail, a glyph's pixels. Empty for the kinds the scene has none of.
+std::array<float, 4> core_of(const shown_t &shown)
+{
+  const auto &prim = shown.prim;
+  if (prim.kind == ui::prim_kind_t::shape)
+    return {prim.x, prim.y, prim.x + prim.width * shown.scale, prim.y + prim.height * shown.scale};
+  if (prim.kind == ui::prim_kind_t::coverage)
+    return {prim.x + prim.radii[2], prim.y + prim.radii[3], prim.x + prim.radii[2] + prim.width, prim.y + prim.radii[3] + prim.height};
+  return {0, 0, 0, 0};
+}
+
+// The prims of a frame whose certain part is inside its clip and a window of 300 by 200 at
+// `offset`, by more than a unit: what has to be there however much else is left out.
+std::vector<shown_t> in_window(const ui::display_list_t &list, float offset)
+{
+  std::vector<shown_t> out;
+  for (const auto &run : list.runs)
+  {
+    for (auto prim : ui::run_prims(list, run))
+    {
+      // The box that fills the window is as large as the window, and draws nothing.
+      if (prim.fill.a == 0)
+        continue;
+      shown_t shown{prim, run.scale, {run.clip[0] - offset, run.clip[1] - offset, run.clip[2] - offset, run.clip[3] - offset}};
+      shown.prim.x = run.x + prim.x * run.scale - offset;
+      shown.prim.y = run.y + prim.y * run.scale - offset;
+      const auto core = core_of(shown);
+      const float left = std::max({core[0] + 1, shown.clip[0] + 1, 1.0f});
+      const float top = std::max({core[1] + 1, shown.clip[1] + 1, 1.0f});
+      const float right = std::min({core[2] - 1, shown.clip[2] - 1, 299.0f});
+      const float bottom = std::min({core[3] - 1, shown.clip[3] - 1, 199.0f});
+      if (right > left && bottom > top)
+        out.push_back(shown);
+    }
+  }
+  return out;
+}
+
+// The scene's frame after each step, in a window of `size` with everything `offset` in.
+std::vector<std::vector<shown_t>> scene_frames(vui::extent_t size, float offset, std::size_t page, bool kept)
+{
+  scene_t root;
+  root.offset = offset;
+  root.window = size;
+  std::vector<std::vector<shown_t>> out;
+  std::vector<shown_t> last;
+  frames_t frames;
+  std::optional<fakes_t> fakes;
+  if (kept)
+    fakes.emplace();
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      out.push_back(last);
+      for (std::size_t i = 1; i < root.steps.size(); ++i)
+      {
+        click(window, {double(offset) + 10, double(offset) + 10});
+        co_await settle(loop);
+        // Text and lazy rows may take a frame more.
+        co_await settle(loop);
+        out.push_back(last);
+      }
+    },
+    [&](ui::run_config_t &config)
+    {
+      config.chunk_page = page;
+      auto keep = config.on_display_list;
+      config.on_display_list = [&last, keep, offset](const ui::display_list_t &list)
+      {
+        keep(list);
+        last = in_window(list, offset);
+      };
+    },
+    size);
+  return out;
+}
+
+bool same_shown(const shown_t &a, const shown_t &b)
+{
+  const auto close_to = [](float x, float y) { return std::abs(x - y) < 0.01f; };
+  if (a.prim.kind != b.prim.kind || !close_to(a.prim.x, b.prim.x) || !close_to(a.prim.y, b.prim.y) || a.prim.width != b.prim.width || a.prim.height != b.prim.height || a.scale != b.scale)
+    return false;
+  if (!(a.prim.fill == b.prim.fill) || a.prim.blur != b.prim.blur)
+    return false;
+  // Where a glyph is in the atlas depends on what else was drawn first; its offset does not.
+  if (a.prim.kind == ui::prim_kind_t::coverage && (a.prim.radii[2] != b.prim.radii[2] || a.prim.radii[3] != b.prim.radii[3]))
+    return false;
+  // What cuts it, where that is inside the window.
+  for (std::size_t i = 0; i < 4; ++i)
+  {
+    const float low = i < 2 ? 0.0f : (i == 2 ? 300.0f : 200.0f);
+    const float ca = i < 2 ? std::max(a.clip[i], low) : std::min(a.clip[i], low);
+    const float cb = i < 2 ? std::max(b.clip[i], low) : std::min(b.clip[i], low);
+    if (!close_to(ca, cb))
+      return false;
+  }
+  return true;
+}
+} // namespace
+
+TEST_CASE("ui frame: what is drawn in the window is what would be drawn there with nothing left out")
+{
+  // The scene in a window that all of it is inside, 800 units in from its corner: nothing is out
+  // of view, so nothing is left out, and a page is larger than any chunk.
+  const auto whole = scene_frames({2400, 2400}, 800, 1u << 20, false);
+  // And in a window of 300 by 200, where most of it is out of view, in small pages: with a
+  // renderer that keeps them, and with none.
+  for (const bool kept : {true, false})
+  {
+    CAPTURE(kept);
+    const auto part = scene_frames({300, 200}, 0, 24, kept);
+    REQUIRE(whole.size() == 15);
+    REQUIRE(part.size() == whole.size());
+    for (std::size_t step = 0; step < whole.size(); ++step)
+    {
+      CAPTURE(step);
+      CHECK(whole[step].size() > 100);
+      REQUIRE(part[step].size() == whole[step].size());
+      std::size_t differ = 0;
+      for (std::size_t i = 0; i < whole[step].size(); ++i)
+        differ += same_shown(part[step][i], whole[step][i]) ? 0 : 1;
+      CHECK(differ == 0);
+    }
+  }
+}
+
+TEST_CASE("ui frame: a popup is drawn though the page it is mounted in is not")
+{
+  struct note_t
+  {
+    ui::node_t view() const
+    {
+      return ui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
+    }
+  };
+  struct root_t : stepper_t
+  {
+    std::vector<std::unique_ptr<strip_t>> rows;
+    note_t note;
+    root_t()
+    {
+      for (int i = 0; i < 200; ++i)
+        rows.push_back(std::make_unique<strip_t>());
+    }
+    ui::node_t view() const
+    {
+      // 600 units of rows, with a popup mounted after the 150th: 450 down, in a page that is not
+      // drawn. The popup is, moved up into the window.
+      std::vector<ui::node_t> all;
+      for (std::size_t i = 0; i < rows.size(); ++i)
+      {
+        all.push_back(ui::mount(*rows[i]));
+        if (i == 150)
+          all.push_back(ui::mount(note).on_top());
+      }
+      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::column_t{.children = std::move(all)}}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
+    {
+      co_await settle(loop);
+      REQUIRE(!frames.empty());
+      CHECK(frames.back().stats.prims < 200 * 8 / 2);
+      std::vector<ui::prim_t> yellow;
+      std::size_t below = 0;
+      for (const auto &prim : frames.back().placed)
+      {
+        if (prim.fill.r == 1 && prim.fill.g == 1 && prim.fill.b == 0)
+          yellow.push_back(prim);
+        // The rows of the popup's page are some 450 down.
+        below += prim.fill.r == 0.5f && prim.y >= 300 ? 1 : 0;
+      }
+      CHECK(below == 0);
+      REQUIRE(yellow.size() == 1);
+      CHECK(yellow[0].x == 30);
+      CHECK(yellow[0].y == 200 - 12);
+    },
+    [](ui::run_config_t &config) { config.chunk_page = 32; });
+}
+
+TEST_CASE("ui frame: what a clipping box cuts away is passed over a page at a time, though it is inside the window")
+{
+  // Sixty rows of eight boxes in a clipping box 40 units high, at y = 10: thirteen rows and a
+  // bit of them show, and all sixty are inside the window. Components the root mounts, and then
+  // boxes of the root's own.
+  for (const bool mounted : {true, false})
+  {
+    CAPTURE(mounted);
+    struct root_t : stepper_t
+    {
+      bool mounted = true;
+      std::vector<std::unique_ptr<strip_t>> rows;
+      root_t()
+      {
+        for (int i = 0; i < 60; ++i)
+          rows.push_back(std::make_unique<strip_t>());
+      }
+      ui::node_t view() const
+      {
+        std::vector<ui::node_t> all;
+        for (const auto &row : rows)
+        {
+          if (mounted)
+            all.push_back(ui::mount(*row));
+          else
+            all.push_back(strip_t{}.view());
+        }
+        return stage({ui::at_t{.x = 30, .y = 10, .children = {ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true, .children = {ui::column_t{.children = std::move(all)}}}}}});
+      }
+    } root;
+    root.mounted = mounted;
+    frames_t frames;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &, vui::window_t &) -> vio::task_t<void>
+      {
+        REQUIRE(!frames.empty());
+        std::size_t strips = 0;
+        for (const auto &prim : frames.back().placed)
+          strips += prim.fill.r == 0.5f ? 1 : 0;
+        // The rows that show, and what is in a page with them: four rows to a page.
+        CHECK(strips >= 13 * 8);
+        CHECK(strips <= 20 * 8);
+        co_return;
+      },
+      [](ui::run_config_t &config) { config.chunk_page = 32; });
+  }
+}
+
+TEST_CASE("ui frame: a chunk whose clipping box is out of the window is not drawn, though what the box cuts away would be in it")
+{
+  // Ten rows 300 units to the left of the clipping box they are in: a list scrolled far along.
+  struct scrolled_t
+  {
+    std::vector<std::unique_ptr<strip_t>> rows;
+    scrolled_t()
+    {
+      for (int i = 0; i < 10; ++i)
+        rows.push_back(std::make_unique<strip_t>());
+    }
+    ui::node_t view() const
+    {
+      std::vector<ui::node_t> all;
+      for (const auto &row : rows)
+        all.push_back(ui::mount(*row));
+      return ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true, .children = {ui::at_t{.x = -300, .children = {ui::column_t{.children = std::move(all)}}}}};
+    }
+  };
+  struct root_t : stepper_t
+  {
+    scrolled_t scrolled;
+    ui::node_t view() const
+    {
+      // The box is 100 units to the right of the window, so its rows would be in the window.
+      return stage({ui::at_t{.x = 400, .y = 50, .children = {ui::mount(scrolled)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &, vui::window_t &) -> vio::task_t<void>
+    {
+      REQUIRE(!frames.empty());
+      // The stage and its button.
+      CHECK(frames.back().stats.prims == 2);
+      co_return;
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 16; });
+}
+
+TEST_CASE("ui frame: a chunk's pages are cut again when what is in them grows or shrinks")
+{
+  strips_t root;
+  root.boxes = {8, 60, 60, 1};
+  frames_t frames;
+  {
+    fakes_t fakes;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        REQUIRE(!frames.empty());
+        // Rows of eight boxes, four to a page.
+        for (const auto &[id, prims] : pages_of(frames.back()))
+          CHECK(prims <= 48);
+        // Rows of sixty: a page of four of them would be 240 prims to flatten for a change in one.
+        co_await press_next(loop, window);
+        CHECK(frames.back().stats.prims >= 3600);
+        const auto grown = pages_of(frames.back());
+        for (const auto &[id, prims] : grown)
+          CHECK(prims <= 100);
+        // The root's view again, with nothing changed: every page is the page it was.
+        const std::size_t before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(pages_of(frames.back()) == grown);
+        for (std::size_t i = before; i < frames.size(); ++i)
+          CHECK(frames[i].stats.sent == 0);
+        // Rows of one: sixty pages of a prim each would be sixty runs, where two pages hold them.
+        co_await press_next(loop, window);
+        CHECK(frames.back().stats.prims >= 60);
+        CHECK(frames.back().stats.prims <= 70);
+        CHECK(pages_of(frames.back()).size() <= 4);
+      },
+      [](ui::run_config_t &config) { config.chunk_page = 32; });
+  }
+}
+
+namespace
+{
+// What a lazy mount shows; its view runs again if it was let go of.
+struct late_leaf_t
+{
+  mutable int views = 0;
+  ui::node_t view() const
+  {
+    ++views;
+    return ui::box_t{.size = {20, 10}, .color = green};
+  }
+};
+
+// A lazy leaf and nothing else: it draws on nothing until the leaf is made.
+struct late_host_t
+{
+  late_leaf_t leaf;
+  ui::node_t view() const
+  {
+    return ui::mount(leaf).lazy({20, 10});
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a lazy child just out of view is kept, in a page that is not drawn and below a chunk that is not")
+{
+  struct root_t : stepper_t
+  {
+    std::vector<std::unique_ptr<late_leaf_t>> rows;
+    late_host_t host;
+    root_t()
+    {
+      for (int i = 0; i < 30; ++i)
+        rows.push_back(std::make_unique<late_leaf_t>());
+    }
+    ui::node_t view() const
+    {
+      // Thirty lazy rows of 20 units, each a page of its own, and a lazy leaf in a component drawn
+      // at twice its size, which is a chunk for that. All in view, then 300 units up, then back.
+      std::vector<ui::node_t> all;
+      for (const auto &row : rows)
+        all.push_back(ui::mount(*row).lazy({40, 20}));
+      const float up = at({0.0f, 300.0f, 0.0f});
+      return stage({ui::at_t{.x = 30, .y = -up, .children = {ui::column_t{.children = std::move(all)}}}, ui::at_t{.x = 150, .y = 150 - up, .children = {ui::mount(host).scaled(2.0f)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      co_await settle(loop);
+      CHECK(root.rows[2]->views == 1);
+      CHECK(root.rows[7]->views == 1);
+      CHECK(root.host.leaf.views == 1);
+      // Up by 300. Row 2 ends 240 above the window: farther than half a window and the margin,
+      // and let go of. Row 7 ends 140 above it, and the leaf 130: kept, though nothing of them
+      // is drawn, nor of anything in a page with them.
+      co_await press_next(loop, window);
+      // A lazy child's box fills the size its mount states, so the row that ends at the window's
+      // top edge is drawn for the pixel its edge is smoothed over; none farther up is.
+      std::size_t leaves = 0;
+      for (const auto &prim : frames.back().placed)
+        leaves += prim.fill == green && prim.y < -30 ? 1 : 0;
+      CHECK(leaves == 0);
+      // Back: what was kept is not made again, what was let go of is.
+      co_await press_next(loop, window);
+      CHECK(root.rows[2]->views == 2);
+      CHECK(root.rows[7]->views == 1);
+      CHECK(root.host.leaf.views == 1);
+    },
+    [](ui::run_config_t &config) { config.chunk_page = 1; });
+}
+
+TEST_CASE("ui frame: a popup in a chunk that draws nothing is shown while the chunk's box is at the window")
+{
+  struct note_t
+  {
+    ui::node_t view() const
+    {
+      return ui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
+    }
+  };
+  // A popup and nothing else, drawn at twice its size: a chunk for its scale, with no ink.
+  struct host_t
+  {
+    note_t note;
+    ui::node_t view() const
+    {
+      return ui::mount(note).on_top();
+    }
+  };
+  struct root_t : stepper_t
+  {
+    host_t host;
+    ui::node_t view() const
+    {
+      // In the window, then 700 units to the right of it.
+      return stage({ui::at_t{.x = at({100.0f, 1000.0f}), .y = 50, .children = {ui::mount(host).scaled(2.0f)}}});
+    }
+  } root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          co_await settle(loop);
+          REQUIRE(!frames.empty());
+          const auto yellow = [](const frame_seen_t &frame)
+          {
+            std::size_t count = 0;
+            for (const auto &prim : frame.placed)
+              count += prim.fill.r == 1 && prim.fill.g == 1 && prim.fill.b == 0 ? 1 : 0;
+            return count;
+          };
+          CHECK(yellow(frames.back()) == 1);
+          co_await press_next(loop, window);
+          CHECK(yellow(frames.back()) == 0);
+        });
+}
+
+namespace
+{
+// A texture of the program's while it is told to show it, a box when not.
+struct pictured_t
+{
+  struct props_t
+  {
+    bool show = true;
+    bool operator==(const props_t &) const = default;
+  } props;
+  const ui::native_texture_t *texture = nullptr;
+  ui::node_t view() const
+  {
+    if (props.show && texture && *texture)
+      return ui::texture_t{.size = {8, 3}, .texture = *texture};
+    return ui::box_t{.size = {8, 3}, .color = blue};
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a texture that a page out of view no longer shows is let go of at once")
+{
+  // In the root's chunk, and then in a chunk of its own.
+  for (const bool own_chunk : {false, true})
+  {
+    CAPTURE(own_chunk);
+    struct root_t : stepper_t
+    {
+      std::vector<std::unique_ptr<strip_t>> rows;
+      pictured_t pictured;
+      ui::native_texture_t texture;
+      root_t()
+      {
+        for (int i = 0; i < 200; ++i)
+          rows.push_back(std::make_unique<strip_t>());
+        pictured.texture = &texture;
+      }
+      ui::node_t view() const
+      {
+        // 600 units of rows with the texture after the 150th, 453 down. Drawn once with that in
+        // view, then from the top, where it is far below the window; then it is not shown.
+        std::vector<ui::node_t> all;
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+          all.push_back(ui::mount(*rows[i]));
+          if (i == 150)
+            all.push_back(ui::mount(pictured, {.show = step < 2}));
+        }
+        return stage({ui::at_t{.x = 30, .y = -at({400.0f, 0.0f}), .children = {ui::column_t{.children = std::move(all)}}}});
+      }
+    } root;
+    auto owner = std::make_shared<int>(1);
+    const std::weak_ptr<int> watched = owner;
+    // No renderer draws it: the list names it all the same.
+    root.texture.handle = &root;
+    root.texture.keep = std::move(owner);
+    std::size_t named = 0;
+    frames_t frames;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        co_await settle(loop);
+        CHECK(named == 1);
+        // Out of view: the page still shows it, and keeps it.
+        co_await press_next(loop, window);
+        CHECK(named == 0);
+        root.texture = {};
+        co_await settle(loop);
+        CHECK(!watched.expired());
+        // Its view no longer shows it, and the page is not drawn.
+        co_await press_next(loop, window);
+        CHECK(named == 0);
+        CHECK(watched.expired());
+      },
+      [&, own_chunk](ui::run_config_t &config)
+      {
+        config.chunk_page = 32;
+        if (own_chunk)
+          config.chunk_threshold = 1;
+        auto keep = config.on_display_list;
+        config.on_display_list = [&named, keep](const ui::display_list_t &list)
+        {
+          keep(list);
+          named = list.textures.size();
+        };
+      });
+  }
+}
+
+namespace
+{
+// Five children, each alone in a page of this component's chunk, which at `stage` 1 are drawn
+// otherwise: a strip at twenty times its size where it was at half; a lazy leaf 500 units wide
+// where it was 40; a strip that is a popup where it was not; a leaf that is lazy where it was not;
+// and a strip of 120 boxes where it had eight. Only the last changes in itself.
+struct remounting_t
+{
+  struct props_t
+  {
+    int stage = 0;
+    bool operator==(const props_t &) const = default;
+  } props;
+  strip_t scaled;
+  late_leaf_t widened;
+  strip_t raised;
+  late_leaf_t made_lazy;
+  strip_t grown;
+  ui::node_t view() const
+  {
+    const bool then = props.stage >= 1;
+    return ui::box_t{.size = {60, 150},
+                     .color = clear,
+                     .align_x = ui::align_t::start,
+                     .align_y = ui::align_t::start,
+                     .children = {ui::at_t{.x = 0, .y = 0, .children = {ui::mount(scaled).scaled(then ? 20.0f : 0.5f)}},
+                                  ui::at_t{.x = 0, .y = 70, .children = {ui::mount(widened).lazy({then ? 500 : 40, 20})}},
+                                  ui::at_t{.x = 0, .y = 100, .children = {then ? ui::mount(raised, {.colour = 4}).scaled(2.0f).on_top() : ui::mount(raised, {.colour = 4}).scaled(2.0f)}},
+                                  ui::at_t{.x = 0, .y = 120, .children = {then ? ui::mount(made_lazy).scaled(2.0f).lazy({250, 5}) : ui::mount(made_lazy).scaled(2.0f)}},
+                                  ui::at_t{.x = 0, .y = 140, .children = {ui::mount(grown, {.colour = 2, .boxes = then ? 120 : 8}).scaled(2.0f)}}}};
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: what a mount changes of how a component is drawn is seen to, in a page that was not being drawn")
+{
+  struct root_t : stepper_t
+  {
+    remounting_t host;
+    ui::node_t view() const
+    {
+      // In view, then 400 units to the left of the window, where it is then drawn otherwise.
+      return stage({ui::at_t{.x = at({50.0f, -400.0f, -400.0f}), .y = 10, .children = {ui::mount(host, {.stage = step >= 2 ? 1 : 0})}}});
+    }
+  } root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      co_await settle(loop);
+      REQUIRE(!frames.empty());
+      // How many prims of a strip of that colour, and how many green ones.
+      const auto strips = [](const frame_seen_t &frame, int colour)
+      {
+        std::size_t count = 0;
+        for (const auto &prim : frame.placed)
+          count += prim.fill.r == 0.5f && prim.fill.g == float(colour) / 8 ? 1 : 0;
+        return count;
+      };
+      const auto leaves = [](const frame_seen_t &frame)
+      {
+        std::size_t count = 0;
+        for (const auto &prim : frame.placed)
+          count += prim.fill == green ? 1 : 0;
+        return count;
+      };
+      CHECK(strips(frames.back(), 0) == 8);
+      CHECK(strips(frames.back(), 4) == 8);
+      CHECK(strips(frames.back(), 2) == 8);
+      CHECK(leaves(frames.back()) == 2);
+      CHECK(root.host.widened.views == 1);
+      CHECK(root.host.made_lazy.views == 1);
+
+      // Out of view: nothing of it is drawn, and its pages are what they were.
+      co_await press_next(loop, window);
+      CHECK(strips(frames.back(), 0) == 0);
+      CHECK(strips(frames.back(), 4) == 0);
+      CHECK(strips(frames.back(), 2) == 0);
+      CHECK(leaves(frames.back()) == 0);
+
+      // Each reaches into the window now, or is drawn wherever it fits. A box is a page here, so
+      // of the strips that reach in, the boxes that are in the window are drawn: three that are
+      // 60 units wide and 80 apart from 400 to the left, and 38 that are 6 wide and 8 apart.
+      co_await press_next(loop, window);
+      co_await settle(loop);
+      CHECK(strips(frames.back(), 0) == 3);
+      CHECK(strips(frames.back(), 4) == 8);
+      CHECK(strips(frames.back(), 2) == 38);
+      CHECK(leaves(frames.back()) == 2);
+      CHECK(root.host.widened.views == 2);
+      CHECK(root.host.made_lazy.views == 2);
+    },
+    [](ui::run_config_t &config)
+    {
+      config.chunk_page = 1;
+      config.chunk_threshold = 16;
+    });
 }

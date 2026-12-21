@@ -37,6 +37,10 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/event_loop.h>
 
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
+#include <xmmintrin.h>
+#endif
+
 #include "ui_dock.h"
 #include "ui_renderer.h"
 #include "ui_text.h"
@@ -72,6 +76,20 @@ struct entry_t
   std::int8_t clip = 0;
 };
 
+// Ask for the memory at `at` before it is read. A slot's entries name its children in the order
+// they are drawn, which is not the order they are in memory, so a pass over 100,000 of them is a
+// wait for memory at each; asked for some entries ahead, the waits run into one another.
+inline void fetch_ahead(const void *at) noexcept
+{
+#if defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(at);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+  _mm_prefetch(static_cast<const char *>(at), _MM_HINT_T0);
+#else
+  (void)at;
+#endif
+}
+
 // A clip rectangle, left, top, right and bottom.
 using clip_rect_t = std::array<float, 4>;
 constexpr clip_rect_t no_clip{-run_t::clip_none, -run_t::clip_none, run_t::clip_none, run_t::clip_none};
@@ -86,6 +104,116 @@ bool empty(const clip_rect_t &r) noexcept
   return r[2] <= r[0] || r[3] <= r[1];
 }
 
+// The box around both. One whose right is left of its left, or whose bottom is above its top, is
+// no box.
+void join(clip_rect_t &box, const clip_rect_t &more) noexcept
+{
+  if (more[2] < more[0] || more[3] < more[1])
+    return;
+  if (box[2] < box[0] || box[3] < box[1])
+    box = more;
+  else
+    box = {std::min(box[0], more[0]), std::min(box[1], more[1]), std::max(box[2], more[2]), std::max(box[3], more[3])};
+}
+
+// What a subtree draws on (G116): inside `box` grown by `reach`, and inside `bound`. `box` and
+// `bound` are in the subtree's own units, and are as many times as large in the window as the run
+// it is drawn in. `reach` is how far past the box it draws on each side at any scale, in the
+// window's units: a glyph keeps its size in pixels in a scaled run (G45), and every edge is
+// antialiased over a pixel. Left, top, right and bottom. `bound` is the clipping box around it,
+// which nothing draws past however far it reaches; kept apart from the box, as whether something
+// outside its clip reaches into it depends on the scale. Where it is not exact it is larger than
+// what is drawn, never smaller.
+struct ink_t
+{
+  clip_rect_t box{0, 0, -1, -1};
+  std::array<float, 4> reach{0, 0, 0, 0};
+  clip_rect_t bound = no_clip;
+
+  [[nodiscard]] bool none() const noexcept
+  {
+    return box[2] < box[0] || box[3] < box[1];
+  }
+  // Inside a clipping box as well.
+  void cut(const clip_rect_t &clip) noexcept
+  {
+    if (none())
+      return;
+    bound = intersect(bound, clip);
+    if (empty(bound))
+      *this = {};
+  }
+  // The box brought inside the bound, so that the two say where it draws under a wider bound too.
+  // A side that is outside the bound goes to the bound's nearest side: what reaches in from
+  // there is still within `reach` of it.
+  void settle() noexcept
+  {
+    if (none() || bound == no_clip)
+      return;
+    box = {std::clamp(box[0], bound[0], bound[2]), std::clamp(box[1], bound[1], bound[3]), std::clamp(box[2], bound[0], bound[2]), std::clamp(box[3], bound[1], bound[3])};
+  }
+  // And what `more` draws on. Under one bound the boxes are joined as they are, and a page of
+  // rows that a clipping box cuts away is known to draw nothing; under two, each is settled in its
+  // own and the bound is the one around both.
+  void add(const ink_t &more) noexcept
+  {
+    if (more.none())
+      return;
+    if (none())
+    {
+      *this = more;
+      return;
+    }
+    if (bound != more.bound)
+    {
+      ink_t other = more;
+      settle();
+      other.settle();
+      if (bound == no_clip || other.bound == no_clip)
+        bound = no_clip;
+      else
+        bound = {std::min(bound[0], other.bound[0]), std::min(bound[1], other.bound[1]), std::max(bound[2], other.bound[2]), std::max(bound[3], other.bound[3])};
+      join(box, other.box);
+    }
+    else
+      join(box, more.box);
+    for (std::size_t i = 0; i < 4; ++i)
+      reach[i] = std::max(reach[i], more.reach[i]);
+  }
+  // As it is in what draws it at (x, y), `s` times its size: settled, and with no bound of its
+  // own, as what it is added to has another.
+  [[nodiscard]] ink_t in(float x, float y, float s) const noexcept
+  {
+    ink_t out = *this;
+    out.settle();
+    out.bound = no_clip;
+    if (!out.none())
+      out.box = {x + out.box[0] * s, y + out.box[1] * s, x + out.box[2] * s, y + out.box[3] * s};
+    return out;
+  }
+  // Where that is in the window, drawn at (x, y) and `s` times its size: empty for nothing.
+  [[nodiscard]] clip_rect_t placed(float x, float y, float s) const noexcept
+  {
+    if (none())
+      return {0, 0, 0, 0};
+    const clip_rect_t at{x + box[0] * s - reach[0], y + box[1] * s - reach[1], x + box[2] * s + reach[2], y + box[3] * s + reach[3]};
+    if (bound == no_clip)
+      return at;
+    return intersect(at, {x + bound[0] * s, y + bound[1] * s, x + bound[2] * s, y + bound[3] * s});
+  }
+};
+
+// What there is of a subtree, or of a run of a slot's entries, for emit to decide by without
+// looking inside: what it draws on; the box around the lazy children in it (G112), which are kept
+// while they are near the view though nothing of them is drawn; and whether a popup is mounted in
+// it, which is drawn wherever it fits.
+struct drawn_t
+{
+  ink_t ink;
+  clip_rect_t lazy{0, 0, -1, -1};
+  bool popups = false;
+};
+
 // A chunk is the flattened output of a subtree too small to keep apart (G29): its own primitives
 // and its inlined descendants', in its own coordinates, cut into segments wherever a descendant
 // large enough to hold a chunk of its own sits in painter's order.
@@ -98,19 +226,59 @@ struct segment_t
   float y = 0;
   // In the holder's coordinates.
   clip_rect_t clip = no_clip;
-  // For a segment of one texture prim, one more than the index in the chunk's textures (G107).
+  // For a segment of one texture prim, one more than the index in the page's textures (G107).
   std::uint32_t texture = 0;
+  friend bool operator==(const segment_t &, const segment_t &) = default;
 };
 
-struct chunk_t
+// A chunk is kept in pages (G116): each the prims and segments of some of the holder's entries,
+// one after another in painter's order, of about run_config_t::chunk_page prims and child chunks.
+// What changes below a holder is flattened again a page at a time, and a page is what a renderer
+// that keeps chunks is sent (G114).
+struct page_t
 {
+  // The holder's entries it is made from: [first, last).
+  std::uint32_t first = 0;
+  std::uint32_t last = 0;
   std::vector<prim_t> prims;
+  // `begin` and `end` count in `prims`.
   std::vector<segment_t> segments;
-  // What the chunk's texture prims show. Copies, so a chunk owns what it draws.
+  // What the page's texture prims show. Copies, so a page owns what it draws.
   std::vector<native_texture_t> textures;
+  // What it was flattened from besides the holder's own prims, in the order of the entries: each
+  // child, where it was and how its mount had it drawn, whether it held a chunk of its own and
+  // what it added to `prims` and `textures`; and each clip opened or closed, an opened one's
+  // rectangle next in `opened`.
+  struct part_t
+  {
+    const slot_t *child = nullptr;
+    float x = 0;
+    float y = 0;
+    std::uint32_t prims = 0;
+    std::uint16_t textures = 0;
+    bool holder = false;
+    std::int8_t clip = 0;
+    // What its mount said of how it is drawn here, which a view may change without anything
+    // changing in the child: its scale, whether it is a popup, and the size stated for a lazy
+    // one, which for any other is none.
+    float scale = 1;
+    bool popup = false;
+    extent_t lazy_size{-1, -1};
+  };
+  std::vector<part_t> parts;
+  std::vector<clip_rect_t> opened;
+  // The clips open where it begins, innermost last.
+  std::vector<clip_rect_t> clips{no_clip};
+  // What its entries draw on, in the holder's units.
+  drawn_t drawn;
+  // The emit in which something below a child of it had changed: where the page is not drawn,
+  // the chunks on the way to that are told they are stale.
+  std::uint64_t stale = 0;
+  // Whether `prims` and `segments` are what its entries flatten to. One that is not is flattened
+  // when it is next drawn.
   bool valid = false;
-  // What names these prims to a renderer that keeps chunks (G114): another each time the chunk is
-  // flattened, and never one that any chunk in the process has had.
+  // What names these prims to a renderer that keeps chunks (G114): another each time they are
+  // flattened to something else, and never one that any page in the process has had.
   std::uint64_t id = 0;
   // Its place among the chunks of the display list being made, one more than its index, and which
   // emit that was.
@@ -118,9 +286,44 @@ struct chunk_t
   std::uint64_t listed_in = 0;
 };
 
-// What the framework keeps for one mounted component.
-struct slot_t
+struct chunk_t
 {
+  std::vector<page_t> pages;
+  // Whether the pages have been brought up to the holder's entries since it last changed unseen.
+  bool valid = false;
+  // How many entries the holder had when the pages were cut: with as many, each keeps its entries.
+  std::size_t cut_for = std::size_t(-1);
+};
+
+// What the framework keeps for one mounted component.
+struct alignas(64) slot_t
+{
+  // First and together, what the slot that mounts it reads of it: as that lays its own output
+  // out, brings its pages up to date, draws and looks for what a press can be aimed at, which it
+  // does for each of what may be a hundred thousand children. These are the first cache line and
+  // most of the second, and the rest of the slot is not touched for it.
+
+  // Its mount's scale (mount_t::scale): a scaled slot always holds its own chunk.
+  float scale = 1;
+  // A popup (mount_t::popup): it holds its own chunk too, which is drawn after everything else.
+  bool popup = false;
+  // A lazy mount (mount_t::lazy_size, G112): its view runs and it is laid out from emit, and only
+  // while it is in view or near it, and it always holds its own chunk.
+  bool lazy = false;
+  // Whether it holds a chunk of its own (decide_holder).
+  bool holder = false;
+  // It or something below it changed since the last frame, so its layout, entries and chunk are
+  // stale. Set from a view that ran, on it and on what mounts it, up to the root; never re-runs
+  // this slot's own view.
+  bool subtree_dirty = false;
+  extent_t lazy_size;
+  extent_t size;
+  std::size_t subtree_prims = 0;
+  // Boxes in this subtree a press can be aimed at; a subtree with none is skipped by hit testing.
+  std::size_t targets = 0;
+  // What the subtree draws on, in its own units, as of its layout (G116).
+  drawn_t drawn;
+
   // A list item's ownership, released last: after the scope, whose behaviours hold the component.
   std::shared_ptr<void> keep;
   void *component = nullptr;
@@ -128,32 +331,18 @@ struct slot_t
   behaviour_t (*behave)(void *, scope_t &) = nullptr;
   std::unique_ptr<scope_t> scope;
   node_t output;
-  // Its mount's scale (mount_t::scale): a scaled slot always holds its own chunk.
-  float scale = 1;
-  // A popup (mount_t::popup): it holds its own chunk too, which is drawn after everything else.
-  bool popup = false;
   const pressable_t *dismiss = nullptr;
-  // A lazy mount (mount_t::lazy_size, G112): its view runs and it is laid out from emit, and only
-  // while it is in view or near it, and it always holds its own chunk. `shown` is whether
-  // `output` is what its view made; it is nothing before the child first comes into view and after
-  // it has left. `in_view` is what its view was last told is in view, and `seen` the frame emit
-  // last found it in view or near.
-  bool lazy = false;
-  extent_t lazy_size;
+  // For a lazy mount: `shown` is whether `output` is what its view made; it is nothing before the
+  // child first comes into view and after it has left. `in_view` is what its view was last told
+  // is in view, and `seen` the frame emit last found it in view or near.
   void (*set_in_view)(void *, const rect_t &) = nullptr;
   bool shown = false;
   rect_t in_view;
   std::uint64_t seen = 0;
   // The mounts in `output`, found when the view ran.
   std::vector<const mount_t *> mounts;
-  // Boxes in this subtree a press can be aimed at; a subtree with none is skipped by hit testing.
-  std::size_t targets = 0;
   // Its view must run again.
   bool dirty = true;
-  // It or something below it changed since the last frame, so its layout, entries and chunk are
-  // stale. Set from a view that ran, on it and on what mounts it, up to the root; never re-runs
-  // this slot's own view.
-  bool subtree_dirty = false;
   // In the list of views to run (G115), and the build its view last ran in: a view runs once in
   // a build, so one that invalidates itself as it runs, to be shown again as time goes, has its
   // next turn in the next frame.
@@ -178,15 +367,12 @@ struct slot_t
   // Laid out at least once; until then it counts as changed.
   bool laid_out = false;
 
-  extent_t size;
   // What it was last laid out to fill, -1 where nothing was given; and its size with nothing given,
   // which a flex parent measures it by (G42).
   extent_t want{-1, -1};
   extent_t natural;
   bool natural_valid = false;
   std::vector<entry_t> entries;
-  std::size_t subtree_prims = 0;
-  bool holder = false;
   chunk_t chunk;
   // Where its corner was when the boxes were last gathered, at what scale, and the stamp of that
   // layout (runtime_t::placed): a box with no size has no bounds to ask.
@@ -2059,8 +2245,12 @@ private:
     slot.want = want;
     slot.laid_out = true;
     slot.targets = 0;
-    for (const auto &entry : slot.entries)
+    const std::size_t count = slot.entries.size();
+    for (std::size_t i = 0; i < count; ++i)
     {
+      const auto &entry = slot.entries[i];
+      if (i + ahead < count)
+        fetch_ahead(slot.entries[i + ahead].child);
       // A lazy child counts as one whatever it holds: it is laid out after its parent, from emit,
       // and what it holds then must not be skipped for a count taken before.
       if (entry.child)
@@ -2068,6 +2258,9 @@ private:
       else if (entry.box && (entry.box->events.source || entry.box->on_press))
         ++slot.targets;
     }
+    slot.drawn = {};
+    _clips.assign(1, no_clip);
+    add_drawn(slot.drawn, slot.entries, 0, slot.entries.size(), _clips, 1.0f / _scale);
     if (want == unconstrained)
     {
       slot.natural = slot.size;
@@ -2630,28 +2823,309 @@ private:
     return now;
   }
 
-  void flatten(slot_t &holder)
+  // ---- what is drawn on (G116)
+
+  // What the entries [first, last) of a slot draw on, added to `to`: its own prims, from how the
+  // shader places each kind (src/shaders/ui.slang), and its children where they are placed.
+  // `clips` is the clips open at `first`, innermost last, and is followed; `pixel` is a pixel in
+  // the window's units. The prims between one clip and the next are under one bound, so their
+  // boxes are joined as they come and cut once: this is gone through for every entry of every
+  // slot that is laid out.
+  static void add_drawn(drawn_t &to, const std::vector<entry_t> &entries, std::size_t first, std::size_t last, std::vector<clip_rect_t> &clips, float pixel)
+  {
+    constexpr float none = 3.0e38f;
+    clip_rect_t box{none, none, -none, -none};
+    std::array<float, 4> reach{0, 0, 0, 0};
+    const auto grow = [&](float left, float top, float right, float bottom, float past_left, float past_top, float past_right, float past_bottom)
+    {
+      box = {std::min(box[0], left), std::min(box[1], top), std::max(box[2], right), std::max(box[3], bottom)};
+      reach = {std::max(reach[0], past_left), std::max(reach[1], past_top), std::max(reach[2], past_right), std::max(reach[3], past_bottom)};
+    };
+    const auto flush = [&]
+    {
+      if (box[2] < box[0])
+        return;
+      ink_t own{box, reach, no_clip};
+      own.cut(clips.back());
+      to.ink.add(own);
+      box = {none, none, -none, -none};
+      reach = {0, 0, 0, 0};
+    };
+    for (std::size_t i = first; i < last; ++i)
+    {
+      const entry_t &entry = entries[i];
+      if (i + ahead < last)
+        fetch_ahead(entries[i + ahead].child);
+      if (entry.clip != 0)
+      {
+        flush();
+        if (entry.clip > 0)
+          clips.push_back(intersect(clips.back(), {entry.prim.x, entry.prim.y, entry.prim.x + entry.prim.width, entry.prim.y + entry.prim.height}));
+        else if (clips.size() > 1)
+          clips.pop_back();
+        continue;
+      }
+      if (const slot_t *child = entry.child)
+      {
+        // Drawn apart, wherever it fits in the window (G46).
+        if (child->popup)
+        {
+          to.popups = true;
+          continue;
+        }
+        const float s = child->scale;
+        const auto here = [&](const clip_rect_t &in) { return clip_rect_t{entry.x + in[0] * s, entry.y + in[1] * s, entry.x + in[2] * s, entry.y + in[3] * s}; };
+        // What a lazy child's view makes is not known here, nor whether it has run: its stated
+        // box is kept apart, and emit asks about the child itself while that is near the view
+        // (G112).
+        if (child->lazy)
+        {
+          join(to.lazy, here({0, 0, float(child->lazy_size.width), float(child->lazy_size.height)}));
+          continue;
+        }
+        const drawn_t &below = child->drawn;
+        to.popups = to.popups || below.popups;
+        if (below.lazy[2] >= below.lazy[0])
+          join(to.lazy, here(below.lazy));
+        if (below.ink.none())
+          continue;
+        ink_t ink = below.ink.in(entry.x, entry.y, s);
+        ink.cut(clips.back());
+        to.ink.add(ink);
+        continue;
+      }
+      const prim_t &prim = entry.prim;
+      switch (prim.kind)
+      {
+      case prim_kind_t::coverage:
+      case prim_kind_t::pixels:
+      {
+        // An anchor, and a rectangle of pixels at an offset from where the anchor rounds to.
+        const float left = prim.radii[2];
+        const float top = prim.radii[3];
+        grow(prim.x, prim.y, prim.x, prim.y, (std::max(-left, 0.0f) + 1) * pixel, (std::max(-top, 0.0f) + 1) * pixel, (std::max(left + prim.width, 0.0f) + 1) * pixel, (std::max(top + prim.height, 0.0f) + 1) * pixel);
+        break;
+      }
+      case prim_kind_t::segment:
+      {
+        // Half its width and a pixel and a half to either side, and five times that past a
+        // mitred end, where the mitre limit stops it.
+        const float wide = 2.5f * prim.border_width;
+        const float past = 9 * pixel;
+        grow(std::min(prim.x, prim.radii[0]) - wide, std::min(prim.y, prim.radii[1]) - wide, std::max(prim.x, prim.radii[0]) + wide, std::max(prim.y, prim.radii[1]) + wide, past, past, past, past);
+        break;
+      }
+      case prim_kind_t::area:
+        grow(std::min(prim.x, prim.radii[0]), std::min({prim.y, prim.radii[1], prim.radii[2]}), std::max(prim.x, prim.radii[0]), std::max({prim.y, prim.radii[1], prim.radii[2]}), pixel, pixel, pixel, pixel);
+        break;
+      default:
+      {
+        // A shape, with three sigmas of a shadow's tail; and an image, a heatmap or a texture,
+        // which have no blur.
+        const float tail = prim.kind == prim_kind_t::shape ? 3 * std::max(prim.blur, 0.0f) : 0;
+        grow(prim.x - tail, prim.y - tail, prim.x + std::max(prim.width, 0.0f) + tail, prim.y + std::max(prim.height, 0.0f) + tail, pixel, pixel, pixel, pixel);
+        break;
+      }
+      }
+    }
+    flush();
+  }
+
+  // ---- pages (G116)
+
+  // What an entry counts for towards a page: a prim, a child that holds a chunk of its own, or all
+  // the prims of a child that does not.
+  [[nodiscard]] std::size_t weight(const entry_t &entry)
+  {
+    if (entry.clip != 0)
+      return 0;
+    if (!entry.child)
+      return 1;
+    return decide_holder(*entry.child) ? 1 : std::max<std::size_t>(entry.child->subtree_prims, 1);
+  }
+
+  // Cut the holder's entries into pages, each closed by the entry that fills it. A page that was
+  // made from the same entries is kept, to be compared with them.
+  void cut_pages(slot_t &holder, std::size_t target)
   {
     auto &chunk = holder.chunk;
-    chunk.prims.clear();
-    chunk.segments.clear();
-    chunk.textures.clear();
+    std::vector<page_t> before;
+    before.swap(chunk.pages);
+    const std::size_t count = holder.entries.size();
+    std::size_t old = 0;
+    std::size_t first = 0;
+    std::size_t filled = 0;
+    const auto close = [&](std::size_t last)
+    {
+      while (old < before.size() && before[old].first < first)
+        ++old;
+      if (old < before.size() && before[old].first == first && before[old].last == last)
+        chunk.pages.push_back(std::move(before[old++]));
+      else
+      {
+        auto &page = chunk.pages.emplace_back();
+        page.first = std::uint32_t(first);
+        page.last = std::uint32_t(last);
+      }
+      first = last;
+      filled = 0;
+    };
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      filled += weight(holder.entries[i]);
+      if (filled >= target)
+        close(i + 1);
+    }
+    if (first < count || chunk.pages.empty())
+      close(count);
+    chunk.cut_for = count;
+  }
+
+  // Bring a holder's pages up to its entries: which entries each is made from, whether each is
+  // still what its entries flatten to, and what each draws on. Every entry of the holder is looked
+  // at once, and nothing below them: a child that did not change added what it added before, and
+  // draws on what it drew on. A page that is no longer what it was is flattened when it is next
+  // drawn (flatten_page), so what changes out of view costs this and no more.
+  void refresh(slot_t &holder)
+  {
+    auto &chunk = holder.chunk;
+    const std::size_t target = std::max<std::size_t>(_config.chunk_page, 1);
+    const std::size_t threshold = std::max<std::size_t>(_config.chunk_threshold, 1);
+    const float pixel = 1.0f / _scale;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+      if (chunk.cut_for != holder.entries.size())
+        cut_pages(holder, target);
+      _clips.assign(1, no_clip);
+      std::size_t all = 0;
+      bool again = false;
+      for (auto &page : chunk.pages)
+      {
+        bool same = chunk.valid && page.valid && page.clips == _clips;
+        if (page.clips != _clips)
+          page.clips = _clips;
+        // What it draws on is what it was for as long as the page is, unless a child with a chunk
+        // of its own changed: that one is a place in the page whatever it has come to draw.
+        bool redraw = !same;
+        std::size_t filled = 0;
+        std::size_t prim = 0;
+        std::size_t texture = 0;
+        std::size_t part = 0;
+        std::size_t open = 0;
+        for (std::size_t i = page.first; i < page.last; ++i)
+        {
+          const auto &entry = holder.entries[i];
+          if (i + ahead < page.last)
+            fetch_ahead(holder.entries[i + ahead].child);
+          if (entry.clip != 0)
+          {
+            const clip_rect_t rect{entry.prim.x, entry.prim.y, entry.prim.x + entry.prim.width, entry.prim.y + entry.prim.height};
+            if (same && part < page.parts.size())
+            {
+              const auto &was = page.parts[part++];
+              same = was.clip == entry.clip && (entry.clip < 0 || (open < page.opened.size() && page.opened[open++] == rect));
+            }
+            else
+              same = false;
+            // The clips are followed here as add_drawn follows them, for the page after this one.
+            if (entry.clip > 0)
+              _clips.push_back(intersect(_clips.back(), rect));
+            else if (_clips.size() > 1)
+              _clips.pop_back();
+            continue;
+          }
+          if (entry.child)
+          {
+            auto &child = *entry.child;
+            const bool held = decide_holder(child);
+            filled += held ? 1 : std::max<std::size_t>(child.subtree_prims, 1);
+            // Whether it holds a chunk or not: one that does not may have one below it that does.
+            if (child.subtree_dirty)
+            {
+              page.stale = _emits;
+              redraw = true;
+            }
+            if (same && part < page.parts.size())
+            {
+              const auto &was = page.parts[part++];
+              // One that holds its own chunk is a place in this one, whatever changed in it.
+              same = was.clip == 0 && was.child == &child && was.x == entry.x && was.y == entry.y && was.holder == held && (held || !child.subtree_dirty) && was.scale == child.scale && was.popup == child.popup &&
+                     was.lazy_size == (child.lazy ? child.lazy_size : extent_t{-1, -1});
+              prim += was.prims;
+              texture += was.textures;
+            }
+            else
+              same = false;
+            continue;
+          }
+          ++filled;
+          same = same && prim < page.prims.size() && std::memcmp(&entry.prim, &page.prims[prim], sizeof(prim_t)) == 0 && (!entry.texture || (texture < page.textures.size() && entry.texture->texture == page.textures[texture]));
+          ++prim;
+          texture += entry.texture ? 1 : 0;
+        }
+        page.valid = same && prim == page.prims.size() && part == page.parts.size();
+        if (!page.valid || redraw)
+        {
+          // The one page of a chunk is all of its slot's entries, and layout found what those
+          // draw on.
+          if (chunk.pages.size() == 1)
+            page.drawn = holder.drawn;
+          else
+          {
+            _clips_again = page.clips;
+            page.drawn = {};
+            add_drawn(page.drawn, holder.entries, page.first, page.last, _clips_again, pixel);
+          }
+        }
+        all += filled;
+        // A page whose children grew is too much to flatten for one change.
+        again = again || filled > 2 * target + threshold;
+      }
+      // And pages that shrank are more runs than there need be.
+      again = again || chunk.pages.size() > 2 * (all / target + 1);
+      if (!again)
+        break;
+      chunk.cut_for = std::size_t(-1);
+    }
+    chunk.valid = true;
+  }
+
+  // Flatten a page's entries: the prims of the holder's own and of the children that hold no chunk
+  // of their own, and a segment for each one that does. If those are the prims the page has, it
+  // keeps its id, and a renderer that holds it is sent nothing.
+  void flatten_page(slot_t &holder, page_t &page)
+  {
+    auto &prims = _flat_prims;
+    auto &segments = _flat_segments;
+    auto &textures = _flat_textures;
+    prims.clear();
+    segments.clear();
+    textures.clear();
+    page.parts.clear();
+    page.opened.clear();
     std::uint32_t begin = 0;
-    std::vector<clip_rect_t> clips{no_clip};
+    std::vector<clip_rect_t> clips = page.clips;
     auto close_run = [&]
     {
-      const auto end = std::uint32_t(chunk.prims.size());
+      const auto end = std::uint32_t(prims.size());
       if (end > begin)
-        chunk.segments.push_back(segment_t{begin, end, nullptr, 0, 0, clips.back()});
+        segments.push_back(segment_t{begin, end, nullptr, 0, 0, clips.back()});
       begin = end;
     };
-    auto walk = [&](auto &self, const slot_t &slot, float dx, float dy) -> void
+    auto walk = [&](auto &self, const slot_t &slot, std::size_t first, std::size_t last, float dx, float dy, bool top) -> void
     {
-      for (const auto &entry : slot.entries)
+      for (std::size_t i = first; i < last; ++i)
       {
+        const auto &entry = slot.entries[i];
         if (entry.clip != 0)
         {
           close_run();
+          if (top)
+          {
+            page.parts.push_back({.clip = entry.clip});
+            if (entry.clip > 0)
+              page.opened.push_back({entry.prim.x, entry.prim.y, entry.prim.x + entry.prim.width, entry.prim.y + entry.prim.height});
+          }
           if (entry.clip > 0)
             clips.push_back(intersect(clips.back(), {entry.prim.x + dx, entry.prim.y + dy, entry.prim.x + dx + entry.prim.width, entry.prim.y + dy + entry.prim.height}));
           else if (clips.size() > 1)
@@ -2661,33 +3135,59 @@ private:
         if (!entry.child)
         {
           prim_t prim = entry.prim;
-          move_prim(prim, dx, dy);
+          // Not by nothing: that would make a zero of a negative zero, and the prim another.
+          if (dx != 0 || dy != 0)
+            move_prim(prim, dx, dy);
           if (entry.texture)
           {
             // A texture is bound for a draw, so its prim is a segment, and so a run, of its own.
             close_run();
-            chunk.prims.push_back(prim);
-            chunk.textures.push_back(entry.texture->texture);
-            chunk.segments.push_back(segment_t{begin, begin + 1, nullptr, 0, 0, clips.back(), std::uint32_t(chunk.textures.size())});
+            prims.push_back(prim);
+            textures.push_back(entry.texture->texture);
+            segments.push_back(segment_t{begin, begin + 1, nullptr, 0, 0, clips.back(), std::uint32_t(textures.size())});
             ++begin;
             continue;
           }
-          chunk.prims.push_back(prim);
+          prims.push_back(prim);
           continue;
         }
-        if (decide_holder(*entry.child))
+        const std::size_t prims_before = prims.size();
+        const std::size_t textures_before = textures.size();
+        const bool held = decide_holder(*entry.child);
+        if (held)
         {
           close_run();
-          chunk.segments.push_back(segment_t{0, 0, entry.child, dx + entry.x, dy + entry.y, clips.back()});
-          continue;
+          segments.push_back(segment_t{0, 0, entry.child, dx + entry.x, dy + entry.y, clips.back()});
         }
-        self(self, *entry.child, dx + entry.x, dy + entry.y);
+        else
+          self(self, *entry.child, 0, entry.child->entries.size(), dx + entry.x, dy + entry.y, false);
+        if (top)
+          page.parts.push_back({.child = entry.child,
+                                .x = entry.x,
+                                .y = entry.y,
+                                .prims = std::uint32_t(prims.size() - prims_before),
+                                .textures = std::uint16_t(textures.size() - textures_before),
+                                .holder = held,
+                                .scale = entry.child->scale,
+                                .popup = entry.child->popup,
+                                .lazy_size = entry.child->lazy ? entry.child->lazy_size : extent_t{-1, -1}});
       }
     };
-    walk(walk, holder, 0, 0);
+    walk(walk, holder, page.first, page.last, 0, 0, true);
     close_run();
-    chunk.valid = true;
-    chunk.id = new_chunk_id();
+    page.valid = true;
+    // The id names the prims, which are what a renderer is sent: where a child's chunk is, how the
+    // prims are cut into runs and which textures they show are the page's own business.
+    if (page.id == 0 || prims.size() != page.prims.size() || (!prims.empty() && std::memcmp(prims.data(), page.prims.data(), prims.size() * sizeof(prim_t)) != 0))
+    {
+      page.prims.swap(prims);
+      page.id = new_chunk_id();
+    }
+    page.segments.swap(segments);
+    page.textures.swap(textures);
+    // A texture is the program's, kept for as long as something here names it (G107): the page
+    // does, and what was flattened beside it must not.
+    textures.clear();
   }
 
   // Counted across every runtime, as a renderer may be shown the lists of more than one.
@@ -2697,23 +3197,23 @@ private:
     return ++last;
   }
 
-  // The chunk's place among this display list's, one more than its index: named once, however
-  // many runs draw from it.
-  [[nodiscard]] std::uint32_t list_chunk(chunk_t &chunk)
+  // The page's place among this display list's chunks, one more than its index: named once,
+  // however many runs draw from it.
+  [[nodiscard]] std::uint32_t list_chunk(page_t &page)
   {
-    if (chunk.listed_in != _emits)
+    if (page.listed_in != _emits)
     {
-      _chunks.push_back({chunk.id, chunk.prims});
-      chunk.listed = std::uint32_t(_chunks.size());
-      chunk.listed_in = _emits;
+      _chunks.push_back({page.id, page.prims});
+      page.listed = std::uint32_t(_chunks.size());
+      page.listed_in = _emits;
     }
-    return chunk.listed;
+    return page.listed;
   }
 
-  // Concatenate the chunks into this frame's prims, one run per segment. A clean chunk is a copy.
-  // Whether a subtree laid out at (x, y) can reach the window. Its size bounds its layout, not
-  // everything it draws -- a shadow spreads past its box -- so the window is taken a margin larger.
-  [[nodiscard]] bool visible(const slot_t &slot, float x, float y, float s) const noexcept
+  // Whether a subtree's layout box at (x, y) is in the window or within a margin of it: what
+  // decides whether a popup mounted in a subtree that draws nothing in view is shown, as it did
+  // before what a subtree draws on was known (G116).
+  [[nodiscard]] bool box_in_window(const slot_t &slot, float x, float y, float s) const noexcept
   {
     constexpr float margin = overhang;
     return x + float(slot.size.width) * s + margin > 0 && y + float(slot.size.height) * s + margin > 0 && x - margin < float(_logical.width) && y - margin < float(_logical.height);
@@ -2751,7 +3251,8 @@ private:
     slot.chunk.valid = false;
     // What it kept of the program's goes now: it may not be drawn again for a long time, and its
     // view may no longer show that texture (G107).
-    slot.chunk.textures.clear();
+    for (auto &page : slot.chunk.pages)
+      page.textures.clear();
     for (const auto &entry : slot.entries)
     {
       if (entry.child && entry.child->subtree_dirty)
@@ -2760,71 +3261,114 @@ private:
   }
 
   // `s` is the scale the holder is drawn at: its own times its ancestors'. `clip` is in the window's
-  // units, what the holder's ancestors cut it to.
+  // units, what the holder's ancestors cut it to. A page that draws on nothing in view is passed
+  // over without a look at what is in it, unless something in it is not a matter of what is drawn:
+  // a popup, or a lazy child near the view.
   void emit(slot_t &holder, float x, float y, float s, const clip_rect_t &clip = no_clip)
   {
     if (holder.subtree_dirty || !holder.chunk.valid)
-      flatten(holder);
-    for (const auto &segment : holder.chunk.segments)
+      refresh(holder);
+    // What it can be seen through, and how far around that a lazy child is kept (show()).
+    const clip_rect_t window{0, 0, float(_logical.width), float(_logical.height)};
+    const clip_rect_t screen = intersect(clip, window);
+    const clip_rect_t around = grown(screen, overhang + (screen[2] - screen[0]) / 2, overhang + (screen[3] - screen[1]) / 2);
+    const auto lazy_near = [&](const clip_rect_t &lazy, float lx, float ly, float ls)
     {
-      clip_rect_t cut = clip;
-      if (segment.clip != no_clip)
-        cut = intersect(clip, {x + segment.clip[0] * s, y + segment.clip[1] * s, x + segment.clip[2] * s, y + segment.clip[3] * s});
-      if (segment.child)
+      return lazy[2] >= lazy[0] && !empty(screen) && !empty(intersect({lx + lazy[0] * ls, ly + lazy[1] * ls, lx + lazy[2] * ls, ly + lazy[3] * ls}, around));
+    };
+    for (auto &page : holder.chunk.pages)
+    {
+      const bool drawn = !empty(screen) && !empty(intersect(page.drawn.ink.placed(x, y, s), screen));
+      if (!drawn && !page.drawn.popups && !lazy_near(page.drawn.lazy, x, y, s))
       {
-        const float cx = x + segment.x * s;
-        const float cy = y + segment.y * s;
-        const float cs = s * segment.child->scale;
-        // A popup is drawn after everything else, from step().
-        if (segment.child->popup)
+        // Passed over. What changed below it is not flattened for a frame that does not draw it,
+        // so the chunks there are told they no longer match their entries; and a page that is not
+        // what its entries make lets go of the program's textures, which its view may no longer
+        // show (G107).
+        if (page.stale == _emits)
         {
-          _popups.push_back(popup_t{segment.child, cx, cy, cs});
-          continue;
+          for (std::size_t i = page.first; i < page.last; ++i)
+          {
+            auto *child = holder.entries[i].child;
+            if (child && child->subtree_dirty)
+              forget_chunks(*child);
+          }
         }
-        // A lazy child is made here, if it is in view and has to be (G112).
-        if (segment.child->lazy)
-        {
-          if (show(*segment.child, cx, cy, cs, cut))
-            emit(*segment.child, cx, cy, cs, cut);
-          continue;
-        }
-        // A chunk wholly outside the window, or cut away entirely, is not drawn (G45).
-        if (empty(cut) || !visible(*segment.child, cx, cy, cs))
-        {
-          if (segment.child->subtree_dirty)
-            forget_chunks(*segment.child);
-          continue;
-        }
-        emit(*segment.child, cx, cy, cs, cut);
+        if (!page.valid)
+          page.textures.clear();
         continue;
       }
-      if (empty(cut))
-        continue;
-      run_t run{segment.begin, segment.end - segment.begin, x, y, s};
-      std::copy(cut.begin(), cut.end(), run.clip);
-      _drawn += run.count;
-      // For a renderer that keeps chunks the prims stay where they are and the run says which
-      // chunk (G114); for any other they are copied into the frame's own array.
-      if (_keep_chunks)
-        run.chunk = list_chunk(holder.chunk);
-      else
+      if (!page.valid)
+        flatten_page(holder, page);
+      for (const auto &segment : page.segments)
       {
-        run.first = std::uint32_t(_prims.size());
-        _prims.insert(_prims.end(), holder.chunk.prims.begin() + segment.begin, holder.chunk.prims.begin() + segment.end);
+        clip_rect_t cut = clip;
+        if (segment.clip != no_clip)
+          cut = intersect(clip, {x + segment.clip[0] * s, y + segment.clip[1] * s, x + segment.clip[2] * s, y + segment.clip[3] * s});
+        if (segment.child)
+        {
+          auto &child = *segment.child;
+          const float cx = x + segment.x * s;
+          const float cy = y + segment.y * s;
+          const float cs = s * child.scale;
+          // A popup is drawn after everything else, from step().
+          if (child.popup)
+          {
+            _popups.push_back(popup_t{&child, cx, cy, cs});
+            continue;
+          }
+          // A lazy child is made here, if it is in view and has to be (G112).
+          if (child.lazy)
+          {
+            if (show(child, cx, cy, cs, cut))
+              emit(child, cx, cy, cs, cut);
+            continue;
+          }
+          // A chunk that draws on nothing in the window, or is cut away entirely, is not drawn
+          // (G45), unless there is a lazy child near the view in it or a popup. Its own pages
+          // would each be passed over; this passes over them all at once, and leaves one that
+          // changed to be brought up to its entries when it is next drawn.
+          const bool seen = drawn && !empty(cut) && !empty(intersect(child.drawn.ink.placed(cx, cy, cs), intersect(cut, window)));
+          if (!seen && (empty(cut) || !((child.drawn.popups && box_in_window(child, cx, cy, cs)) || lazy_near(child.drawn.lazy, cx, cy, cs))))
+          {
+            if (child.subtree_dirty)
+              forget_chunks(child);
+            continue;
+          }
+          emit(child, cx, cy, cs, cut);
+          continue;
+        }
+        if (!drawn || empty(cut))
+          continue;
+        run_t run{segment.begin, segment.end - segment.begin, x, y, s};
+        std::copy(cut.begin(), cut.end(), run.clip);
+        _drawn += run.count;
+        // For a renderer that keeps chunks the prims stay where they are and the run says which
+        // page (G114); for any other they are copied into the frame's own array.
+        if (_keep_chunks)
+          run.chunk = list_chunk(page);
+        else
+        {
+          run.first = std::uint32_t(_prims.size());
+          _prims.insert(_prims.end(), page.prims.begin() + segment.begin, page.prims.begin() + segment.end);
+        }
+        if (segment.texture != 0)
+        {
+          _textures.push_back(page.textures[segment.texture - 1]);
+          run.texture = std::uint32_t(_textures.size());
+        }
+        _runs.push_back(run);
       }
-      if (segment.texture != 0)
-      {
-        _textures.push_back(holder.chunk.textures[segment.texture - 1]);
-        run.texture = std::uint32_t(_textures.size());
-      }
-      _runs.push_back(run);
     }
   }
 
   // ---- lazy children (G112). Layout gives one its stated size and nothing else; emit, which is
   // the first to know where anything is in the window, calls show() for each it reaches.
 
-  // How far outside the window a subtree may draw and still be seen in time: visible()'s margin.
+  // How many entries ahead a child is asked for (fetch_ahead).
+  static constexpr std::size_t ahead = 16;
+  // How far outside its stated size a lazy child may draw and still be seen in time, and how far
+  // outside the window a box may be and still be looked at for what a press can be aimed at.
   static constexpr float overhang = 64;
 
   static clip_rect_t grown(const clip_rect_t &r, float dx, float dy) noexcept
@@ -2989,7 +3533,7 @@ private:
         if (entry.child->popup)
           continue;
         const float cs = s * entry.child->scale;
-        if (!empty(clip) && visible(*entry.child, x + entry.x * s, y + entry.y * s, cs))
+        if (!empty(clip) && box_in_window(*entry.child, x + entry.x * s, y + entry.y * s, cs))
           collect_items(*entry.child, x + entry.x * s, y + entry.y * s, cs, clip);
         continue;
       }
@@ -3236,6 +3780,13 @@ private:
   // what this frame's emit spent running their views and laying them out.
   // The views to run (G115): slots that are dirty, in the order they were made so. One stays in
   // it while nothing mounts it, and a build from emit leaves what is not its own.
+  // For following the clips of a slot's entries, and for flattening a page before it is known
+  // whether that is what the page has (G116).
+  std::vector<clip_rect_t> _clips;
+  std::vector<clip_rect_t> _clips_again;
+  std::vector<prim_t> _flat_prims;
+  std::vector<segment_t> _flat_segments;
+  std::vector<native_texture_t> _flat_textures;
   std::vector<slot_t *> _dirty;
   std::uint64_t _builds = 0;
   std::uint64_t _takes = 0;

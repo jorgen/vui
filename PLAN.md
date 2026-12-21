@@ -457,23 +457,32 @@ scrolling regions and plot areas will need.
    sizes are fixed -- so a slot's size depends on its output and its children only; flex will add
    the constraints to what the cache depends on.
 3. Chunks. The root always holds one; any other subtree holds one from `chunk_threshold` primitives
-   (128 by default) and gives it back below half of that. A holder flattens its own entries and
-   those of every non-holding descendant into one array, cut into segments wherever a holding
-   descendant sits in painter's order. Only marked holders flatten again; a clean one is reused.
-   Every primitive lives in one chunk, so memory is at most twice the primitives.
-4. Assembly records a `run_t` per segment: a range and the origin it is drawn at. Moving a chunk
+   (128 by default) and gives it back below half of that. A holder's chunk is its own entries and
+   those of every non-holding descendant flattened, cut into segments wherever a holding
+   descendant sits in painter's order, and kept in pages of about `chunk_page` primitives (512,
+   G116), each a stretch of the holder's entries. A marked holder compares each page with its
+   entries, and only a page that is no longer what they make is flattened again, when it is next
+   drawn; a clean holder is not looked at. Layout also leaves each slot with what it draws on:
+   the box around its prims with shadows, glyphs and antialiasing counted, and the clipping box
+   around that. Every primitive lives in one page, so memory is at most twice the primitives.
+4. Assembly records a `run_t` per segment of each page that draws on something in the window: a
+   range and the origin it is drawn at. A page, or a chunk below it, that draws on nothing there
+   is passed over without a look inside, unless a popup is mounted in it or a lazy child in it is
+   near the view. Moving a chunk
    changes its origin and nothing in it. For a renderer that keeps chunks (G114: Direct3D 11 and
-   12, Vulkan, GL) the prims stay where they are and the list names the chunks; for any other the
-   chunks are copied into one array. A lazy child
+   12, Vulkan, GL) the prims stay where they are and the list names the pages; for any other they
+   are copied into one array. A lazy child
    (G112) is the exception to the order above: steps 1 and 2 skip its view and give it its stated
    size, and it is here, where its place in the window is first known, that its view runs and it
    is laid out, if it is in view; one that is far out of view lets go of what it had.
 5. The hit-test list is rebuilt from the entries, with no view run.
 
-So per frame the work that scales with the whole window is a run per chunk in view and one walk
+So per frame the work that scales with the whole window is a run per page in view and one walk
 of the boxes for hit testing; `view()`, the search for the views to run, layout, flattening and
-what is sent to the GPU scale with what changed. A renderer that keeps chunks (G114) has each in a range of one
-buffer, by the id it was flattened under, and is sent only the chunks it does not hold
+what is sent to the GPU scale with what changed, a page at a time (G116). A holder that
+something changed below is laid out again and goes through its own entries once, however many
+they are. A renderer that keeps chunks (G114) has each page in a range of one
+buffer, by the id it was flattened under, and is sent only the pages it does not hold
 (`src/ui_prim_store.h`); Metal and WebGPU are still sent every primitive each frame.
 
 **Units** (G35). Layout is in logical units: `frame.framebuffer / frame.scale`, which is the
@@ -609,7 +618,7 @@ Open:
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
 | -- | Lazy mounts: a child whose view runs when it comes into view, and `in_view` for one that makes only the part of itself that is (G112). **In on Windows**, on the null backend and in the chips | `vui_ui_chips`; `test/test_ui_lazy.cpp` |
-| -- | What a frame costs: a moved box runs no view (G113), chunks are kept on the GPU, a frame sending only those that changed (G114), and a frame looks at the components that changed, not at every one (G115). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
+| -- | What a frame costs: a moved box runs no view (G113), chunks are kept on the GPU, a frame sending only those that changed (G114), a frame looks at the components that changed, not at every one (G115), and a chunk is kept in pages, with what draws on nothing in the window passed over (G116). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
 
 ## Stress test
 
@@ -663,3 +672,15 @@ is what varied; sent is the prims the renderer was sent a frame:
 | zooming, all in view | 7.89 | 6.29 | 197,646 | 20,895 |
 | dragging a chip, all in view | 3.34 | 0.48 | 200,068 | 725 |
 | typing into a label, zoomed in | 5.16 | 4.46 | 54,070 | 13,597 |
+
+With chunks in pages and what draws on nothing in the window passed over (G116), the commit
+before and that one run in turn on another day, with other work running on the machine. Drawn
+is the prims a frame's display list draws:
+
+| workload | CPU before | CPU after | drawn before | drawn after | sent before | sent after |
+|---|---|---|---|---|---|---|
+| all 200,000 in view, panning | 0.43 | 0.39 | 200,070 | 200,070 | 68 | 51 |
+| zoomed in to labels, panning | 0.78 | 0.83 | 117,068 | 28,940 | 859 | 627 |
+| zooming, all in view | 5.88 | 6.17 | 200,062 | 200,062 | 20,614 | 20,871 |
+| dragging a chip, all in view | 0.53 | 0.56 | 200,068 | 200,068 | 725 | 645 |
+| typing into a label, zoomed in | 4.92 | 5.08 | 54,070 | 25,885 | 13,597 | 8 |

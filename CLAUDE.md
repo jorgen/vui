@@ -203,6 +203,18 @@ readme.
   makes every frame check all of it against itself, and `test/test_main.cpp` sets it for the
   whole suite: a test that fails with "the toolkit's record of what is mounted" has found that
   bookkeeping wrong. `frame_stats_t::visited` is how many components a build looked at.
+- A chunk is kept in pages (G116) of about `run_config_t::chunk_page` prims, and a page is what a
+  renderer that keeps chunks is sent. `refresh` compares a marked holder's pages with its
+  entries; `flatten_page` flattens one that differs, when it is next drawn. A page remembers
+  what it was flattened from (`page_t::part_t`): whatever a view can change of how a child is
+  drawn without marking the child, as `take()` does with scale, popup and lazy, has to be kept
+  there and compared, or the page goes on drawing what it was. `slot_t::drawn` and
+  `page_t::drawn` say what a subtree draws on (`ink_t`: a box, a reach in pixels, the clipping
+  box), and emit passes over whatever is not in the window by them. A new kind of prim, or a
+  change to where the shader puts one, has to be in `add_drawn`: too small a box there is a
+  prim that goes missing at the window's edge, and no test of the widget will show it. Popups
+  and lazy children are not a matter of what is drawn and have fields of their own in
+  `drawn_t`. `slot_t` begins with the fields a parent reads of a child; keep them there.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

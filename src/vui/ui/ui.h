@@ -2757,6 +2757,9 @@ struct run_config_t
   gl_context_t *gl_context = nullptr;
   // Commands per chunk before a subtree holds its own (G29). Tests lower it.
   std::size_t chunk_threshold = 128;
+  // A chunk is kept in pages of about this many prims and child chunks (G116): what changes is
+  // flattened again, and sent to the renderer again, a page at a time. Tests lower it.
+  std::size_t chunk_page = 512;
   // The font for text that names none. Empty: font_t::system_default(), looked up once.
   font_t font;
   // Called after every layout with the hit-test list it produced.
