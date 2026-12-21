@@ -215,6 +215,22 @@ readme.
   prim that goes missing at the window's edge, and no test of the widget will show it. Popups
   and lazy children are not a matter of what is drawn and have fields of their own in
   `drawn_t`. `slot_t` begins with the fields a parent reads of a child; keep them there.
+- A slot keeps its layout while the children on the way to a change come out the size they were,
+  and no frame lists every box (G117). What has to be kept in step: `entry_t::target` says a
+  box takes presses, and `add_drawn` puts it in `drawn_t::press`, the box that hit testing goes
+  down by (`runtime_t::at`), so anything new that takes presses has to be in both or a press
+  misses it; `page_t::aimed` is what lets a box start to take presses with its prims as they
+  were. A pressable's box is placed by `update_bounds`, which passes over a slot that is drawn
+  where it was unless `mark()` reached it (`unplace`): whatever moves or cuts a box without
+  marking its slot, and without moving where the slot is drawn, leaves `bounds()` as it was.
+  `all()` is the list of every box and is made only when called: use `at()` for what is at a
+  point and `owner_of()` for the slot that shows a pressable. It is also the only walk that
+  comes to a slot with nothing to press in it, so it is what `runtime_placed` asks
+  (`slot_t::corner_in`): nothing else says where such a slot is. `detail::set_walk_check` checks
+  each of these against the long way round in every frame of every test (`check_kept`,
+  `check_refreshed`, `check_under`, `check_bounds`), under the same "record of what is
+  mounted" report. Those say a shortcut was right, not that it was taken: for that a test
+  measures `frame_stats_t::entries`, as `test/test_ui_frame.cpp` does.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

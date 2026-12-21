@@ -3029,3 +3029,214 @@ drawing what it had been.
 
 Not verified: Linux and macOS, where this has not been compiled; any renderer but Direct3D 11
 by eye, though none was changed.
+
+## G117. A slot keeps its layout while its children come out the size they were, and no frame lists every box
+
+Two things still went by how much was mounted, and G116 ends with both. A slot that something
+changed below was laid out again from its output, and its pages were compared entry by entry:
+with 100,000 lazy rows as one column's entries, a box changing beside them was 22.7 ms of
+layout and 4.8 ms of display list. And every frame made the list of every box a press can be
+aimed at, to say where each pressable is and what the pointer is over: 20 ms with 100,000
+pressable cells, whatever had changed.
+
+Now:
+
+- **A slot keeps its entries.** A slot is marked because its own view ran or because something
+  below it changed. In the second case (`prepare`) it knows which of its children are on the
+  way to a change (`slot_t::changed`, filled by `mark_up`), lays those out, and asks each again
+  for every size its own layout asked of it (`same`): a slot remembers up to four of what it
+  was asked to fill and the size it came to (`slot_t::answers`). If each child comes out the
+  size it was, the slot's entries, its size and all it answered stand, and it is not laid out;
+  what it counts of its children (prims, boxes that take presses) and what it draws on are
+  brought up to them. If one comes out otherwise the slot is laid out from its output as
+  before, which goes through all its entries.
+- **Pages by changed child.** A holder that kept its entries has its pages compared only where
+  a changed child is (`refresh_changed`), found by the child's place among the entries
+  (`slot_t::entry_at`). A holder whose view ran, or that was laid out again, is compared whole
+  (`refresh_all`).
+- **No list of every box.** The hit-test list is no longer made each frame. What is under a
+  point is found by going down from the root (`runtime_t::at`): each slot has the box around
+  what a press can be aimed at in it, cut to the clips around each (`drawn_t::press`, found
+  with what it draws on), and so has each page of a holder; a child or a page that cannot hold
+  the point is passed over without a look inside. A page is gone through with the clips that
+  were open where it begins (`page_t::clips`). An entry knows whether its box takes presses
+  (`entry_t::target`), and a page which of its holder's own prims do (`page_t::aimed`): a box
+  can come to take presses with nothing of how it is drawn changed, and the box around what
+  can be pressed in its page has to be found again all the same.
+- **Where each pressable is** (`pressable_t::bounds`, G50) was read off that list. Now
+  `update_bounds` goes through the tree, and a slot that is drawn where it was, cut as it was
+  (`slot_t::placed`), with nothing changed in it or below it, is passed over with all it
+  mounts. A slot that is where it was but has a changed child below goes only to the children
+  it was told of (`unplace`, `slot_t::below`, `place_below`), each cut by the clips open at its
+  entry, which are found from the page it is in (`clip_at`).
+- **Which slot shows a pressable** was a search of the list. Now the pressable is told when its
+  box is placed (`pressable_t::_lister`, `_listing`), and `lister_of` says whether that still
+  holds: the slot is there, has not been gone through since without showing it, and it and
+  everything that mounts it were in the window when boxes were last placed. Whether a
+  pressable is shown, which slot to rebuild when its state changes, and the box of what is held
+  all go by it.
+- **A pressable that two slots show** has the box of the first drawn (G50), which going through
+  a part of the tree cannot tell. A slot placed alone that finds its pressable shown by another
+  that still shows it stops the walk, which is done again in full (`_conflict`); and while two
+  slots show one pressable, or a component is mounted twice, every frame's walk is full
+  (`_duplicates`). A subtree that was out of the window showed nothing while it was, so another
+  slot may have been given what it shows: back in the window it is gone through with all it
+  mounts, though each of them is where it was (`back`). The same for a popup that the frame
+  before did not show.
+- **The list of every box is made when it is asked for** (`all()`), and kept for the frame: by
+  `run_config_t::on_layout`, by Tab and Shift+Tab, in every frame once a view has named what it
+  takes from a drag (G102), while a lazy child has something to press outside the size it
+  stated, which nothing above it knows of, and when a component leaves for another window
+  (G111) with the frame's boxes still in use.
+- **Where a component with nothing to press in it is** was a stamp that the list left on every
+  slot each frame (`runtime_placed`, G111): the dock asks it of the homes that hold nothing,
+  which have no size and so no box, while a panel is dragged over their window. The list of
+  every box is still the one walk that comes to every slot the window shows, so it leaves the
+  stamp (`slot_t::corner_in`), and `runtime_placed` makes the list if the frame has not. A
+  frame being built has no list, and the answer is then nothing.
+- `frame_stats_t::entries` counts the entries and pages gone through once the views have run:
+  by layout, for the pages, by emit, for the boxes and under the pointer. `items` is now the
+  boxes a frame placed.
+- `set_walk_check` (G115) checks each of these against the long way round, in every frame of
+  every test: a kept layout against the one a full layout gives (`check_kept`), the pages of a
+  holder that looked at some against looking at all (`check_refreshed`), what was found under
+  the pointer against every box that holds the point (`check_under`), and each pressable's box
+  and the slot that shows it against the list of every box (`check_bounds`).
+- What the walk for the boxes reads of a slot is in one cache line of its own
+  (`slot_t::placed`, `refs`, `listing`, `entries`), a child is asked for in two steps, the slot
+  and then its entries, and a box's edges are rounded without `std::lround`: with every box
+  moving, the three took the walk from about 20 ms a frame to 15.
+
+`vui_ui_tree --bench`, Release, Direct3D 11, RX 5700 XT, the commit before and this one run in
+turn, the mean of three; the example is this commit's for both. Layout and display list in ms a
+frame, before and after; entries is `frame_stats_t::entries` a frame, after:
+
+| case | layout | display list | entries |
+|---|---|---|---|
+| one cell changes | 0.11, 0.13 | 0.06, 0.06 | 3,500 |
+| a box beside the tree changes | 0.06, 0.00 | 0.04, 0.05 | 2,009 |
+| moved a unit, every cell pressable | 0.05, 0.07 | 17.9, 15.3 | 202,810 |
+| rows of 50 in one chunk, one cell changes | 0.25, 0.28 | 0.10, 0.10 | 4,427 |
+| 100,000 lazy rows, a box beside changes | 22.5, 0.00 | 4.59, 0.07 | 2,689 |
+| a box in one row changes | 0.10, 0.00 | 0.04, 0.05 | 2,111 |
+| 100,000 lazy rows, a box in one row changes | 22.5, 0.00 | 4.56, 0.06 | 2,230 |
+
+The two cases of a box in one row are new: a component in one row of the tree runs its view
+again, so that the column of rows is on the way to the change and not beside it. The moved
+case now goes 61 units before it goes back, where it went 8, so that no frame finds the tree
+where the frame before left it. Some 2,000 entries are in every case: what a frame with 401
+rows in view goes through whatever changed, most of it emit's look at each row's page and
+run.
+
+`vui_ui_chips --bench`, the same way. CPU is views, layout, display list and render without
+the wait, ms a frame, before and after:
+
+| workload | CPU |
+|---|---|
+| all 200,000 in view, panning | 0.39, 0.43 |
+| zoomed in to labels, panning | 0.72, 0.76 |
+| zooming, all in view | 5.83, 5.93 |
+| dragging a chip, all in view | 0.49, 0.52 |
+| typing into a label, zoomed in | 4.60, 4.55 |
+
+What it costs. A mounted component's slot is 896 bytes where it was 640, and a pressable 368
+where it was 344: the four answers, where its boxes were placed, and the lists of the children
+that changed. In the chips the display list is 0.01 to 0.02 ms more a frame and layout 0.01,
+which is the first, second and fourth rows above (the first one's render was between 0.07 and
+0.19 in both builds); in the tree's first case layout is 0.02 ms more, for five views a frame
+that are each asked whether they came out the size they were. The machine was running other
+work during these runs; the two columns were run in turn and compare with each other. They are
+from before this went over the dock space of G111, which adds nothing to a frame of a window
+with no dock in it.
+
+Screenshots of the commit before and this one on Direct3D 11: `vui_ui_list` is the same to the
+pixel; `vui_ui_widgets`, `vui_ui_dock` and `vui_ui_text` differ in under twenty pixels each, all
+in the window's rounded corners, where two shots of one build differ as much; `vui_ui_chips` at
+five zooms differs there and in its line of statistics; `vui_ui_tree` in the cell and the box
+it recolours as it runs.
+
+What it does not do:
+
+- **A child that comes out another size** has the slot that mounts it laid out from its
+  output, its pages compared whole and its entries gone through for the boxes: every entry,
+  once each. In a column of 100,000 rows that is the 22.5 ms it was. This is where a tree over
+  a row's or a column's children, with the sum of their extents at each node, would come in,
+  and it was not built. The layouts here are each one pass over a node's children that asks
+  every child its size; a column that could be told "the child at this place is four units
+  taller" and move the rest by a sum is another layout, not something kept in front of this
+  one. What was measured did not need it: a lazy child's size is stated (G112), and a row
+  whose content changes without changing its height is the case above.
+- **When everything moves and every box takes presses**, each box is somewhere else and each
+  is placed: 15.3 ms a frame for 100,000 of them. A pressable does not know its runtime, so
+  where it is cannot be worked out when it is asked; that is what would make this go by what
+  is read and not by what is shown.
+- The list of every box is made every frame for a program that sets `on_layout`, once any
+  view has named what it takes from a drag, while a lazy child can be pressed outside the
+  size it stated, and while a docked panel is dragged over the window.
+- A slot remembers four answers. One that is asked to fill more sizes than that in one layout
+  of the slot that mounts it says so (`slot_t::lost_in`), and that slot is laid out in full
+  when the child next changes.
+- A slot does not keep its layout over a child that two views mount (G115): it is laid out as
+  before.
+- A slot that holds no chunk is gone through whole for a point that it may hold, and a holder
+  with one page too; `chunk_threshold` and `chunk_page` bound both.
+
+Tested, in `test/test_ui_frame.cpp` on the null backend, with pages of 64. With 1,800
+components that the root mounts each at a place of its own, one whose view runs again for a
+box the size it had costs one view, one box placed and some 500 entries, the first of them and
+the last alike, where making them went through 10,882; one that comes out a unit wider moves
+the one after it in its row, in what is drawn and in what its pressable is told, and that one
+is pressed where it then is. A press finds each corner of them and two in between, and nothing
+between two cells or below them all, and the pointer is over one cell at a time. In a clipping
+box that cuts one column of the cells in two and the nine after it away, what is cut away takes
+no press, the half of a cell that is left does, and its box is that half after its view alone
+ran again, in the page the clipping box opens in and in a later one. A popup takes the presses
+over what it covers, on its plain part too; beside it what is there is pressed, and with a
+backdrop the backdrop is. A box of the root's own that comes to take presses with every prim
+as it was is found by a press, and is not when it stops. A component two components down that
+does the same, further right than anything else that takes presses, is found too and told
+where it is; and when its view stops showing the pressable that has the keyboard, a key finds
+the keyboard with no one. With forty rows of fifty that hold no chunk, the pointer goes into
+the one row it is over: 122 entries. Of two shelves of thirty cells the one that moves has its
+thirty boxes placed and the other none, and one cell that changes has one; out of the window
+the shelf has none placed, the cell in it that had the keyboard is shown by nothing, and a
+press where it was finds nothing; back somewhere else it is placed and pressed there. A
+pressable that two components show has the box of the first whichever of them changes alone,
+the second one's while the first is not mounted or is out of the window, and the first one's
+again when that is back where it left with nothing of it changed; the same of two popups, the
+first of which is not shown while the chunk that mounts it is out of the window. A pressable
+in a lazy child has its box from the frame that makes the child, is under no pointer and takes
+no press once the child is let go of, and has its box where the child is made again. In
+`test/test_ui_dock.cpp`, a panel dragged over a window whose program is told of no boxes is
+taken by the square of its home, the one by the right edge; that run is without the checks,
+which make the list of every box themselves to compare with. The whole suite, 306 cases, runs
+with the four checks above in every frame but those.
+
+Each fails with its part broken, 26 ways in all: a slot's layout never kept; a child that
+comes out another size taken to be the size it was, or asked again only for the size it was
+placed with; a slot's count of the boxes that take presses, or what it draws on, not brought
+up to a changed child; every page looked at though one child changed, and the page of a
+changed child not looked at; what is under the pointer looked for among every box, in every
+page, or in every child; a page gone through with no clip open; a box that comes to take
+presses not seen in its page, and a holder's own boxes that take presses not noted; every box
+placed every frame, or all of a slot's for one changed child; a child placed alone cut by no
+clip from a page before its own, or from its own; a slot passed over though it changed; a
+pressable another slot shows taken by the one placed alone; a subtree, or a popup, that is
+back passed over where it was; what is out of the window shown still, by its own slot or by
+one that mounts it; a slot told nothing of a changed child; a pressable shown by a slot that
+shows it no more; and the check of a kept layout leaving the slot as if laid out again. The
+dock's fails when `runtime_placed` does not make the list. One
+condition has no test that fails without it: that a slot does not keep its layout over a
+child two views mount. With the checks on, a kept layout is laid out to be compared, which
+leaves such a child as the full layout would, so no test can tell the two apart.
+
+Two things the tests found that were no test's fault. The check of a kept layout laid the slot
+out to compare, and left it marked as laid out again: with the checks on, which is every test,
+no slot had its boxes placed by changed child, and only the benchmark had run that path. And a
+subtree that left the window and came back where it had been was passed over, nothing in it
+having changed, though another slot had been given its pressable while it was away.
+
+Not verified: Linux and macOS, where this has not been compiled; any renderer but Direct3D 11
+by eye, though none was changed; and input by hand, in the examples. The tests press, point
+and type through the window's own input, on the null backend, and the examples were looked at
+as drawn, not used.

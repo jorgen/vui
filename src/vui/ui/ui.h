@@ -663,6 +663,12 @@ private:
   // Something has asked for either: only then is a change worth running the view again (G113).
   mutable bool _bounds_read = false;
   std::uint64_t _bounds_frame = 0;
+  // The component and view whose box last showed it, and that component's count of how many
+  // times its boxes had been placed by then (G117): how the runtime finds the box again, and
+  // knows whether it is still shown, without going through every box there is.
+  void *_lister = nullptr;
+  void *_lister_view = nullptr;
+  std::uint64_t _listing = 0;
 };
 
 // `while (auto event = co_await presses)` -- yields std::nullopt once the awaiting behaviour's scope
@@ -2718,12 +2724,20 @@ struct frame_stats_t
   std::chrono::nanoseconds interval{0};
   std::size_t prims = 0;
   std::size_t runs = 0;
+  // The boxes whose place in the window the frame worked out: those of the pressables in what
+  // moved or changed, or every box there is when something asked for them all (G117).
   std::size_t items = 0;
   std::size_t components = 0;
   std::size_t views_run = 0;
   // The components the frame looked at to find the views to run and what was no longer mounted:
   // those that had changed, and what the views that ran mount (G115).
   std::size_t visited = 0;
+  // The entries of components' layouts, each a prim or a mounted child, and the pages of their
+  // chunks, that were gone through once the views had run: to lay out, to bring the pages up to
+  // the entries, to draw, to place the pressables' boxes, and to find what is under the pointer,
+  // in this frame and at the events since the one before (G117). It follows what changed and
+  // what is in the window, not what is mounted.
+  std::size_t entries = 0;
   // The prims the renderer was sent for this frame: all of them, or with a renderer that keeps
   // chunks between frames only those it did not hold (G114). 0 with no renderer.
   std::size_t sent = 0;
@@ -2762,7 +2776,8 @@ struct run_config_t
   std::size_t chunk_page = 512;
   // The font for text that names none. Empty: font_t::system_default(), looked up once.
   font_t font;
-  // Called after every layout with the hit-test list it produced.
+  // Called after every layout with the hit-test list it produced: every box that is in the
+  // window. Nothing else needs that list each frame (G117), so setting this is what makes it.
   std::function<void(std::span<const draw_item_t>)> on_layout;
   // Called after every layout with the display list, whether or not anything draws it. With a
   // renderer that keeps chunks the prims are in display_list_t::chunks (G114): run_prims() finds a

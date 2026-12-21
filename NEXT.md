@@ -224,7 +224,7 @@ platform code, and its tests run on the null backend.
 - **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
 - Not done is listed at the end of G112.
 
-## 6. What a frame costs (G113, G114, G115, G116): what is left to check
+## 6. What a frame costs (G113 to G117): what is left to check
 
 Added on 21 December 2026 from Windows.
 
@@ -262,7 +262,20 @@ Added on 21 December 2026 from Windows.
   `src/ui.cpp`). `./build/vui_ui_widgets`: open each combobox with the window made so small
   that the box it hangs from is partly out of it; the list of choices is a popup and is drawn
   whatever else is passed over.
-- Not done is listed at the end of G114 and of G116.
+- **Kept layouts, and boxes without a list of them (G117)** are all in `src/ui.cpp` too, and
+  neither GCC nor Clang has compiled them. `./build/vui_tests -tc="ui*"`: every frame of every
+  test checks each kept layout, each page left alone, what is under the pointer and where each
+  pressable is against the long way round, and a fault is reported as "the toolkit's record of
+  what is mounted" followed by which of them it was. Then by hand, since input is what changed.
+  `./build/vui_ui_widgets`: point at and press every control, open a combobox and press beside
+  its list, Tab through the fields, drag the splitter. `./build/vui_ui_list`: scroll to the
+  end and press a row there. `./build/vui_ui_dock` on X11 and on Wayland: press a panel's
+  controls after it has been dragged to a window of its own and back, and drag one over a
+  window with a home that holds nothing, which shows its square. `./build/vui_ui_chips`:
+  zoom, then drag a chip. A press that lands on nothing, or on what was there before something
+  moved, is a slot that was passed over (`place_boxes` in `src/ui.cpp`) or a box around what
+  can be pressed that is too small (`add_drawn`).
+- Not done is listed at the end of G114, of G116 and of G117.
 
 ## 7. Switches
 

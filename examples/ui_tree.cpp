@@ -31,10 +31,14 @@ Copyright (c) 2026 Jørgen Lind
 // The cases differ in what the tree is and in what changes:
 //   - one cell changes: its row is told which, as props, so three views run (root, row, cell);
 //   - a box beside the tree changes: nothing in the tree does;
-//   - the whole tree is moved a unit, every cell pressable: no view but the root's has anything new;
+//   - the whole tree is moved, every cell pressable: no view but the root's has anything new, and
+//     every pressable's box is somewhere else. By a unit a step, and back after 61 of them, so
+//     that no two frames find it in the same place however many steps apart they are;
 //   - rows too small to hold a chunk of their own (G29), one cell changing: the rows' prims are all
 //     in the root's chunk;
-//   - 100,000 rows mounted lazy (G112), a few hundred of them in view, a box beside them changing.
+//   - 100,000 rows mounted lazy (G112), a few hundred of them in view, a box beside them changing;
+//   - a box inside one row changes, by itself: no view runs but its own, and the row and the root
+//     it is in keep their layouts (G117). With 400 rows, and with 100,000 lazy ones.
 
 #include <algorithm>
 #include <chrono>
@@ -60,6 +64,7 @@ enum class change_t
   cell,
   beside,
   moved,
+  in_row,
 };
 
 struct case_t
@@ -79,6 +84,8 @@ constexpr case_t cases[] = {
   {"moved a unit, every cell pressable", 400, 250, change_t::moved, true},
   {"rows of 50 in one chunk, one cell changes", 2000, 50, change_t::cell},
   {"100,000 lazy rows, a box beside changes", 100000, 4, change_t::beside, false, true, 2},
+  {"a box in one row changes", 400, 250, change_t::in_row},
+  {"100,000 lazy rows, a box in one row changes", 100000, 4, change_t::in_row, false, true, 2},
 };
 
 constexpr int cell_width = 3;
@@ -99,6 +106,8 @@ struct sample_t
   std::size_t items = 0;
   // Prims the renderer was sent, of those drawn (G114).
   std::size_t sent = 0;
+  // Entries of layouts the frame went through after its views (G117).
+  std::size_t entries = 0;
 };
 std::vector<sample_t> *recording = nullptr;
 
@@ -121,6 +130,30 @@ struct cell_t
   }
 };
 
+// A box that changes by itself, so that no view but its own has reason to run: beside the tree,
+// or in one of its rows. Another grey each step, so that every frame has another to draw however
+// many steps it is behind.
+struct beside_t
+{
+  change_t when = change_t::beside;
+  int value = 0;
+  ui::node_t view() const
+  {
+    const float grey = 0.3f + 0.7f * float(value % 251) / 250.0f;
+    return ui::box_t{.size = {8, when == change_t::beside ? 8 : shown->cell_height}, .color = {grey, grey, grey, 1}};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    while (shown->change == when && co_await vio::sleep(scope.loop(), 3ms, scope.token()))
+      ++value;
+    co_return;
+  }
+};
+
+struct row_t;
+// The row with a box of its own in it, when the case is that one.
+const row_t *with_box = nullptr;
+
 struct row_t
 {
   struct props_t
@@ -132,29 +165,16 @@ struct row_t
   };
   props_t props;
   std::vector<cell_t> cells;
+  beside_t own{change_t::in_row};
   ui::node_t view() const
   {
     std::vector<ui::node_t> nodes;
-    nodes.reserve(cells.size());
+    nodes.reserve(cells.size() + 1);
     for (std::size_t i = 0; i < cells.size(); ++i)
       nodes.push_back(ui::mount(cells[i], cell_t::props_t{int(i) == props.hot ? props.value : 0}));
+    if (this == with_box)
+      nodes.push_back(ui::mount(own));
     return ui::row_t{.children = std::move(nodes)};
-  }
-};
-
-// The box beside the tree. It changes by itself, so that no view but its own has reason to run.
-struct beside_t
-{
-  int value = 0;
-  ui::node_t view() const
-  {
-    return ui::box_t{.size = {8, 8}, .color = value % 2 ? ui::color_t{1, 1, 1, 1} : ui::color_t{0.3f, 0.3f, 0.3f, 1}};
-  }
-  ui::behaviour_t behave(ui::scope_t &scope)
-  {
-    while (shown->change == change_t::beside && co_await vio::sleep(scope.loop(), 3ms, scope.token()))
-      ++value;
-    co_return;
   }
 };
 
@@ -185,7 +205,7 @@ struct tree_t
     return ui::box_t{.color = {0.1f, 0.1f, 0.12f, 1},
                      .align_x = ui::align_t::start,
                      .align_y = ui::align_t::start,
-                     .children = {ui::at_t{.x = float(moved % 8), .children = {ui::column_t{.children = {ui::mount(beside), ui::column_t{.children = std::move(nodes)}}}}}}};
+                     .children = {ui::at_t{.x = float(moved % 61), .children = {ui::column_t{.children = {ui::mount(beside), ui::column_t{.children = std::move(nodes)}}}}}}};
   }
 
   // The steps the clock says are due: one for every 3 ms, however many frames that was.
@@ -214,11 +234,15 @@ struct tree_t
     if (bench)
       recording = &samples;
     const auto start = std::chrono::steady_clock::now();
-    if (shown->change == change_t::beside)
+    if (shown->change == change_t::beside || shown->change == change_t::in_row)
     {
       // Waking would run this view, which is not what is being measured.
       if (!co_await vio::sleep(loop, bench ? 3000ms : 24h, scope.token()))
         co_return;
+      // As did the waking that began the measuring: the first frame is that one's, and not the
+      // case's.
+      if (!samples.empty())
+        samples.erase(samples.begin());
     }
     else
     {
@@ -241,11 +265,12 @@ struct tree_t
       sum.render += sample.render;
       sum.views_run += sample.views_run;
       sum.sent += sample.sent;
+      sum.entries += sample.entries;
     }
     const double n = double(std::max<std::size_t>(samples.size(), 1));
     const sample_t last = samples.empty() ? sample_t{} : samples.back();
-    std::printf("%-44s %10zu %6zu %10.1f %8.2f %8.2f %8.2f %8.2f %8zu %8.0f %6zu %7zu\n", shown->name, last.components, samples.size(), double(sum.views_run) / n, sum.views / n, sum.layout / n, sum.list / n, sum.render / n,
-                last.prims, double(sum.sent) / n, last.runs, last.items);
+    std::printf("%-44s %10zu %6zu %10.1f %8.2f %8.2f %8.2f %8.2f %8zu %8.0f %6zu %7zu %8.0f\n", shown->name, last.components, samples.size(), double(sum.views_run) / n, sum.views / n, sum.layout / n, sum.list / n, sum.render / n,
+                last.prims, double(sum.sent) / n, last.runs, last.items, double(sum.entries) / n);
     std::fflush(stdout);
     scope.window().close();
   }
@@ -271,13 +296,14 @@ vio::task_t<int> show(vio::event_loop_t &loop, vui::display_t &display, const ca
   tree->rows = std::vector<row_t>(std::size_t(which.rows));
   for (auto &row : tree->rows)
     row.cells = std::vector<cell_t>(std::size_t(which.cells));
+  with_box = which.change == change_t::in_row ? &tree->rows[std::min<std::size_t>(40, tree->rows.size() - 1)] : nullptr;
   ui::run_config_t config;
   config.on_stats = [](const ui::frame_stats_t &s)
   {
     if (!recording)
       return;
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
-    recording->push_back({ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.views_run, s.components, s.prims, s.runs, s.items, s.sent});
+    recording->push_back({ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.views_run, s.components, s.prims, s.runs, s.items, s.sent, s.entries});
   };
   co_await ui::run(*window, *tree, std::move(config));
   if (!bench)
@@ -301,13 +327,13 @@ int main(int argc, char **argv)
       }
       if (!bench)
         co_return co_await show(loop, *display, cases[0], false, limit);
-      std::printf("%-44s %10s %6s %10s %8s %8s %8s %8s %8s %8s %6s %7s\n", "case", "components", "frames", "views run", "views", "layout", "list", "render", "prims", "sent", "runs", "items");
+      std::printf("%-44s %10s %6s %10s %8s %8s %8s %8s %8s %8s %6s %7s %8s\n", "case", "components", "frames", "views run", "views", "layout", "list", "render", "prims", "sent", "runs", "items", "entries");
       for (const auto &which : cases)
       {
         if (const int failed = co_await show(loop, *display, which, true, 0ms))
           co_return failed;
       }
-      std::printf("(three seconds each; ms are CPU time per frame on the loop thread, averaged, render without its wait for the display; views run and sent, the prims the renderer was sent, are per frame)\n");
+      std::printf("(three seconds each; ms are CPU time per frame on the loop thread, averaged, render without its wait for the display; views run, sent, the prims the renderer was sent, and entries, the entries of layouts gone through after the views, are per frame)\n");
       co_return 0;
     });
 }

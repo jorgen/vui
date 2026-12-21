@@ -33,6 +33,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <string>
 #include <cstdio>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <vio/event_loop.h>
@@ -58,6 +59,12 @@ bool &formats_named() noexcept
   return named;
 }
 
+namespace
+{
+// What a test has set to be told of a fault in what the runtime keeps (set_walk_check).
+walk_fault_t &walk_fault();
+} // namespace
+
 // One laid-out piece of a component's own output: a primitive in the component's coordinates, or a
 // mounted child placed at an offset. `box` is set on the primitive that draws a box, which is what
 // hit testing reports; a shadow's primitive has none. A clipping box brackets its children with two
@@ -74,6 +81,8 @@ struct entry_t
   float y = 0;
   int ordinal = 0;
   std::int8_t clip = 0;
+  // A box a press can be aimed at: it has a pressable or a handler.
+  bool target = false;
 };
 
 // Ask for the memory at `at` before it is read. A slot's entries name its children in the order
@@ -88,6 +97,14 @@ inline void fetch_ahead(const void *at) noexcept
 #else
   (void)at;
 #endif
+}
+
+// To the nearest whole number, halves away from zero, as std::lround gives it and several times
+// as fast: a box's place in the window is four of these, and there may be a hundred thousand
+// boxes. The sum is exact in a double for any float a whole number can hold.
+[[nodiscard]] inline int round_away(float v) noexcept
+{
+  return v >= 0 ? int(double(v) + 0.5) : -int(0.5 - double(v));
 }
 
 // A clip rectangle, left, top, right and bottom.
@@ -129,6 +146,7 @@ struct ink_t
   clip_rect_t box{0, 0, -1, -1};
   std::array<float, 4> reach{0, 0, 0, 0};
   clip_rect_t bound = no_clip;
+  friend bool operator==(const ink_t &, const ink_t &) = default;
 
   [[nodiscard]] bool none() const noexcept
   {
@@ -211,7 +229,12 @@ struct drawn_t
 {
   ink_t ink;
   clip_rect_t lazy{0, 0, -1, -1};
+  // The box around what a press can be aimed at in it (G117), cut to the clips around each: what
+  // is under a point is looked for only where that can be. The lazy children are not in it, whose
+  // boxes `lazy` is around.
+  clip_rect_t press{0, 0, -1, -1};
   bool popups = false;
+  friend bool operator==(const drawn_t &, const drawn_t &) = default;
 };
 
 // A chunk is the flattened output of a subtree too small to keep apart (G29): its own primitives
@@ -274,6 +297,12 @@ struct page_t
   // The emit in which something below a child of it had changed: where the page is not drawn,
   // the chunks on the way to that are told they are stale.
   std::uint64_t stale = 0;
+  // What its entries count for (weight()), and the emit it was last compared with them in.
+  std::size_t filled = 0;
+  std::uint64_t compared = 0;
+  // Which of the holder's own prims in it a press can be aimed at, by their place in `prims`:
+  // `drawn` says where those are, and is found again when they are others (G117).
+  std::vector<std::uint32_t> aimed;
   // Whether `prims` and `segments` are what its entries flatten to. One that is not is flattened
   // when it is next drawn.
   bool valid = false;
@@ -293,6 +322,8 @@ struct chunk_t
   bool valid = false;
   // How many entries the holder had when the pages were cut: with as many, each keeps its entries.
   std::size_t cut_for = std::size_t(-1);
+  // What all the pages count for.
+  std::size_t all = 0;
 };
 
 // What the framework keeps for one mounted component.
@@ -316,13 +347,53 @@ struct alignas(64) slot_t
   // stale. Set from a view that ran, on it and on what mounts it, up to the root; never re-runs
   // this slot's own view.
   bool subtree_dirty = false;
+  // It or something below it changed since its pressables' boxes were last placed (update_bounds,
+  // G117). As subtree_dirty, but kept until that has looked at it, which it does not while the
+  // slot is out of the window. Set by unplace(), which tells the slot that mounts it.
+  bool unplaced = true;
+  // `placed` is where it is in the window, and it and all that mount it were in the window when
+  // that was looked at: what it shows of pressables is shown.
+  bool placed_valid = false;
+  // Its entries were made anew since its boxes were last placed: every one of them is looked at.
+  // Otherwise only the children in `below` are, if `told` of any.
+  bool relaid = true;
+  bool told = false;
   extent_t lazy_size;
   extent_t size;
-  std::size_t subtree_prims = 0;
   // Boxes in this subtree a press can be aimed at; a subtree with none is skipped by hit testing.
-  std::size_t targets = 0;
+  std::uint32_t targets = 0;
+  std::size_t subtree_prims = 0;
   // What the subtree draws on, in its own units, as of its layout (G116).
   drawn_t drawn;
+
+  // Next, in a cache line of their own, what placing its pressables' boxes reads and writes
+  // beside the above (update_bounds, G117): for a slot that moved that is every frame, and there
+  // may be a hundred thousand of them.
+  // Where it was drawn when they were last placed, and the clip around it, in the window's units.
+  struct placed_t
+  {
+    float x = 0;
+    float y = 0;
+    float s = 1;
+    clip_rect_t clip = no_clip;
+    friend bool operator==(const placed_t &, const placed_t &) = default;
+  };
+  alignas(64) placed_t placed;
+  // How many mounts name it, in all the views as they last ran (see `parent`).
+  std::uint32_t refs = 0;
+  // Counted anew each time its boxes are placed, and told to each pressable they show
+  // (pressable_t::_listing): one that has another count is not shown by this slot any more.
+  std::uint64_t listing = 0;
+  // What its output is laid out as: its own prims and the children it mounts, in the order drawn.
+  std::vector<entry_t> entries;
+
+  // As `listing`, for the backdrop of a popup, the box that reports to its dismiss.
+  std::uint64_t backdrop = 0;
+  // Of a popup: the last time boxes were placed that it was shown (runtime_t::_bounds_pass).
+  std::uint64_t popup_shown = 0;
+  // The children that changed, or have something below them that did, since its boxes were last
+  // placed; each with where its entry was when it was put here (unplace()).
+  std::vector<std::pair<slot_t *, std::uint32_t>> below;
 
   // A list item's ownership, released last: after the scope, whose behaviours hold the component.
   std::shared_ptr<void> keep;
@@ -354,7 +425,6 @@ struct alignas(64) slot_t
   // for the root, and for a slot nothing mounts. `refs` is how many mounts name it, in all the
   // views as they last ran, and `children` the slots of `mounts`, one for one.
   slot_t *parent = nullptr;
-  std::uint32_t refs = 0;
   std::vector<slot_t *> children;
   // Some of what its view mounts went to another window (adopt), and those of `children` are
   // null until the next build finds or makes their slots again, without running the view.
@@ -364,23 +434,61 @@ struct alignas(64) slot_t
   std::uint32_t gone = 0;
   // In the list of lazy slots that are shown.
   bool listed = false;
-  // Laid out at least once; until then it counts as changed.
+  // Its entries are what its output and what it mounts make of `want`.
   bool laid_out = false;
 
-  // What it was last laid out to fill, -1 where nothing was given; and its size with nothing given,
-  // which a flex parent measures it by (G42).
+  // What it was last laid out to fill, -1 where nothing was given (G42).
   extent_t want{-1, -1};
-  extent_t natural;
-  bool natural_valid = false;
-  std::vector<entry_t> entries;
+  // What it has been asked to fill and the size it came to each time (G117), for as long as that
+  // holds: until its view runs or something below it comes to another size. The one for nothing
+  // given is what a flex parent measures it by. `asked` is the layout pass it was last asked in.
+  struct answer_t
+  {
+    extent_t want;
+    extent_t size;
+    std::uint64_t asked = 0;
+  };
+  std::array<answer_t, 4> answers;
+  std::uint8_t answer_count = 0;
+  // The pass from which all it answers was found, and the pass in which an answer its parent may
+  // still count on had to go for want of room.
+  std::uint64_t since = 0;
+  std::uint64_t lost_in = 0;
+  // Its output is not the one its entries were made from: its view ran, or what it mounts is other
+  // slots.
+  bool stale = true;
+  // Its entries were made anew since its pages were last brought up to them.
+  bool remade = true;
+  // In `changed` of the slot that mounts it, which is its children that changed this frame or have
+  // something below them that did: what a slot that keeps its entries looks at, and nothing else.
+  bool noted = false;
+  std::vector<slot_t *> changed;
+  // Where its entry is among those of the slot that mounts it.
+  std::uint32_t entry_at = 0;
+  // The layout pass it was last brought up to date in (prepare()).
+  std::uint64_t done_in = 0;
   chunk_t chunk;
-  // Where its corner was when the boxes were last gathered, at what scale, and the stamp of that
-  // layout (runtime_t::placed): a box with no size has no bounds to ask.
-  float placed_x = 0;
-  float placed_y = 0;
-  float placed_scale = 1;
-  std::uint64_t placed = 0;
+  // Where its corner was when every box was last listed (all()), at what scale, and the stamp of
+  // that list (runtime_t::placed): a box with no size has no bounds to ask.
+  float corner_x = 0;
+  float corner_y = 0;
+  float corner_scale = 1;
+  std::uint64_t corner_in = 0;
 };
+
+// Nothing of its layout stands: it is laid out as if for the first time.
+inline void unlay(slot_t &slot) noexcept
+{
+  slot.laid_out = false;
+  slot.stale = true;
+  slot.answer_count = 0;
+  slot.placed_valid = false;
+  slot.listing = 0;
+  slot.backdrop = 0;
+  slot.relaid = true;
+  slot.told = false;
+  slot.below.clear();
+}
 
 // Where a press is aimed. A box with a source is that source wherever it moves; a box with only an
 // on_press handler is its place in its component's output, which survives a rebuild of the same
@@ -721,7 +829,8 @@ public:
   }
 
   // ---- the frame step: views that are dirty, layout and entries of the subtrees they are in, the
-  // chunks those subtrees fall in; then the display list and the hit-test list, assembled whole.
+  // pages those fall in; then the display list, and where the pressables are in what moved or
+  // changed (G117). Nothing lists every box unless something asks for them all.
   void step(const frame_t &frame)
   {
     using clock = std::chrono::steady_clock;
@@ -730,6 +839,8 @@ public:
     _stats.interval = _last_frame.time_since_epoch().count() ? started - _last_frame : clock::duration{};
     _last_frame = started;
     _changed = false;
+    // Before the window's size is taken: by the boxes as the last frame left them.
+    const auto owners = tracked_owners();
     // The renderer has drawn the previous list, so what it uploaded is no longer new.
     _text.clear_dirty();
     if (set_units(frame))
@@ -737,36 +848,40 @@ public:
       // Text is rasterized at its size in pixels, so a new scale lays everything out again.
       _text.set_scale(_scale);
       for (auto &[component, slot] : _slots)
-        slot->laid_out = false;
+        unlay(*slot);
     }
     if (!_root)
     {
       _root = make_slot(_root_mount);
       queue(*_root);
     }
-    const auto owners = tracked_owners();
     check_walk(walk_at_t::start);
     build();
     // A view that waited on one that left, and is mounted from elsewhere too, runs now.
     while (leave(owners))
       build();
     check_walk(walk_at_t::built);
-    _items.clear();
-    _popup_items.clear();
-    _popup_rects.clear();
+    // The entries name boxes of views that have run since: nothing is where it was until the
+    // frame is laid out.
+    forget_boxes();
     _stats.views = clock::now() - started;
 
     const auto laying = clock::now();
     _measured.clear();
     _text.begin_layout();
+    ++_pass;
     lay_out(*_root, _logical);
     if (_text.take_reset())
     {
       // The atlas filled and was emptied part way through: whatever was laid out before that names
       // rectangles that are gone. Once more, from an empty atlas (G39).
       for (auto &[component, slot] : _slots)
+      {
         mark(*slot);
+        slot->stale = true;
+      }
       _measured.clear();
+      ++_pass;
       lay_out(*_root, _logical);
     }
     const auto emitting = clock::now();
@@ -780,53 +895,52 @@ public:
       // A lazy child laid out on the way (G112) filled the atlas, and it was emptied: everything
       // once more, as above. The views that ran on the way do not run again.
       for (auto &[component, slot] : _slots)
+      {
         mark(*slot);
+        slot->stale = true;
+      }
       _measured.clear();
+      ++_pass;
       lay_out(*_root, _logical);
       emit_all();
     }
     sweep_lazy();
     check_walk(walk_at_t::emitted);
     for (auto *slot : std::exchange(_touched, {}))
+    {
       slot->subtree_dirty = false;
+      slot->noted = false;
+      slot->changed.clear();
+    }
     // What emit ran of views and layout is counted as that.
     _stats.views += _late_views;
     _stats.layout += _late_layout;
 
-    _items.clear();
-    _popup_items.clear();
-    _popup_rects.clear();
-    // Counted across every runtime: a slot or a pressable that came over from another window's
-    // runtime (G111) carries that one's stamp, which must not pass for this layout's.
-    static std::uint64_t layouts = 0;
-    _bounds_frame = ++layouts;
-    collect_items(*_root, 0, 0, 1);
     for (auto &popup : _popups)
     {
-      // Under the popup and over everything else: the whole window, reporting to its dismiss.
+      // Under the popup and over everything else is the whole window, reporting to its dismiss.
       if (popup.slot->dismiss)
-      {
         popup.backdrop.events = *popup.slot->dismiss;
-        _items.push_back(draw_item_t{rect_t{0, 0, _logical.width, _logical.height}, {}, &popup.backdrop, popup.slot, -1, rect_t{0, 0, _logical.width, _logical.height}});
-      }
-      const auto first = _items.size();
-      collect_items(*popup.slot, popup.x, popup.y, popup.s);
-      _popup_items.emplace_back(first, _items.size());
       const float right = popup.x + float(popup.slot->size.width) * popup.s;
       const float bottom = popup.y + float(popup.slot->size.height) * popup.s;
       const int x = int(std::floor(popup.x));
       const int y = int(std::floor(popup.y));
       _popup_rects.push_back(rect_t{x, y, int(std::ceil(right)) - x, int(std::ceil(bottom)) - y});
     }
+    // From here the boxes are where the entries say, until a view runs.
+    _list = list_state_t::ready;
     update_bounds();
     // A drag of a panel shows where it can go by where things are now (G111).
     if (_dock)
       dock_laid_out(*_dock, *this);
     take_focus_request();
+    // Every box, for the two that ask for them all each frame.
+    if (_config.on_layout || formats_named())
+      (void)all();
     _stats.display_list = clock::now() - emitting - _late_views - _late_layout;
     _stats.prims = _drawn;
     _stats.runs = _runs.size();
-    _stats.items = _items.size();
+    _stats.items = _list == list_state_t::whole ? _items.size() : _placed;
     _stats.components = _slots.size();
     if (_has_pointer)
       hover(_pointer);
@@ -836,7 +950,8 @@ public:
     if (formats_named())
       report_drop_formats();
     if (_config.on_layout)
-      _config.on_layout(_items);
+      _config.on_layout(all());
+    _stats.entries = std::exchange(_went, 0);
     if (_config.on_display_list)
       _config.on_display_list(display_list());
   }
@@ -919,36 +1034,41 @@ public:
   }
 
   // Whether a pressable is still on screen: one that was is gone when its component unmounted.
-  [[nodiscard]] bool shown(const pressable_t *source) const noexcept
+  // Where each popup's own boxes are in a list of boxes, and such a list with that (G117).
+  using ranges_t = std::vector<std::pair<std::size_t, std::size_t>>;
+  struct listed_t
   {
-    for (const auto &item : _items)
-    {
-      if (item.box->events.source == source)
-        return true;
-    }
-    return false;
+    const std::vector<draw_item_t> *items;
+    const ranges_t *popups;
+  };
+
+  [[nodiscard]] bool shown(const pressable_t *source) const
+  {
+    return owner_of(source) != nullptr;
   }
 
   // The first item of the topmost popup `position` is inside, or 0. A popup is a floor: what it
   // covers cannot be seen, so nothing under it is pressed, pointed at or dropped on through it.
   // By the popup's rectangle, not by its pressables, since most of a popup is not one.
-  [[nodiscard]] std::size_t popup_floor(point_t position) const noexcept
+  [[nodiscard]] std::size_t popup_floor(point_t position, const listed_t &listed) const noexcept
   {
-    for (std::size_t popup = _popup_rects.size(); popup-- > 0;)
+    for (std::size_t popup = std::min(_popup_rects.size(), listed.popups->size()); popup-- > 0;)
     {
       if (_popup_rects[popup].contains(position))
-        return _popup_items[popup].first;
+        return (*listed.popups)[popup].first;
     }
     return 0;
   }
 
   // The topmost pressable under the drag that listens for drops.
-  [[nodiscard]] const pressable_t *drop_target_at(point_t position) const noexcept
+  [[nodiscard]] const pressable_t *drop_target_at(point_t position) const
   {
-    const std::size_t floor = popup_floor(position);
-    for (std::size_t i = _items.size(); i-- > floor;)
+    const auto listed = at(position);
+    const auto &items = *listed.items;
+    const std::size_t floor = popup_floor(position, listed);
+    for (std::size_t i = items.size(); i-- > floor;)
     {
-      const auto &item = _items[i];
+      const auto &item = items[i];
       const auto *source = item.box->events.source;
       if (source && item.rect.contains(position) && static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
         return source;
@@ -1005,7 +1125,7 @@ public:
   void report_drop_formats()
   {
     std::vector<std::string> names;
-    for (const auto &item : _items)
+    for (const auto &item : all())
     {
       const auto *source = item.box->events.source;
       if (!source || source->_drop_formats.empty() || !static_cast<const detail::source_t<drop_event_t> &>(*source).subscribed())
@@ -1169,17 +1289,22 @@ public:
     return _logical;
   }
   // Where the last layout put a mounted component, in layout units; nothing for one it did not
-  // reach: not mounted, far out of sight, or with its corner cut away by a clip.
+  // reach: not mounted, far out of sight, or with its corner cut away by a clip. And nothing while
+  // a frame is being built. It is the list of every box that says it, which this makes if the
+  // frame has not (G117): a slot with nothing to press in it is placed by nothing else.
   [[nodiscard]] std::optional<rect_t> placed(void *component, node_t (*view)(const void *)) const
   {
+    if (_list == list_state_t::none)
+      return std::nullopt;
+    (void)all();
     const auto it = _slots.find(key_t{component, view});
-    if (it == _slots.end() || it->second->placed != _bounds_frame)
+    if (it == _slots.end() || it->second->corner_in != _list_stamp)
       return std::nullopt;
     const auto &slot = *it->second;
-    const int x = int(std::lround(slot.placed_x));
-    const int y = int(std::lround(slot.placed_y));
-    return rect_t{x, y, int(std::lround(slot.placed_x + float(slot.size.width) * slot.placed_scale)) - x,
-                  int(std::lround(slot.placed_y + float(slot.size.height) * slot.placed_scale)) - y};
+    const int x = int(std::lround(slot.corner_x));
+    const int y = int(std::lround(slot.corner_y));
+    return rect_t{x, y, int(std::lround(slot.corner_x + float(slot.size.width) * slot.corner_scale)) - x,
+                  int(std::lround(slot.corner_y + float(slot.size.height) * slot.corner_scale)) - y};
   }
 
   // Take the component `mount` mounts, and everything mounted under it, over from `from`: the
@@ -1218,8 +1343,9 @@ public:
       // The build it last ran in was counted by the other runtime.
       slot->built = 0;
       slot->subtree_dirty = false;
-      slot->laid_out = false;
-      slot->natural_valid = false;
+      unlay(*slot);
+      slot->noted = false;
+      slot->changed.clear();
       slot->holder = false;
       slot->want = {-1, -1};
       slot->entries.clear();
@@ -1250,6 +1376,14 @@ private:
   // that had the keyboard, if it was one of theirs.
   const pressable_t *let_go(const std::vector<slot_t *> &slots)
   {
+    // The boxes as they are now, every one: the tree is not what places them from here on, until
+    // the next frame.
+    if (_list != list_state_t::none)
+    {
+      (void)all();
+      _list = list_state_t::pinned;
+    }
+    _place_all = true;
     const auto leaving = [&](const pressable_t *source)
     {
       const auto *owner = source ? owner_of(source) : nullptr;
@@ -1358,7 +1492,8 @@ public:
   void wheel(const scroll_event_t &event)
   {
     const auto position = to_logical(event.position);
-    for (auto it = _items.rbegin(); it != _items.rend(); ++it)
+    const auto &items = *at(position).items;
+    for (auto it = items.rbegin(); it != items.rend(); ++it)
     {
       const auto *source = it->box->events.source;
       if (!source || !it->rect.contains(position))
@@ -1374,7 +1509,8 @@ public:
   // Back and forward go to the topmost pressable under the pointer with a subscriber, as the wheel does.
   void navigate(point_t position, bool forward, modifier_t modifiers)
   {
-    for (auto it = _items.rbegin(); it != _items.rend(); ++it)
+    const auto &items = *at(position).items;
+    for (auto it = items.rbegin(); it != items.rend(); ++it)
     {
       const auto *source = it->box->events.source;
       if (!source || !it->rect.contains(position))
@@ -1394,11 +1530,13 @@ public:
     _pointer = position;
     _has_pointer = true;
     hover(position);
-    std::size_t floor = popup_floor(position);
+    const auto listed = at(position);
+    const auto &items = *listed.items;
+    std::size_t floor = popup_floor(position, listed);
     bool landed = false;
-    for (std::size_t i = _items.size(); i-- > floor;)
+    for (std::size_t i = items.size(); i-- > floor;)
     {
-      const auto &item = _items[i];
+      const auto &item = items[i];
       const auto *source = item.box->events.source;
       if (!source || !item.rect.contains(position))
         continue;
@@ -1411,7 +1549,7 @@ public:
       if (!landed)
       {
         landed = true;
-        for (const auto &[first, last] : _popup_items)
+        for (const auto &[first, last] : *listed.popups)
         {
           if (i >= first && i < last)
             floor = first;
@@ -1498,15 +1636,15 @@ public:
     if (dragged || held.empty() || !(target_at(position) == held))
       return;
     const auto *item = find(held);
+    // The handler mutates its component, so that component is rebuilt. Copied first, and before
+    // anything hears of the press: the handler may invalidate, and nothing here rebuilds before it
+    // returns, but the copy keeps that true however the handler is written.
+    auto handler = item ? item->box->on_press : std::function<void()>{};
+    auto *slot = item ? item->slot : nullptr;
     if (held.source)
       press(held.source, position);
-    if (item && item->box->on_press)
+    if (handler)
     {
-      // The handler mutates its component, so that component is rebuilt. Copied first: the
-      // handler may invalidate, and nothing here rebuilds before it returns, but the copy keeps
-      // that true however the handler is written.
-      auto handler = item->box->on_press;
-      auto *slot = item->slot;
       handler();
       invalidate(*slot);
     }
@@ -1515,13 +1653,15 @@ public:
   // ---- every mouse button, raw (G78). A press goes to the topmost pressable under the pointer with
   // a mouse subscriber, which then has the pointer until its last button is up: releases and moves
   // go to it wherever the pointer is, as an X11 grab does. Kept inside a popup, as presses are.
-  [[nodiscard]] const pressable_t *mouse_target_at(point_t position) const noexcept
+  [[nodiscard]] const pressable_t *mouse_target_at(point_t position) const
   {
-    std::size_t floor = popup_floor(position);
+    const auto listed = at(position);
+    const auto &items = *listed.items;
+    std::size_t floor = popup_floor(position, listed);
     bool landed = false;
-    for (std::size_t i = _items.size(); i-- > floor;)
+    for (std::size_t i = items.size(); i-- > floor;)
     {
-      const auto &item = _items[i];
+      const auto &item = items[i];
       const auto *source = item.box->events.source;
       if (!source || !item.rect.contains(position))
         continue;
@@ -1530,7 +1670,7 @@ public:
       if (!landed)
       {
         landed = true;
-        for (const auto &[first, last] : _popup_items)
+        for (const auto &[first, last] : *listed.popups)
         {
           if (i >= first && i < last)
             floor = first;
@@ -1629,7 +1769,7 @@ public:
   void move_focus(bool back)
   {
     std::vector<const pressable_t *> order;
-    for (const auto &item : _items)
+    for (const auto &item : all())
     {
       const auto *source = item.box->events.source;
       if (source && source->focusable() && std::find(order.begin(), order.end(), source) == order.end())
@@ -1694,9 +1834,8 @@ public:
     _dirty.clear();
     _orphans.clear();
     _shown.clear();
-    _items.clear();
-    _popup_items.clear();
-    _popup_rects.clear();
+    forget_boxes();
+    _place_all = true;
     _popups.clear();
     _prims.clear();
     _runs.clear();
@@ -1951,14 +2090,22 @@ private:
   }
 
   // The slot changed: it and what mounts it, up to the root, are laid out and drawn again.
+  // Each slot on the way is put in the list of the one that mounts it, so that a slot whose own
+  // view did not run knows which of its children to look at (G117).
   void mark_up(slot_t &slot, slot_t *under)
   {
-    for (auto *above = &slot; above && !above->subtree_dirty; above = above->parent)
+    for (auto *above = &slot; above; above = above->parent)
     {
       mark(*above);
-      // A lazy slot's size is its mount's, and its chunk its own: nothing above it changed.
+      // A lazy slot's size is its mount's, and its chunk its own: nothing above it changed, but
+      // for where the boxes below it are, which mark() has seen to.
       if (above == under)
         break;
+      // From one that is in its parent's list already, the way up has been gone.
+      if (!above->parent || above->noted)
+        break;
+      above->noted = true;
+      above->parent->changed.push_back(above);
     }
   }
 
@@ -1972,6 +2119,7 @@ private:
       if (slot.children[i])
         continue;
       auto *child = take(slot, *slot.mounts[i], ++_takes);
+      slot.stale = true;
       slot.children[i] = child;
       if (child->dirty && !child->lazy && child->built != _builds)
         run_from(*child, under);
@@ -1985,6 +2133,7 @@ private:
   {
     slot.dirty = false;
     slot.remount = false;
+    slot.stale = true;
     ++_stats.views_run;
     slot.output = slot.view(slot.component);
     slot.mounts.clear();
@@ -2219,6 +2368,7 @@ private:
 
   void mark(slot_t &slot)
   {
+    unplace(slot);
     if (slot.subtree_dirty)
       return;
     slot.subtree_dirty = true;
@@ -2230,15 +2380,216 @@ private:
   // or column needs each child's size only once it has been placed.
   // `want` is the size the parent gives it, -1 in a dimension it leaves to the content (G42). A
   // slot laid out for the same want and unchanged below keeps what it has.
+  //
+  // A slot's layout is made of its own output and of what its children answer when it asks them
+  // their size for a want. So a slot whose view did not run, with something changed below it,
+  // keeps its entries if the children on the way to what changed answer everything as they did
+  // (G117): each is asked again what it was asked before, which is the layout it needs anyway. A
+  // column of 100,000 rows with one row changed is that row laid out, and not 100,000 placed.
   void lay_out(slot_t &slot, extent_t want = unconstrained)
   {
-    if (!slot.subtree_dirty && slot.laid_out && slot.want == want)
+    prepare(slot);
+    if (slot.laid_out && slot.want == want)
+    {
+      if (auto *known = answer(slot, want))
+        known->asked = _pass;
       return;
+    }
+    place_all(slot, want);
+  }
+
+  [[nodiscard]] static slot_t::answer_t *answer(slot_t &slot, extent_t want) noexcept
+  {
+    for (std::size_t i = 0; i < slot.answer_count; ++i)
+    {
+      if (slot.answers[i].want == want)
+        return &slot.answers[i];
+    }
+    return nullptr;
+  }
+
+  void note_answer(slot_t &slot, extent_t want, extent_t size)
+  {
+    if (auto *known = answer(slot, want))
+    {
+      known->size = size;
+      known->asked = _pass;
+      return;
+    }
+    std::size_t at = slot.answer_count;
+    if (at < slot.answers.size())
+      ++slot.answer_count;
+    else
+    {
+      // The one asked for longest ago makes room. If a layout of its parent's that still stands
+      // may have asked it, the parent is told when it next looks (same()).
+      at = 0;
+      for (std::size_t i = 1; i < slot.answers.size(); ++i)
+      {
+        if (slot.answers[i].asked < slot.answers[at].asked)
+          at = i;
+      }
+      if (slot.parent && slot.answers[at].asked >= slot.parent->since)
+        slot.lost_in = _pass;
+    }
+    slot.answers[at] = {want, size, _pass};
+  }
+
+  // Once a pass, for a slot that changed or has something below it that did: either its entries
+  // and all it has answered stand, or none of it does and it is laid out when it is next asked.
+  void prepare(slot_t &slot)
+  {
+    if (!slot.subtree_dirty || slot.done_in == _pass)
+      return;
+    slot.done_in = _pass;
+    if (!slot.stale && slot.laid_out && children_same(slot))
+    {
+      if (walk_fault())
+        check_kept(slot);
+      return;
+    }
+    slot.laid_out = false;
+    slot.answer_count = 0;
+    slot.since = _pass;
+  }
+
+  // Whether the children of `slot` that changed, or have something below them that did, answer
+  // as they did. They are laid out on the way, and what the slot adds up of them is brought up
+  // to what they are now.
+  bool children_same(slot_t &slot)
+  {
+    bool redraw = false;
+    for (auto *child : slot.changed)
+    {
+      // One that two views mount is given what the second says, whichever of them ran.
+      if (child->parent != &slot || child->refs != 1)
+        return false;
+      // Laid out from emit, and as large as its mount says (G112).
+      if (child->lazy)
+        continue;
+      const std::size_t prims = child->subtree_prims;
+      const std::uint32_t targets = child->targets;
+      const drawn_t drawn = child->drawn;
+      if (!same(*child))
+        return false;
+      slot.subtree_prims += child->subtree_prims - prims;
+      slot.targets += child->targets - targets;
+      redraw = redraw || !(child->drawn == drawn);
+    }
+    went(slot.changed.size());
+    if (redraw)
+    {
+      slot.drawn = {};
+      _clips.assign(1, no_clip);
+      add_drawn(slot.drawn, slot.entries, 0, slot.entries.size(), _clips, 1.0f / _scale);
+      went(slot.entries.size());
+    }
+    return true;
+  }
+
+  // Whether a child that changed, or has something below it that did, comes to the size it did
+  // for each want its parent's layouts asked it, those of them that still stand. It is left laid
+  // out for the want it was placed with.
+  bool same(slot_t &child)
+  {
+    const slot_t &parent = *child.parent;
+    std::array<slot_t::answer_t, 4> asked;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < child.answer_count; ++i)
+    {
+      if (child.answers[i].asked >= parent.since)
+        asked[count++] = child.answers[i];
+    }
+    const bool lost = child.lost_in != 0 && child.lost_in >= parent.since;
+    const bool had = child.laid_out;
+    const extent_t placed = child.want;
+    prepare(child);
+    // A popup takes no room, whatever its size (G46).
+    if (child.popup)
+    {
+      lay_out(child);
+      return true;
+    }
+    // Its own view did not run and nothing below it sizes otherwise: all it ever answered stands.
+    if (child.laid_out)
+      return true;
+    if (!had || lost)
+      return false;
+    const slot_t::answer_t *last = nullptr;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      if (asked[i].want == placed)
+        last = &asked[i];
+    }
+    if (!last)
+      return false;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      if (&asked[i] == last)
+        continue;
+      place_all(child, asked[i].want);
+      if (child.size != asked[i].size)
+        return false;
+    }
+    place_all(child, placed);
+    return child.size == last->size;
+  }
+
+  // For tests (set_walk_check): a slot that kept its entries has the ones it would be given if it
+  // were laid out from nothing.
+  void check_kept(slot_t &slot)
+  {
+    const uncounted_t uncounted{_went};
+    std::vector<entry_t> kept = std::move(slot.entries);
+    const extent_t size = slot.size;
+    const std::size_t prims = slot.subtree_prims;
+    const std::uint32_t targets = slot.targets;
+    const drawn_t drawn = slot.drawn;
+    // Laying it out says that it was: none of that is so, of a slot that kept what it had.
+    const bool remade = slot.remade;
+    const bool relaid = slot.relaid;
+    const auto answers = slot.answers;
+    const auto answer_count = slot.answer_count;
+    const auto lost_in = slot.lost_in;
+    std::vector<slot_t *> changed = slot.changed;
+    slot.entries = {};
+    place_all(slot, slot.want);
+    bool ok = size == slot.size && prims == slot.subtree_prims && targets == slot.targets && drawn == slot.drawn && kept.size() == slot.entries.size();
+    for (std::size_t i = 0; ok && i < kept.size(); ++i)
+    {
+      const auto &a = kept[i];
+      const auto &b = slot.entries[i];
+      ok = std::memcmp(&a.prim, &b.prim, sizeof(prim_t)) == 0 && a.child == b.child && a.box == b.box && a.texture == b.texture && a.x == b.x && a.y == b.y && a.ordinal == b.ordinal && a.clip == b.clip;
+    }
+    slot.remade = remade;
+    slot.relaid = relaid;
+    slot.answers = answers;
+    slot.answer_count = answer_count;
+    slot.lost_in = lost_in;
+    slot.changed = std::move(changed);
+    if (!ok)
+    {
+      char text[160];
+      std::snprintf(text, sizeof text, "frame %llu, component %p: it kept a layout that is not the one it would be given", static_cast<unsigned long long>(_frame), slot.component);
+      walk_fault()(text);
+    }
+  }
+
+  // Lay a slot out from its output, for `want`.
+  void place_all(slot_t &slot, extent_t want)
+  {
     mark(slot);
+    slot.done_in = _pass;
+    // What changed below it is looked at as it is placed.
+    slot.changed.clear();
+    slot.stale = false;
+    slot.remade = true;
+    slot.relaid = true;
     slot.entries.clear();
     slot.subtree_prims = 0;
     int ordinal = 0;
     slot.size = place(slot, slot.output, 0, 0, ordinal, want).size;
+    went(slot.entries.size());
     // A lazy slot is as large as its mount said, whatever its view put in it (G112).
     if (slot.lazy)
       slot.size = slot.lazy_size;
@@ -2254,18 +2605,14 @@ private:
       // A lazy child counts as one whatever it holds: it is laid out after its parent, from emit,
       // and what it holds then must not be skipped for a count taken before.
       if (entry.child)
-        slot.targets += entry.child->lazy ? std::max<std::size_t>(entry.child->targets, 1) : entry.child->targets;
-      else if (entry.box && (entry.box->events.source || entry.box->on_press))
+        slot.targets += entry.child->lazy ? std::max<std::uint32_t>(entry.child->targets, 1) : entry.child->targets;
+      else if (entry.target)
         ++slot.targets;
     }
     slot.drawn = {};
     _clips.assign(1, no_clip);
     add_drawn(slot.drawn, slot.entries, 0, slot.entries.size(), _clips, 1.0f / _scale);
-    if (want == unconstrained)
-    {
-      slot.natural = slot.size;
-      slot.natural_valid = true;
-    }
+    note_answer(slot, want, slot.size);
   }
 
   static constexpr extent_t unconstrained{-1, -1};
@@ -2320,8 +2667,21 @@ private:
   {
     if (const auto *mount = std::get_if<mount_t>(&node))
     {
-      if (auto *child = existing(*mount); child && child->natural_valid && !child->subtree_dirty)
-        return {scaled(child->natural, child->scale)};
+      if (auto *child = existing(*mount))
+      {
+        // One that changed answers too, if what changed leaves its sizes as they were. Not a popup
+        // or a lazy child, which are not placed by their size.
+        if (child->subtree_dirty && !child->popup && !child->lazy)
+          prepare(*child);
+        if (!child->subtree_dirty || (child->done_in == _pass && !child->popup && !child->lazy))
+        {
+          if (auto *known = answer(*child, unconstrained))
+          {
+            known->asked = _pass;
+            return {scaled(known->size, child->scale)};
+          }
+        }
+      }
     }
     if (auto it = _measured.find(&node); it != _measured.end())
       return it->second;
@@ -2427,6 +2787,7 @@ private:
         entry.child = child;
         entry.x = x;
         entry.y = y;
+        child->entry_at = std::uint32_t(slot.entries.size());
         slot.entries.push_back(entry);
         slot.subtree_prims += child->subtree_prims;
         return {};
@@ -2440,6 +2801,7 @@ private:
         entry.child = child;
         entry.x = x;
         entry.y = y;
+        child->entry_at = std::uint32_t(slot.entries.size());
         slot.entries.push_back(entry);
         return {scaled(child->lazy_size, s)};
       }
@@ -2449,6 +2811,7 @@ private:
       entry.child = child;
       entry.x = x;
       entry.y = y;
+      child->entry_at = std::uint32_t(slot.entries.size());
       slot.entries.push_back(entry);
       slot.subtree_prims += child->subtree_prims;
       // A component's baseline is not kept between frames, so a mounted child has none.
@@ -2533,6 +2896,7 @@ private:
     auto &entry = slot.entries[index];
     entry.prim = box_prim(box, x, y, size);
     entry.box = &box;
+    entry.target = box.events.source || box.on_press;
     entry.x = x;
     entry.y = y;
     entry.ordinal = box_ordinal;
@@ -2887,6 +3251,12 @@ private:
         to.popups = to.popups || below.popups;
         if (below.lazy[2] >= below.lazy[0])
           join(to.lazy, here(below.lazy));
+        if (below.press[2] >= below.press[0])
+        {
+          const clip_rect_t press = intersect(clips.back(), here(below.press));
+          if (!empty(press))
+            join(to.press, press);
+        }
         if (below.ink.none())
           continue;
         ink_t ink = below.ink.in(entry.x, entry.y, s);
@@ -2895,6 +3265,12 @@ private:
         continue;
       }
       const prim_t &prim = entry.prim;
+      if (entry.target)
+      {
+        const clip_rect_t press = intersect(clips.back(), {entry.x, entry.y, entry.x + prim.width, entry.y + prim.height});
+        if (!empty(press))
+          join(to.press, press);
+      }
       switch (prim.kind)
       {
       case prim_kind_t::coverage:
@@ -2982,16 +3358,30 @@ private:
   }
 
   // Bring a holder's pages up to its entries: which entries each is made from, whether each is
-  // still what its entries flatten to, and what each draws on. Every entry of the holder is looked
-  // at once, and nothing below them: a child that did not change added what it added before, and
-  // draws on what it drew on. A page that is no longer what it was is flattened when it is next
-  // drawn (flatten_page), so what changes out of view costs this and no more.
+  // still what its entries flatten to, and what each draws on. Nothing below the entries is looked
+  // at: a child that did not change added what it added before, and draws on what it drew on. A
+  // page that is no longer what it was is flattened when it is next drawn (flatten_page), so what
+  // changes out of view costs this and no more.
+  //
+  // A holder that kept its entries (G117) is looked at where a child of it changed, in the pages
+  // those children are in, and nowhere else. Any other has every entry looked at once.
   void refresh(slot_t &holder)
   {
-    auto &chunk = holder.chunk;
     const std::size_t target = std::max<std::size_t>(_config.chunk_page, 1);
     const std::size_t threshold = std::max<std::size_t>(_config.chunk_threshold, 1);
-    const float pixel = 1.0f / _scale;
+    if (holder.chunk.valid && !holder.remade && refresh_changed(holder, target, threshold))
+    {
+      if (walk_fault())
+        check_refreshed(holder, target, threshold);
+      return;
+    }
+    refresh_all(holder, target, threshold);
+  }
+
+  void refresh_all(slot_t &holder, std::size_t target, std::size_t threshold)
+  {
+    auto &chunk = holder.chunk;
+    holder.remade = false;
     for (int pass = 0; pass < 2; ++pass)
     {
       if (chunk.cut_for != holder.entries.size())
@@ -3001,86 +3391,12 @@ private:
       bool again = false;
       for (auto &page : chunk.pages)
       {
-        bool same = chunk.valid && page.valid && page.clips == _clips;
-        if (page.clips != _clips)
-          page.clips = _clips;
-        // What it draws on is what it was for as long as the page is, unless a child with a chunk
-        // of its own changed: that one is a place in the page whatever it has come to draw.
-        bool redraw = !same;
-        std::size_t filled = 0;
-        std::size_t prim = 0;
-        std::size_t texture = 0;
-        std::size_t part = 0;
-        std::size_t open = 0;
-        for (std::size_t i = page.first; i < page.last; ++i)
-        {
-          const auto &entry = holder.entries[i];
-          if (i + ahead < page.last)
-            fetch_ahead(holder.entries[i + ahead].child);
-          if (entry.clip != 0)
-          {
-            const clip_rect_t rect{entry.prim.x, entry.prim.y, entry.prim.x + entry.prim.width, entry.prim.y + entry.prim.height};
-            if (same && part < page.parts.size())
-            {
-              const auto &was = page.parts[part++];
-              same = was.clip == entry.clip && (entry.clip < 0 || (open < page.opened.size() && page.opened[open++] == rect));
-            }
-            else
-              same = false;
-            // The clips are followed here as add_drawn follows them, for the page after this one.
-            if (entry.clip > 0)
-              _clips.push_back(intersect(_clips.back(), rect));
-            else if (_clips.size() > 1)
-              _clips.pop_back();
-            continue;
-          }
-          if (entry.child)
-          {
-            auto &child = *entry.child;
-            const bool held = decide_holder(child);
-            filled += held ? 1 : std::max<std::size_t>(child.subtree_prims, 1);
-            // Whether it holds a chunk or not: one that does not may have one below it that does.
-            if (child.subtree_dirty)
-            {
-              page.stale = _emits;
-              redraw = true;
-            }
-            if (same && part < page.parts.size())
-            {
-              const auto &was = page.parts[part++];
-              // One that holds its own chunk is a place in this one, whatever changed in it.
-              same = was.clip == 0 && was.child == &child && was.x == entry.x && was.y == entry.y && was.holder == held && (held || !child.subtree_dirty) && was.scale == child.scale && was.popup == child.popup &&
-                     was.lazy_size == (child.lazy ? child.lazy_size : extent_t{-1, -1});
-              prim += was.prims;
-              texture += was.textures;
-            }
-            else
-              same = false;
-            continue;
-          }
-          ++filled;
-          same = same && prim < page.prims.size() && std::memcmp(&entry.prim, &page.prims[prim], sizeof(prim_t)) == 0 && (!entry.texture || (texture < page.textures.size() && entry.texture->texture == page.textures[texture]));
-          ++prim;
-          texture += entry.texture ? 1 : 0;
-        }
-        page.valid = same && prim == page.prims.size() && part == page.parts.size();
-        if (!page.valid || redraw)
-        {
-          // The one page of a chunk is all of its slot's entries, and layout found what those
-          // draw on.
-          if (chunk.pages.size() == 1)
-            page.drawn = holder.drawn;
-          else
-          {
-            _clips_again = page.clips;
-            page.drawn = {};
-            add_drawn(page.drawn, holder.entries, page.first, page.last, _clips_again, pixel);
-          }
-        }
-        all += filled;
+        compare_page(holder, page, chunk.valid && page.clips == _clips);
+        all += page.filled;
         // A page whose children grew is too much to flatten for one change.
-        again = again || filled > 2 * target + threshold;
+        again = again || page.filled > 2 * target + threshold;
       }
+      chunk.all = all;
       // And pages that shrank are more runs than there need be.
       again = again || chunk.pages.size() > 2 * (all / target + 1);
       if (!again)
@@ -3088,6 +3404,173 @@ private:
       chunk.cut_for = std::size_t(-1);
     }
     chunk.valid = true;
+  }
+
+  // The pages with a child that changed in them, for a holder whose entries are the ones its pages
+  // were last brought up to. False if that is not all there is to do: a child whose entry is not
+  // where it says, or pages that have to be cut again.
+  bool refresh_changed(slot_t &holder, std::size_t target, std::size_t threshold)
+  {
+    auto &chunk = holder.chunk;
+    if (chunk.cut_for != holder.entries.size())
+      return false;
+    for (const auto *child : holder.changed)
+    {
+      if (child->entry_at >= holder.entries.size() || holder.entries[child->entry_at].child != child)
+        return false;
+    }
+    went(holder.changed.size());
+    for (const auto *child : holder.changed)
+    {
+      // The last page that begins at or before the child's entry.
+      const auto next = std::upper_bound(chunk.pages.begin(), chunk.pages.end(), child->entry_at, [](std::uint32_t at, const page_t &page) { return at < page.first; });
+      if (next == chunk.pages.begin())
+        return false;
+      auto &page = *(next - 1);
+      if (child->entry_at >= page.last)
+        return false;
+      if (page.compared == _emits)
+        continue;
+      const std::size_t before = page.filled;
+      _clips = page.clips;
+      compare_page(holder, page, true);
+      chunk.all += page.filled - before;
+      if (page.filled > 2 * target + threshold)
+        return false;
+    }
+    return chunk.pages.size() <= 2 * (chunk.all / target + 1);
+  }
+
+  // For tests (set_walk_check): the pages a holder did not look at are what looking at every one
+  // of them makes them.
+  void check_refreshed(slot_t &holder, std::size_t target, std::size_t threshold)
+  {
+    const uncounted_t uncounted{_went};
+    auto &chunk = holder.chunk;
+    struct seen_t
+    {
+      std::uint32_t first;
+      std::uint32_t last;
+      bool valid;
+      std::uint64_t stale;
+      drawn_t drawn;
+      std::size_t filled;
+      std::vector<clip_rect_t> clips;
+    };
+    std::vector<seen_t> before;
+    for (const auto &page : chunk.pages)
+      before.push_back({page.first, page.last, page.valid, page.stale, page.drawn, page.filled, page.clips});
+    const std::size_t all = chunk.all;
+    refresh_all(holder, target, threshold);
+    bool ok = before.size() == chunk.pages.size() && all == chunk.all;
+    for (std::size_t i = 0; ok && i < before.size(); ++i)
+    {
+      const auto &was = before[i];
+      const auto &page = chunk.pages[i];
+      ok = was.first == page.first && was.last == page.last && was.valid == page.valid && was.stale == page.stale && was.drawn == page.drawn && was.filled == page.filled && was.clips == page.clips;
+    }
+    if (!ok)
+    {
+      char text[160];
+      std::snprintf(text, sizeof text, "frame %llu, component %p: its pages were not brought up to its entries", static_cast<unsigned long long>(_frame), holder.component);
+      walk_fault()(text);
+    }
+  }
+
+  // One page against the entries it is made from. `_clips` is the clips open where it begins, and
+  // is followed to where it ends. `trusted` is whether the page can be what it was at all.
+  void compare_page(slot_t &holder, page_t &page, bool trusted)
+  {
+    auto &chunk = holder.chunk;
+    const float pixel = 1.0f / _scale;
+    went(page.last - page.first);
+    bool same = trusted && page.valid;
+    if (page.clips != _clips)
+      page.clips = _clips;
+    // What it draws on is what it was for as long as the page is, unless a child with a chunk
+    // of its own changed: that one is a place in the page whatever it has come to draw.
+    bool redraw = !same;
+    std::size_t filled = 0;
+    std::size_t prim = 0;
+    std::size_t texture = 0;
+    std::size_t part = 0;
+    std::size_t open = 0;
+    std::size_t aimed = 0;
+    for (std::size_t i = page.first; i < page.last; ++i)
+    {
+      const auto &entry = holder.entries[i];
+      if (i + ahead < page.last)
+        fetch_ahead(holder.entries[i + ahead].child);
+      if (entry.clip != 0)
+      {
+        const clip_rect_t rect{entry.prim.x, entry.prim.y, entry.prim.x + entry.prim.width, entry.prim.y + entry.prim.height};
+        if (same && part < page.parts.size())
+        {
+          const auto &was = page.parts[part++];
+          same = was.clip == entry.clip && (entry.clip < 0 || (open < page.opened.size() && page.opened[open++] == rect));
+        }
+        else
+          same = false;
+        // The clips are followed here as add_drawn follows them, for the page after this one.
+        if (entry.clip > 0)
+          _clips.push_back(intersect(_clips.back(), rect));
+        else if (_clips.size() > 1)
+          _clips.pop_back();
+        continue;
+      }
+      if (entry.child)
+      {
+        auto &child = *entry.child;
+        const bool held = decide_holder(child);
+        filled += held ? 1 : std::max<std::size_t>(child.subtree_prims, 1);
+        // Whether it holds a chunk or not: one that does not may have one below it that does.
+        if (child.subtree_dirty)
+        {
+          page.stale = _emits;
+          redraw = true;
+        }
+        if (same && part < page.parts.size())
+        {
+          const auto &was = page.parts[part++];
+          // One that holds its own chunk is a place in this one, whatever changed in it.
+          same = was.clip == 0 && was.child == &child && was.x == entry.x && was.y == entry.y && was.holder == held && (held || !child.subtree_dirty) && was.scale == child.scale && was.popup == child.popup &&
+                 was.lazy_size == (child.lazy ? child.lazy_size : extent_t{-1, -1});
+          prim += was.prims;
+          texture += was.textures;
+        }
+        else
+          same = false;
+        continue;
+      }
+      ++filled;
+      same = same && prim < page.prims.size() && std::memcmp(&entry.prim, &page.prims[prim], sizeof(prim_t)) == 0 && (!entry.texture || (texture < page.textures.size() && entry.texture->texture == page.textures[texture]));
+      // And aimed at as it was: a box may come to take presses with nothing of how it is drawn
+      // changed.
+      if (same)
+      {
+        const bool was = aimed < page.aimed.size() && page.aimed[aimed] == prim;
+        same = was == entry.target;
+        aimed += was ? 1 : 0;
+      }
+      ++prim;
+      texture += entry.texture ? 1 : 0;
+    }
+    page.valid = same && prim == page.prims.size() && part == page.parts.size() && aimed == page.aimed.size();
+    if (!page.valid || redraw)
+    {
+      // The one page of a chunk is all of its slot's entries, and layout found what those
+      // draw on.
+      if (chunk.pages.size() == 1)
+        page.drawn = holder.drawn;
+      else
+      {
+        _clips_again = page.clips;
+        page.drawn = {};
+        add_drawn(page.drawn, holder.entries, page.first, page.last, _clips_again, pixel);
+      }
+    }
+    page.filled = filled;
+    page.compared = _emits;
   }
 
   // Flatten a page's entries: the prims of the holder's own and of the children that hold no chunk
@@ -3098,11 +3581,13 @@ private:
     auto &prims = _flat_prims;
     auto &segments = _flat_segments;
     auto &textures = _flat_textures;
+    went(page.last - page.first);
     prims.clear();
     segments.clear();
     textures.clear();
     page.parts.clear();
     page.opened.clear();
+    page.aimed.clear();
     std::uint32_t begin = 0;
     std::vector<clip_rect_t> clips = page.clips;
     auto close_run = [&]
@@ -3135,6 +3620,8 @@ private:
         if (!entry.child)
         {
           prim_t prim = entry.prim;
+          if (top && entry.target)
+            page.aimed.push_back(std::uint32_t(prims.size()));
           // Not by nothing: that would make a zero of a negative zero, and the prim another.
           if (dx != 0 || dy != 0)
             move_prim(prim, dx, dy);
@@ -3253,6 +3740,7 @@ private:
     // view may no longer show that texture (G107).
     for (auto &page : slot.chunk.pages)
       page.textures.clear();
+    went(slot.entries.size());
     for (const auto &entry : slot.entries)
     {
       if (entry.child && entry.child->subtree_dirty)
@@ -3276,6 +3764,7 @@ private:
     {
       return lazy[2] >= lazy[0] && !empty(screen) && !empty(intersect({lx + lazy[0] * ls, ly + lazy[1] * ls, lx + lazy[2] * ls, ly + lazy[3] * ls}, around));
     };
+    went(holder.chunk.pages.size());
     for (auto &page : holder.chunk.pages)
     {
       const bool drawn = !empty(screen) && !empty(intersect(page.drawn.ink.placed(x, y, s), screen));
@@ -3287,6 +3776,7 @@ private:
         // show (G107).
         if (page.stale == _emits)
         {
+          went(page.last - page.first);
           for (std::size_t i = page.first; i < page.last; ++i)
           {
             auto *child = holder.entries[i].child;
@@ -3300,6 +3790,7 @@ private:
       }
       if (!page.valid)
         flatten_page(holder, page);
+      went(page.segments.size());
       for (const auto &segment : page.segments)
       {
         clip_rect_t cut = clip;
@@ -3474,8 +3965,9 @@ private:
     slot.targets = 0;
     slot.subtree_prims = 0;
     slot.shown = false;
-    slot.laid_out = false;
-    slot.natural_valid = false;
+    unlay(slot);
+    // It shows nothing, and is told of above when it next does.
+    slot.unplaced = false;
   }
 
   // After emit: every lazy slot that is shown and that emit did not find in view or near this
@@ -3483,11 +3975,19 @@ private:
   // go of what it has.
   void sweep_lazy()
   {
+    // Whether any lazy child that is shown has something to press outside the box it stated, or a
+    // lazy child of its own there: what is above it knows only the box (drawn_t::press).
+    _press_overflow = false;
+    went(_shown.size());
+    const auto outside = [](const clip_rect_t &r, extent_t size) { return r[2] >= r[0] && r[3] >= r[1] && (r[0] < 0 || r[1] < 0 || r[2] > float(size.width) || r[3] > float(size.height)); };
     std::erase_if(_shown,
                   [&](slot_t *slot)
                   {
                     if (slot->shown && slot->seen == _frame)
+                    {
+                      _press_overflow = _press_overflow || outside(slot->drawn.press, slot->lazy_size) || outside(slot->drawn.lazy, slot->lazy_size);
                       return false;
+                    }
                     if (slot->shown)
                       drop(*slot);
                     slot->listed = false;
@@ -3495,24 +3995,118 @@ private:
                   });
   }
 
-  // The hit-test list, from the entries as they stand: no view runs for it. A box is cut to the clips
-  // around it, and one cut away entirely cannot be hit.
-  void collect_items(slot_t &slot, float x, float y, float s, clip_rect_t clip = no_clip)
+  // ---- what is where on screen (G117). Three things are asked of the boxes that layout placed:
+  // which of them is under the pointer, at every event of it and once a frame; where each
+  // pressable's box is, for whoever asks it (bounds(), G50); and, seldom, every box there is, for
+  // the order Tab goes in and for on_layout. The list of every box was made each frame for all
+  // three, at a walk of every slot in the window. Now the first is a descent to the point, the
+  // second a walk of what moved or changed, and the list is made when something asks for it.
+
+  // The box of an entry in the window, drawn at (x, y), `s` times its size and cut to `clip`:
+  // `rect` as cut, `whole` as laid out. False for one that is cut away.
+  [[nodiscard]] static bool box_at(const entry_t &entry, float x, float y, float s, const clip_rect_t &clip, rect_t &rect, rect_t &whole) noexcept
+  {
+    const clip_rect_t full{x + entry.x * s, y + entry.y * s, x + (entry.x + entry.prim.width) * s, y + (entry.y + entry.prim.height) * s};
+    const clip_rect_t edges = intersect(clip, full);
+    if (empty(edges))
+      return false;
+    const int left = round_away(edges[0]);
+    const int top = round_away(edges[1]);
+    rect = {left, top, round_away(edges[2]) - left, round_away(edges[3]) - top};
+    const int whole_left = round_away(full[0]);
+    const int whole_top = round_away(full[1]);
+    whole = {whole_left, whole_top, round_away(full[2]) - whole_left, round_away(full[3]) - whole_top};
+    return true;
+  }
+
+  // Whether what a press can be aimed at in a subtree, or in a page of one, can be at `at`: drawn
+  // at (x, y), `s` times its size. A unit wider than the boxes are, as each is rounded to whole
+  // units where it is in the window.
+  [[nodiscard]] static bool may_hold(const drawn_t &drawn, float x, float y, float s, const point_t &at) noexcept
+  {
+    const auto in = [&](const clip_rect_t &r)
+    {
+      return r[2] >= r[0] && r[3] >= r[1] && at.x >= double(x + r[0] * s) - 1 && at.x <= double(x + r[2] * s) + 1 && at.y >= double(y + r[1] * s) - 1 && at.y <= double(y + r[3] * s) + 1;
+    };
+    return in(drawn.press) || in(drawn.lazy);
+  }
+
+  // Whether a holder's pages say what its entries are now: brought up to them, and to what they
+  // are aimed at, at the emit that last drew it.
+  [[nodiscard]] static bool paged(const slot_t &slot) noexcept
+  {
+    return slot.holder && slot.chunk.valid && !slot.remade && slot.chunk.cut_for == slot.entries.size() && slot.chunk.pages.size() > 1;
+  }
+
+  // The boxes of the tree as it stands, in the order they are drawn, each cut to the clips around
+  // it; one cut away entirely cannot be hit. No view runs for it. With `at`, only those a press can
+  // be aimed at that hold the point; and with `descend`, without a look at what cannot hold it: a
+  // page of a holder, by what the page's entries are aimed at, and a child by what it is.
+  void list(const point_t *at, bool descend, std::vector<draw_item_t> &items, ranges_t &popups) const
+  {
+    items.clear();
+    popups.clear();
+    if (!_root)
+      return;
+    list_slot(*_root, 0, 0, 1, no_clip, at, descend, items);
+    for (const auto &popup : _popups)
+    {
+      // Under the popup and over everything else: the whole window, reporting to its dismiss.
+      const rect_t window{0, 0, _logical.width, _logical.height};
+      if (popup.slot->dismiss && (!at || window.contains(*at)))
+        items.push_back(draw_item_t{window, {}, &popup.backdrop, popup.slot, -1, window});
+      const auto first = items.size();
+      list_slot(*popup.slot, popup.x, popup.y, popup.s, no_clip, at, descend, items);
+      popups.emplace_back(first, items.size());
+    }
+  }
+
+  void list_slot(slot_t &slot, float x, float y, float s, const clip_rect_t &clip, const point_t *at, bool descend, std::vector<draw_item_t> &items) const
   {
     // Only what a press can be aimed at, unless someone asked for every box.
-    const bool every_box = bool(_config.on_layout);
-    if (x >= clip[0] && y >= clip[1] && x <= clip[2] && y <= clip[3])
+    const bool every_box = !at && bool(_config.on_layout);
+    // Where its corner is, for what asks where a component was put (placed()): the list of every
+    // box is the one walk that comes to every slot the window shows.
+    if (&items == &_items && x >= clip[0] && y >= clip[1] && x <= clip[2] && y <= clip[3])
     {
-      slot.placed = _bounds_frame;
-      slot.placed_x = x;
-      slot.placed_y = y;
-      slot.placed_scale = s;
+      slot.corner_in = _list_stamp;
+      slot.corner_x = x;
+      slot.corner_y = y;
+      slot.corner_scale = s;
     }
     if (!every_box && slot.targets == 0)
       return;
     std::vector<clip_rect_t> clips;
-    for (const auto &entry : slot.entries)
+    if (!descend || !paged(slot))
     {
+      list_entries(slot, 0, slot.entries.size(), x, y, s, clip, clips, at, descend, every_box, items);
+      return;
+    }
+    went(slot.chunk.pages.size());
+    for (const auto &page : slot.chunk.pages)
+    {
+      if (!may_hold(page.drawn, x, y, s, *at))
+        continue;
+      // The clips open where the page begins, as they are in the window: what going through the
+      // entries before it would have come to.
+      clips.clear();
+      clip_rect_t open = clip;
+      for (std::size_t i = 1; i < page.clips.size(); ++i)
+      {
+        clips.push_back(open);
+        const auto &inner = page.clips[i];
+        open = intersect(clip, {x + inner[0] * s, y + inner[1] * s, x + inner[2] * s, y + inner[3] * s});
+      }
+      list_entries(slot, page.first, page.last, x, y, s, open, clips, at, descend, every_box, items);
+    }
+  }
+
+  void list_entries(slot_t &slot, std::size_t first, std::size_t last, float x, float y, float s, clip_rect_t clip, std::vector<clip_rect_t> &clips, const point_t *at, bool descend, bool every_box, std::vector<draw_item_t> &items) const
+  {
+    went(last - first);
+    for (std::size_t i = first; i < last; ++i)
+    {
+      const auto &entry = slot.entries[i];
       if (entry.clip > 0)
       {
         clips.push_back(clip);
@@ -3530,67 +4124,484 @@ private:
       }
       if (entry.child)
       {
-        if (entry.child->popup)
+        auto &child = *entry.child;
+        if (child.popup)
           continue;
-        const float cs = s * entry.child->scale;
-        if (!empty(clip) && box_in_window(*entry.child, x + entry.x * s, y + entry.y * s, cs))
-          collect_items(*entry.child, x + entry.x * s, y + entry.y * s, cs, clip);
+        const float cx = x + entry.x * s;
+        const float cy = y + entry.y * s;
+        const float cs = s * child.scale;
+        if (empty(clip) || !box_in_window(child, cx, cy, cs))
+          continue;
+        if (descend && !may_hold(child.drawn, cx, cy, cs, *at))
+          continue;
+        list_slot(child, cx, cy, cs, clip, at, descend, items);
         continue;
       }
-      if (!entry.box || (!every_box && !entry.box->events.source && !entry.box->on_press))
+      if (!entry.box || (!every_box && !entry.target))
         continue;
-      const auto &box = *entry.box;
-      const clip_rect_t full{x + entry.x * s, y + entry.y * s, x + (entry.x + entry.prim.width) * s, y + (entry.y + entry.prim.height) * s};
-      const clip_rect_t edges = intersect(clip, full);
-      if (empty(edges))
+      rect_t rect;
+      rect_t whole;
+      if (!box_at(entry, x, y, s, clip, rect, whole))
         continue;
-      const int left = int(std::lround(edges[0]));
-      const int top = int(std::lround(edges[1]));
-      const rect_t rect{left, top, int(std::lround(edges[2])) - left, int(std::lround(edges[3])) - top};
-      const int whole_left = int(std::lround(full[0]));
-      const int whole_top = int(std::lround(full[1]));
-      const rect_t whole{whole_left, whole_top, int(std::lround(full[2])) - whole_left, int(std::lround(full[3])) - whole_top};
-      _items.push_back(draw_item_t{rect, box.color, &box, &slot, entry.ordinal, whole});
+      if (at && !rect.contains(*at))
+        continue;
+      items.push_back(draw_item_t{rect, entry.box->color, entry.box, &slot, entry.ordinal, whole});
+    }
+  }
+
+  // Every box, for what asks for them all: made the first time something does after a frame.
+  [[nodiscard]] const std::vector<draw_item_t> &all() const
+  {
+    if (_list == list_state_t::ready)
+    {
+      // Counted across every runtime: a slot that came over from another window's runtime (G111)
+      // carries that one's stamp, which must not pass for this list's.
+      static std::uint64_t lists = 0;
+      _list_stamp = ++lists;
+      list(nullptr, false, _items, _popup_items);
+      _list = list_state_t::whole;
+    }
+    return _items;
+  }
+
+  // What a press at `position` can be aimed at, and where each popup's own boxes are among that.
+  // By descent, unless the list of every box is all there is to go by: the tree has changed under
+  // it (let_go), or a lazy child has something to press outside the box it stated, which nothing
+  // above it knows of.
+  [[nodiscard]] listed_t at(point_t position) const
+  {
+    if (_list == list_state_t::none || _list == list_state_t::pinned || _press_overflow)
+      return {&all(), &_popup_items};
+    if (!_under_valid || !(_under_at == position))
+    {
+      list(&position, true, _under, _under_popups);
+      _under_at = position;
+      _under_valid = true;
+      if (walk_fault())
+        check_under(position);
+    }
+    return {&_under, &_under_popups};
+  }
+
+  void fault(const char *what, const void *component) const
+  {
+    char text[200];
+    std::snprintf(text, sizeof text, "frame %llu, component %p: %s", static_cast<unsigned long long>(_frame), component, what);
+    walk_fault()(text);
+  }
+
+  [[nodiscard]] static bool same_item(const draw_item_t &a, const draw_item_t &b) noexcept
+  {
+    return a.rect == b.rect && a.box == b.box && a.slot == b.slot && a.ordinal == b.ordinal && a.whole == b.whole;
+  }
+
+  // For tests (set_walk_check): the descent found what going through every box finds.
+  void check_under(point_t position) const
+  {
+    const uncounted_t uncounted{_went};
+    std::vector<draw_item_t> items;
+    ranges_t popups;
+    list(&position, false, items, popups);
+    bool ok = items.size() == _under.size() && popups == _under_popups;
+    for (std::size_t i = 0; ok && i < items.size(); ++i)
+      ok = same_item(items[i], _under[i]);
+    if (!ok)
+      fault("what is under the pointer is not what the list of every box has there", _root ? _root->component : nullptr);
+  }
+
+  // ---- where each pressable's box is. A slot's boxes are where they were if it is drawn where it
+  // was, cut as it was, and nothing in it or below it changed: such a subtree is passed over.
+
+  [[nodiscard]] static std::uint64_t next_listing() noexcept
+  {
+    // Counted across every runtime, so that no two slots ever have the same.
+    static std::uint64_t last = 0;
+    return ++last;
+  }
+
+  // Where its boxes are is looked at again, and so, for that, is each slot above it, which is
+  // told which of its children to look at. Up to the root: a lazy slot's size is its mount's
+  // whatever it holds, but where its pressables are is what it holds. It stops where the way up
+  // has been gone already, which is where a slot and the one that mounts it both know.
+  static void unplace(slot_t &slot)
+  {
+    for (auto *above = &slot; above; above = above->parent)
+    {
+      auto *parent = above->parent;
+      if (above->unplaced && (!parent || parent->unplaced))
+        break;
+      above->unplaced = true;
+      if (parent)
+      {
+        parent->below.emplace_back(above, above->entry_at);
+        parent->told = true;
+      }
+    }
+  }
+
+  // The clip around the entry at `index` of a slot drawn at (x, y), `s` times its size, inside
+  // `around`: what going through the entries before it comes to. From the page it is in, where
+  // the slot's pages say what its entries are.
+  [[nodiscard]] clip_rect_t clip_at(const slot_t &slot, std::size_t index, float x, float y, float s, const clip_rect_t &around) const
+  {
+    std::size_t first = 0;
+    clip_rect_t clip = around;
+    std::vector<clip_rect_t> clips;
+    if (paged(slot))
+    {
+      const auto &pages = slot.chunk.pages;
+      const auto next = std::upper_bound(pages.begin(), pages.end(), index, [](std::size_t at, const page_t &page) { return at < page.first; });
+      if (next != pages.begin())
+      {
+        const auto &page = *(next - 1);
+        first = page.first;
+        for (std::size_t i = 1; i < page.clips.size(); ++i)
+        {
+          clips.push_back(clip);
+          const auto &inner = page.clips[i];
+          clip = intersect(around, {x + inner[0] * s, y + inner[1] * s, x + inner[2] * s, y + inner[3] * s});
+        }
+      }
+    }
+    went(index - first);
+    for (std::size_t i = first; i < index; ++i)
+    {
+      const auto &entry = slot.entries[i];
+      if (entry.clip > 0)
+      {
+        clips.push_back(clip);
+        clip = intersect(clip, {x + entry.prim.x * s, y + entry.prim.y * s, x + (entry.prim.x + entry.prim.width) * s, y + (entry.prim.y + entry.prim.height) * s});
+      }
+      else if (entry.clip < 0 && !clips.empty())
+      {
+        clip = clips.back();
+        clips.pop_back();
+      }
+    }
+    return clip;
+  }
+
+  // A child of a slot that is being gone through, drawn at (x, y), `s` times its size and cut to
+  // `clip`: its boxes are placed if it is in the window, and it shows nothing if it is not.
+  void place_child(slot_t &child, float x, float y, float s, const clip_rect_t &clip, bool every, bool rescaled, bool back)
+  {
+    if (!empty(clip) && box_in_window(child, x, y, s))
+      place_boxes(child, x, y, s, clip, every, rescaled, back);
+    else if (child.unplaced || child.placed_valid)
+    {
+      // Out of the window: nothing of it is shown, and when it comes back it is gone through
+      // whatever it was when it left.
+      child.unplaced = false;
+      child.placed_valid = false;
     }
   }
 
   // Each pressable's box as drawn this frame; the first box showing it wins. A change rebuilds the
   // component that shows it, which is how a view learns its own size (G50), if anything has asked
-  // for the box (G113).
+  // for the box (G113). Only the slots that moved or changed are gone through, unless one
+  // pressable is shown by two slots: which of them is first is then a matter of them all.
   void update_bounds()
   {
+    // Counted across every runtime: a pressable that came over from another window's runtime
+    // (G111) carries that one's stamp, which must not pass for this frame's.
+    static std::uint64_t frames = 0;
     // A new scale is a new size in pixels for every box, though none moved.
     const bool rescaled = _scale != _bounds_scale;
     _bounds_scale = _scale;
-    for (const auto &item : _items)
+    bool every = rescaled || _place_all || _duplicates || !(_placed_in == _logical);
+    ++_bounds_pass;
+    _place_all = false;
+    _placed_in = _logical;
+    _placed = 0;
+    for (;;)
     {
-      auto *source = const_cast<pressable_t *>(item.box->events.source);
-      if (!source || source->_bounds_frame == _bounds_frame)
+      _bounds_frame = ++frames;
+      _conflict = false;
+      if (every)
+        _duplicates = false;
+      place_boxes(*_root, 0, 0, 1, no_clip, every, rescaled, false);
+      for (const auto &popup : _popups)
+      {
+        auto &slot = *popup.slot;
+        // One that the frame before did not show was shown by nothing then.
+        const bool back = slot.popup_shown + 1 != _bounds_pass && slot.popup_shown != _bounds_pass;
+        slot.popup_shown = _bounds_pass;
+        // The backdrop is a box of the popup's, before all its others: the whole window.
+        const std::uint64_t before = std::exchange(slot.backdrop, slot.dismiss ? next_listing() : 0);
+        const rect_t window{0, 0, _logical.width, _logical.height};
+        if (slot.dismiss)
+          place_one(const_cast<pressable_t *>(slot.dismiss), window, window, slot, before, slot.backdrop, every, rescaled);
+        place_boxes(slot, popup.x, popup.y, popup.s, no_clip, every, rescaled, back);
+      }
+      if (every || !_conflict)
+        break;
+      // Two slots show one pressable, and only one of them was gone through: all of them, then.
+      every = true;
+    }
+    if (walk_fault())
+      check_bounds();
+    // A behaviour that fits something to the box hears of it too (G107), once every box is placed.
+    for (std::size_t i = 0; i < _bounds_events.size(); ++i)
+    {
+      const auto event = _bounds_events[i];
+      auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*const_cast<pressable_t *>(event.source));
+      listeners.emit(event, *this);
+    }
+    _bounds_events.clear();
+  }
+
+  // `back`: something that mounts it showed nothing when boxes were last placed, out of the
+  // window as it was. Its pressables were no one's then, and another slot that shows one of them
+  // may have it now: it is gone through, though it is where it was the last time it was shown.
+  void place_boxes(slot_t &slot, float x, float y, float s, const clip_rect_t &around, bool every, bool rescaled, bool back)
+  {
+    const bool changed = slot.unplaced;
+    slot.unplaced = false;
+    if (slot.targets == 0)
+    {
+      slot.placed_valid = false;
+      return;
+    }
+    const slot_t::placed_t now{x, y, s, around};
+    const bool where_it_was = !every && !back && slot.placed_valid && slot.placed == now;
+    if (where_it_was && !changed)
+      return;
+    // One that two views mount is two boxes for each of its pressables.
+    if (slot.refs > 1)
+      (every ? _duplicates : _conflict) = true;
+    if (where_it_was && !slot.relaid && place_below(slot, x, y, s, around, rescaled))
+      return;
+    slot.relaid = false;
+    if (slot.told)
+    {
+      slot.told = false;
+      slot.below.clear();
+    }
+    // The same of what it mounts, if it showed nothing itself.
+    back = back || !slot.placed_valid;
+    slot.placed = now;
+    slot.placed_valid = true;
+    // What it showed when it was last gone through and does not show now is no longer its own.
+    const std::uint64_t before = slot.listing;
+    slot.listing = next_listing();
+    clip_rect_t clip = around;
+    std::vector<clip_rect_t> clips;
+    const std::size_t count = slot.entries.size();
+    went(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      const auto &entry = slot.entries[i];
+      // A child is asked for in two steps: the slot, both of the lines this reads of it, and
+      // once that is likely here, the entries it names.
+      if (i + ahead < count)
+      {
+        if (const auto *next = slot.entries[i + ahead].child)
+        {
+          fetch_ahead(next);
+          fetch_ahead(&next->placed);
+        }
+      }
+      if (i + ahead / 2 < count)
+      {
+        if (const auto *next = slot.entries[i + ahead / 2].child)
+          fetch_ahead(next->entries.data());
+      }
+      if (entry.clip > 0)
+      {
+        clips.push_back(clip);
+        clip = intersect(clip, {x + entry.prim.x * s, y + entry.prim.y * s, x + (entry.prim.x + entry.prim.width) * s, y + (entry.prim.y + entry.prim.height) * s});
         continue;
-      source->_bounds_frame = _bounds_frame;
-      const bool moved = source->_bounds != item.rect || source->_laid_out != item.whole;
-      if (moved)
-      {
-        source->_bounds = item.rect;
-        source->_laid_out = item.whole;
-        // Kept for whoever asks; the view runs again only if something has (G113). Most boxes
-        // are never asked about, and one that moved would otherwise run its view each frame.
-        if (source->_bounds_read)
-          invalidate(*item.slot);
       }
-      if (moved || rescaled)
+      if (entry.clip < 0)
       {
-        // A behaviour that fits something to the box hears of it too (G107).
-        auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*source);
-        if (listeners.subscribed())
-          listeners.emit(bounds_event_t{source, item.rect, item.whole}, *this);
+        if (!clips.empty())
+        {
+          clip = clips.back();
+          clips.pop_back();
+        }
+        continue;
       }
+      if (entry.child)
+      {
+        auto &child = *entry.child;
+        if (child.popup)
+          continue;
+        place_child(child, x + entry.x * s, y + entry.y * s, s * child.scale, clip, every, rescaled, back);
+        continue;
+      }
+      if (!entry.target)
+        continue;
+      auto *source = const_cast<pressable_t *>(entry.box->events.source);
+      if (!source)
+        continue;
+      rect_t rect;
+      rect_t whole;
+      if (!box_at(entry, x, y, s, clip, rect, whole))
+        continue;
+      place_one(source, rect, whole, slot, before, slot.listing, every, rescaled);
     }
   }
 
-  [[nodiscard]] const draw_item_t *hit(point_t position) const noexcept
+  // A slot that is where it was, with the entries it had: its own boxes are where they were, and
+  // so is every child but those that changed or have something below them that did, which are
+  // the ones gone through. False if what it was told of them is not what its entries say, and
+  // nothing has been done.
+  bool place_below(slot_t &slot, float x, float y, float s, const clip_rect_t &around, bool rescaled)
   {
-    for (auto it = _items.rbegin(); it != _items.rend(); ++it)
+    for (const auto &[child, at] : slot.below)
+    {
+      if (at >= slot.entries.size() || slot.entries[at].child != child)
+        return false;
+    }
+    went(slot.below.size());
+    // By index: a child gone through tells nothing to this one, but the list is this one's own.
+    for (std::size_t i = 0; i < slot.below.size(); ++i)
+    {
+      const auto [child, at] = slot.below[i];
+      // A popup is placed where it fits, from update_bounds.
+      if (child->popup)
+        continue;
+      const auto &entry = slot.entries[at];
+      place_child(*child, x + entry.x * s, y + entry.y * s, s * child->scale, clip_at(slot, at, x, y, s, around), false, rescaled, false);
+    }
+    slot.told = false;
+    slot.below.clear();
+    return true;
+  }
+
+  // One box that shows `source`, where it is in the window: a box of `slot`, or the backdrop of
+  // the popup it is. `listing` is the count the slot's boxes, or its backdrop, are being placed
+  // with, and `before` the count they were placed with last.
+  void place_one(pressable_t *source, const rect_t &rect, const rect_t &whole, slot_t &slot, std::uint64_t before, std::uint64_t listing, bool every, bool rescaled)
+  {
+    ++_placed;
+    if (source->_bounds_frame == _bounds_frame)
+    {
+      // A box before this one showed it. If that was another slot's, the pressable is two
+      // slots' to place for as long as both show it.
+      if (source->_listing != listing)
+        (every ? _duplicates : _conflict) = true;
+      return;
+    }
+    if (!every && source->_listing != 0 && source->_listing != before)
+    {
+      // Last shown by another slot, as far as it knows. If that one shows it still, which of the
+      // two is first cannot be said from here.
+      bool unsure = false;
+      if (lister_of(source, unsure) || unsure)
+      {
+        _conflict = true;
+        return;
+      }
+    }
+    source->_bounds_frame = _bounds_frame;
+    source->_lister = slot.component;
+    source->_lister_view = reinterpret_cast<void *>(slot.view);
+    source->_listing = listing;
+    const bool moved = source->_bounds != rect || source->_laid_out != whole;
+    if (moved)
+    {
+      source->_bounds = rect;
+      source->_laid_out = whole;
+      // Kept for whoever asks; the view runs again only if something has (G113). Most boxes
+      // are never asked about, and one that moved would otherwise run its view each frame.
+      if (source->_bounds_read)
+        invalidate(slot);
+    }
+    if ((moved || rescaled) && static_cast<detail::source_t<bounds_event_t> &>(*source).subscribed())
+      _bounds_events.push_back(bounds_event_t{source, rect, whole});
+  }
+
+  // The slot whose box shows `source`, the first of them in the order they are drawn, from what
+  // the pressable was told when its box was last placed: that slot is still here, has shown
+  // nothing else since, and it and all that mount it are in the window still. `unsure` if that
+  // cannot be said without every box: a slot on the way is mounted by two views.
+  [[nodiscard]] slot_t *lister_of(const pressable_t *source, bool &unsure) const noexcept
+  {
+    if (source->_listing == 0)
+      return nullptr;
+    const auto it = _slots.find(key_t{source->_lister, reinterpret_cast<node_t (*)(const void *)>(source->_lister_view)});
+    if (it == _slots.end())
+      return nullptr;
+    slot_t *slot = it->second.get();
+    // One that two views mount is gone through once for each, and counted anew each time.
+    for (const slot_t *above = slot; above; above = above->popup ? nullptr : above->parent)
+    {
+      if (above->refs > 1)
+      {
+        unsure = true;
+        return nullptr;
+      }
+    }
+    // A popup's backdrop is a box of its own, which is there whatever the popup holds.
+    const bool backdrop = slot->backdrop != 0 && slot->backdrop == source->_listing;
+    if (!backdrop && slot->listing != source->_listing)
+      return nullptr;
+    for (const slot_t *above = slot;; above = above->parent)
+    {
+      if (!above->placed_valid && !(backdrop && above == slot))
+        return nullptr;
+      // A popup is shown if emit came to it, wherever it is mounted.
+      if (above->popup)
+        return std::any_of(_popups.begin(), _popups.end(), [&](const popup_t &popup) { return popup.slot == above; }) ? slot : nullptr;
+      if (!above->parent)
+        return above == _root ? slot : nullptr;
+    }
+  }
+
+  [[nodiscard]] static slot_t *owner_in(const std::vector<draw_item_t> &items, const pressable_t *source) noexcept
+  {
+    for (const auto &item : items)
+    {
+      if (item.box->events.source == source)
+        return item.slot;
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] static const draw_item_t *find_in(const std::vector<draw_item_t> &items, const target_t &target) noexcept
+  {
+    for (const auto &item : items)
+    {
+      if (target.source ? item.box->events.source == target.source : (item.slot == target.slot && item.ordinal == target.ordinal))
+        return &item;
+    }
+    return nullptr;
+  }
+
+  // For tests (set_walk_check): every pressable that a box shows has that box's place, the first
+  // such box's, and is found in the slot that box is in; and none that no box shows is found.
+  void check_bounds() const
+  {
+    const uncounted_t uncounted{_went};
+    std::vector<draw_item_t> items;
+    ranges_t popups;
+    list(nullptr, false, items, popups);
+    std::unordered_set<const pressable_t *> seen;
+    for (const auto &item : items)
+    {
+      const auto *source = item.box->events.source;
+      if (!source || !seen.insert(source).second)
+        continue;
+      bool unsure = false;
+      const slot_t *owner = lister_of(source, unsure);
+      if (source->_bounds != item.rect || source->_laid_out != item.whole)
+        fault("a pressable's box is not where the list of every box has it", item.slot->component);
+      else if (!unsure && owner != item.slot)
+        fault("a pressable is not found in the slot whose box shows it", item.slot->component);
+    }
+    for (const auto *source : {_hovered, _focused, _held.source, _drop_target, _mouse_capture, _focus_request})
+    {
+      bool unsure = false;
+      if (source && !seen.contains(source) && lister_of(source, unsure))
+        fault("a pressable that no box shows is taken to be shown", nullptr);
+    }
+  }
+
+  [[nodiscard]] const draw_item_t *hit(point_t position) const
+  {
+    const auto &items = *at(position).items;
+    for (auto it = items.rbegin(); it != items.rend(); ++it)
     {
       if (it->rect.contains(position) && (it->box->events.source || it->box->on_press))
         return &*it;
@@ -3613,13 +4624,15 @@ private:
 
   // A press that lands in a popup stays in it: it may fall through to another of the popup's boxes,
   // never to the backdrop that dismisses it or to anything under it.
-  [[nodiscard]] const draw_item_t *press_hit(point_t position) const noexcept
+  [[nodiscard]] const draw_item_t *press_hit(point_t position) const
   {
-    std::size_t floor = popup_floor(position);
+    const auto listed = at(position);
+    const auto &items = *listed.items;
+    std::size_t floor = popup_floor(position, listed);
     bool landed = false;
-    for (std::size_t i = _items.size(); i-- > floor;)
+    for (std::size_t i = items.size(); i-- > floor;)
     {
-      const auto &item = _items[i];
+      const auto &item = items[i];
       if (!item.rect.contains(position) || (!item.box->events.source && !item.box->on_press))
         continue;
       if (takes_press(item))
@@ -3627,7 +4640,7 @@ private:
       if (!landed)
       {
         landed = true;
-        for (const auto &[first, last] : _popup_items)
+        for (const auto &[first, last] : *listed.popups)
         {
           if (i >= first && i < last)
             floor = first;
@@ -3637,7 +4650,7 @@ private:
     return nullptr;
   }
 
-  [[nodiscard]] target_t target_at(point_t position) const noexcept
+  [[nodiscard]] target_t target_at(point_t position) const
   {
     const auto *item = press_hit(position);
     if (!item)
@@ -3647,25 +4660,101 @@ private:
     return {nullptr, item->slot, item->ordinal};
   }
 
-  [[nodiscard]] const draw_item_t *find(const target_t &target) const noexcept
+  // The first box of a slot that shows `source`, where the slot was last placed.
+  [[nodiscard]] const draw_item_t *first_box(slot_t &slot, const pressable_t *source) const
   {
-    for (const auto &item : _items)
+    clip_rect_t clip = slot.placed.clip;
+    std::vector<clip_rect_t> clips;
+    const float x = slot.placed.x;
+    const float y = slot.placed.y;
+    const float s = slot.placed.s;
+    for (const auto &entry : slot.entries)
     {
-      if (target.source ? item.box->events.source == target.source : (item.slot == target.slot && item.ordinal == target.ordinal))
-        return &item;
+      if (entry.clip > 0)
+      {
+        clips.push_back(clip);
+        clip = intersect(clip, {x + entry.prim.x * s, y + entry.prim.y * s, x + (entry.prim.x + entry.prim.width) * s, y + (entry.prim.y + entry.prim.height) * s});
+        continue;
+      }
+      if (entry.clip < 0)
+      {
+        if (!clips.empty())
+        {
+          clip = clips.back();
+          clips.pop_back();
+        }
+        continue;
+      }
+      if (entry.child || !entry.target || entry.box->events.source != source)
+        continue;
+      rect_t rect;
+      rect_t whole;
+      if (!box_at(entry, x, y, s, clip, rect, whole))
+        continue;
+      _found = draw_item_t{rect, entry.box->color, entry.box, &slot, entry.ordinal, whole};
+      return &_found;
     }
     return nullptr;
   }
 
-  // The slot whose view shows `source`, which is the one to rebuild when its state changes.
-  slot_t *owner_of(const pressable_t *source) const noexcept
+  // The first box that shows a target. A pressable's is in the slot that was told it shows it; a
+  // box with only a handler is looked for under the pointer, where the press that names it was.
+  [[nodiscard]] const draw_item_t *find(const target_t &target) const
   {
-    for (const auto &item : _items)
+    if (_list == list_state_t::none)
+      return nullptr;
+    if (_list == list_state_t::pinned)
+      return find_in(_items, target);
+    const draw_item_t *found = nullptr;
+    bool known = false;
+    if (target.source)
     {
-      if (item.box->events.source == source)
-        return item.slot;
+      bool unsure = false;
+      auto *slot = lister_of(target.source, unsure);
+      if (!unsure)
+      {
+        found = slot ? first_box(*slot, target.source) : nullptr;
+        known = !slot || found;
+      }
     }
-    return nullptr;
+    else if (_under_valid)
+    {
+      found = find_in(_under, target);
+      known = found != nullptr;
+    }
+    if (!known)
+      return find_in(all(), target);
+    if (walk_fault())
+    {
+      const uncounted_t uncounted{_went};
+      const auto *listed = find_in(all(), target);
+      // A box with only a handler is the same box wherever its slot is drawn.
+      const bool same = found && listed && (target.source ? same_item(*found, *listed) : found->box == listed->box && found->slot == listed->slot);
+      if ((found == nullptr) != (listed == nullptr) || (found && !same))
+        fault("the box of what was pressed is not the one the list of every box has", target.slot ? target.slot->component : nullptr);
+    }
+    return found;
+  }
+
+  // The slot whose view shows `source`, which is the one to rebuild when its state changes: none
+  // if no box in the window shows it.
+  [[nodiscard]] slot_t *owner_of(const pressable_t *source) const
+  {
+    if (!source || _list == list_state_t::none)
+      return nullptr;
+    if (_list == list_state_t::pinned)
+      return owner_in(_items, source);
+    bool unsure = false;
+    auto *owner = lister_of(source, unsure);
+    if (unsure)
+      return owner_in(all(), source);
+    if (walk_fault())
+    {
+      const uncounted_t uncounted{_went};
+      if (owner != owner_in(all(), source))
+        fault("the slot that shows a pressable is not the one the list of every box has", owner ? owner->component : nullptr);
+    }
+    return owner;
   }
 
   void set_flag(const pressable_t *source, bool pressable_t::*flag, bool value)
@@ -3797,7 +4886,64 @@ private:
   std::uint64_t _frame = 0;
   std::chrono::nanoseconds _late_views{0};
   std::chrono::nanoseconds _late_layout{0};
-  std::vector<draw_item_t> _items;
+  // Every box (all()), and what is under one point (at()): G117. `ready` is the frame laid out
+  // and neither made yet; `whole` is every box made; `pinned` is that and the tree no longer what
+  // it was made from (let_go), so that nothing is looked for in the tree; `none` is no boxes at
+  // all, as while a frame is being built.
+  enum class list_state_t : std::uint8_t
+  {
+    none,
+    ready,
+    whole,
+    pinned,
+  };
+  mutable list_state_t _list = list_state_t::none;
+  // The stamp of the list of every box as it was last made (slot_t::corner_in).
+  mutable std::uint64_t _list_stamp = 0;
+  mutable std::vector<draw_item_t> _items;
+  mutable std::vector<draw_item_t> _under;
+  mutable ranges_t _under_popups;
+  mutable point_t _under_at;
+  mutable bool _under_valid = false;
+  mutable draw_item_t _found;
+  bool _press_overflow = false;
+  // The walk that places each pressable's box (update_bounds): whether the next goes through
+  // every slot, whether one pressable was found in two slots, in a walk of every slot and in one
+  // of some; the window's size at the last; and how many boxes it placed.
+  bool _place_all = true;
+  bool _duplicates = false;
+  bool _conflict = false;
+  extent_t _placed_in{-1, -1};
+  std::size_t _placed = 0;
+  std::vector<bounds_event_t> _bounds_events;
+
+  // What frame_stats_t::entries counts, and a stretch of work that is not the frame's own: what
+  // a test asks for, to hold the frame to (set_walk_check).
+  mutable std::size_t _went = 0;
+  void went(std::size_t entries) const noexcept
+  {
+    _went += entries;
+  }
+  struct uncounted_t
+  {
+    std::size_t &count;
+    std::size_t before = count;
+    ~uncounted_t()
+    {
+      count = before;
+    }
+  };
+
+  void forget_boxes() noexcept
+  {
+    _list = list_state_t::none;
+    _items.clear();
+    _popup_items.clear();
+    _popup_rects.clear();
+    _under.clear();
+    _under_popups.clear();
+    _under_valid = false;
+  }
   std::vector<prim_t> _prims;
   std::vector<run_t> _runs;
   // For a renderer that keeps chunks (G114): the display list leaves the prims in their chunks and
@@ -3806,6 +4952,8 @@ private:
   bool _keep_chunks = false;
   std::vector<prim_chunk_t> _chunks;
   std::uint64_t _emits = 0;
+  // Counts the layouts of the whole tree: what a slot notes of a pass holds for that pass.
+  std::uint64_t _pass = 0;
   std::size_t _drawn = 0;
   // The program's textures this frame's runs show (G107). Emptied and filled again each frame, so
   // a texture nothing shows any more is let go of at the next one.
@@ -3842,6 +4990,8 @@ private:
   point_t _click_at;
   int _clicks = 1;
   std::uint64_t _bounds_frame = 0;
+  // Counts the times boxes were placed, once a frame.
+  std::uint64_t _bounds_pass = 0;
   // The pressable that has the pointer for its mouse events, and the buttons down on it (G78).
   const pressable_t *_mouse_capture = nullptr;
   std::uint8_t _mouse_held = 0;
@@ -3883,7 +5033,7 @@ private:
   };
   std::vector<popup_t> _popups;
   // Where each popup's own boxes are in _items, its backdrop not included.
-  std::vector<std::pair<std::size_t, std::size_t>> _popup_items;
+  mutable ranges_t _popup_items;
   // Where each popup of _popup_items is, in the same order.
   std::vector<rect_t> _popup_rects;
 };

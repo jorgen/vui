@@ -2521,3 +2521,867 @@ TEST_CASE("ui frame: what a mount changes of how a component is drawn is seen to
       config.chunk_threshold = 16;
     });
 }
+
+// ---- a frame's work follows what changed, and a press what can hold it (G117)
+
+namespace
+{
+// A box that takes presses. Each one runs its view again, for a box of another shade: the size it
+// had, or with `grows` a unit wider.
+struct cell_t
+{
+  ui::pressable_t press;
+  int presses = 0;
+  bool grows = false;
+  mutable int views = 0;
+
+  cell_t() = default;
+  explicit cell_t(ui::focusable_t)
+    : press(ui::focusable)
+  {
+  }
+
+  ui::node_t view() const
+  {
+    ++views;
+    return ui::box_t{.size = {4 + (grows ? presses : 0), 4}, .color = {0, 1, float(presses % 8) / 8, 1}, .events = press};
+  }
+
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto heard = ui::subscribe<ui::press_event_t>(press);
+    while (co_await heard)
+    {
+      ++presses;
+      scope.invalidate();
+    }
+  }
+};
+
+// What a popup shows: a box 30 units square with a cell in its top left corner.
+struct pad_t
+{
+  cell_t cell;
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {30, 30}, .color = red, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(cell)}};
+  }
+};
+
+// 1,800 cells, each a component that the root mounts at a place of its own: 36 rows of 50, 5
+// units apart, from 30 units in. Under them a row of two, the first of which grows. When asked
+// to, the cells are in a clipping box `cut` units wide, and a popup lies over some of them.
+struct field_t : stepper_t
+{
+  static constexpr int columns = 50;
+  static constexpr int rows = 36;
+  std::vector<std::unique_ptr<cell_t>> cells;
+  cell_t first;
+  cell_t second;
+  pad_t pad;
+  ui::pressable_t close;
+  int cut = 0;
+  bool open = false;
+  bool backdrop = false;
+  int closed = 0;
+
+  field_t()
+  {
+    for (int i = 0; i < columns * rows; ++i)
+      cells.push_back(std::make_unique<cell_t>());
+    first.grows = true;
+  }
+  [[nodiscard]] cell_t &cell(int column, int row)
+  {
+    return *cells[std::size_t(row * columns + column)];
+  }
+  // A point on that cell.
+  [[nodiscard]] static vui::point_t on(int column, int row)
+  {
+    return {30.0 + column * 5 + 1, row * 5 + 1.0};
+  }
+  // The presses the cells have had between them.
+  [[nodiscard]] int presses() const
+  {
+    int sum = 0;
+    for (const auto &each : cells)
+      sum += each->presses;
+    return sum;
+  }
+
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> placed;
+    for (int i = 0; i < columns * rows; ++i)
+      placed.push_back(ui::at_t{.x = float(i % columns * 5), .y = float(i / columns * 5), .children = {ui::mount(*cells[std::size_t(i)])}});
+    std::vector<ui::node_t> all;
+    all.push_back(ui::at_t{
+      .x = 30,
+      .y = 0,
+      .children = {ui::box_t{.size = {cut ? cut : columns * 5, rows * 5}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = cut != 0, .children = std::move(placed)}}});
+    all.push_back(ui::at_t{.x = 30, .y = 190, .children = {ui::row_t{.gap = 1, .children = {ui::mount(first), ui::mount(second)}}}});
+    if (open)
+      all.push_back(ui::at_t{.x = 100, .y = 50, .children = {backdrop ? ui::mount(pad).on_top(close) : ui::mount(pad).on_top()}});
+    return stage(std::move(all));
+  }
+
+  // The stepper's, and a press of the popup's backdrop closes the popup.
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto steps = ui::subscribe<ui::press_event_t>(next);
+    auto closes = ui::subscribe<ui::press_event_t>(close);
+    auto events = ui::merge(scope, steps, closes);
+    while (auto event = co_await events)
+    {
+      if (event->index() == 0)
+        ++step;
+      else
+      {
+        ++closed;
+        open = false;
+      }
+      scope.invalidate();
+    }
+  }
+};
+
+// Whether two frames drew their prims in the same places, whatever their colours.
+bool same_places(const std::vector<ui::prim_t> &a, const std::vector<ui::prim_t> &b)
+{
+  if (a.size() != b.size())
+    return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+  {
+    if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].width != b[i].width || a[i].height != b[i].height)
+      return false;
+  }
+  return true;
+}
+
+// How many of a frame's prims are at that place with that size.
+std::size_t prims_at(const frame_seen_t &frame, float x, float y, float width, float height)
+{
+  std::size_t count = 0;
+  for (const auto &prim : frame.placed)
+    count += prim.x == x && prim.y == y && prim.width == width && prim.height == height ? 1 : 0;
+  return count;
+}
+
+// What the frames from `from` on went through, the views they ran and the boxes they placed.
+struct work_t
+{
+  std::size_t entries = 0;
+  std::size_t views = 0;
+  std::size_t boxes = 0;
+};
+work_t work_since(const frames_t &frames, std::size_t from)
+{
+  work_t work;
+  for (std::size_t i = from; i < frames.size(); ++i)
+  {
+    work.entries += frames[i].stats.entries;
+    work.views += frames[i].stats.views_run;
+    work.boxes += frames[i].stats.items;
+  }
+  return work;
+}
+
+void pages_of_64(ui::run_config_t &config)
+{
+  config.chunk_page = 64;
+}
+} // namespace
+
+TEST_CASE("ui frame: a frame goes through what changed and what the pointer is over, not through all that is mounted")
+{
+  field_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      REQUIRE(!frames.empty());
+      CHECK(frames[0].stats.components == 1803);
+      // Laid out, cut into pages, drawn and placed: each of the 1,800 more than once.
+      CHECK(frames[0].stats.entries > 3 * 1800);
+
+      // One cell's view runs again, for a box of the size it had: the root's layout is kept, the
+      // one page the cell is in is brought up to it, its box alone is placed again, and what the
+      // pointer is over is found from the pages that can hold it.
+      std::size_t before = frames.size();
+      const auto drawn = frames.back().placed;
+      click(window, field_t::on(7, 3));
+      co_await settle(loop);
+      CHECK(root.cell(7, 3).presses == 1);
+      REQUIRE(frames.size() > before);
+      auto work = work_since(frames, before);
+      CHECK(work.views == 1);
+      CHECK(work.boxes == 1);
+      // About 500: the 64 entries of a page twice, the pages, and what four places of the
+      // pointer could be over. Any one of the root's layout, its pages, its boxes and what is
+      // under the pointer costs its 1,800 entries or more if it is gone through whole.
+      CHECK(work.entries < 1000);
+      CHECK(same_places(frames.back().placed, drawn));
+
+      // The last of them, in the last page.
+      before = frames.size();
+      click(window, field_t::on(49, 35));
+      co_await settle(loop);
+      CHECK(root.cell(49, 35).presses == 1);
+      work = work_since(frames, before);
+      CHECK(work.views == 1);
+      CHECK(work.boxes == 1);
+      CHECK(work.entries < 1000);
+      CHECK(same_places(frames.back().placed, drawn));
+
+      // A cell that comes out a unit wider: the one after it in its row is moved along.
+      CHECK(prims_at(frames.back(), 30, 190, 4, 4) == 1);
+      CHECK(prims_at(frames.back(), 35, 190, 4, 4) == 1);
+      before = frames.size();
+      click(window, {31, 191});
+      co_await settle(loop);
+      CHECK(root.first.presses == 1);
+      work = work_since(frames, before);
+      CHECK(work.views == 1);
+      CHECK(prims_at(frames.back(), 30, 190, 5, 4) == 1);
+      CHECK(prims_at(frames.back(), 35, 190, 4, 4) == 0);
+      CHECK(prims_at(frames.back(), 36, 190, 4, 4) == 1);
+      CHECK(root.first.press.bounds() == ui::rect_t{30, 190, 5, 4});
+      CHECK(root.second.press.bounds() == ui::rect_t{36, 190, 4, 4});
+      // And is pressed where it is now.
+      click(window, {39, 191});
+      co_await settle(loop);
+      CHECK(root.second.presses == 1);
+    },
+    pages_of_64);
+}
+
+TEST_CASE("ui frame: a press finds the box under it among many, and nothing where there is none")
+{
+  field_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      // The corners, which are the ends of the first and the last page, and two in between.
+      const std::pair<int, int> pressed[] = {{0, 0}, {49, 0}, {0, 35}, {49, 35}, {25, 17}, {12, 13}};
+      int count = 0;
+      for (const auto &[column, row] : pressed)
+      {
+        click(window, field_t::on(column, row));
+        co_await settle(loop);
+        ++count;
+        CHECK(root.cell(column, row).presses == 1);
+        CHECK(root.presses() == count);
+      }
+      // Between two cells, and under the last row of them.
+      click(window, {30.0 + 7 * 5 + 4.5, 3 * 5 + 1.0});
+      co_await settle(loop);
+      click(window, {100, 185});
+      co_await settle(loop);
+      CHECK(root.presses() == count);
+
+      // The pointer is over one cell at a time, and over none between two.
+      window.impl()->on_input(vui::pointer_move_event_t{field_t::on(20, 30)});
+      co_await settle(loop);
+      CHECK(root.cell(20, 30).press.hovered());
+      window.impl()->on_input(vui::pointer_move_event_t{field_t::on(21, 30)});
+      co_await settle(loop);
+      CHECK(!root.cell(20, 30).press.hovered());
+      CHECK(root.cell(21, 30).press.hovered());
+      window.impl()->on_input(vui::pointer_move_event_t{{30.0 + 21 * 5 + 4.5, 30 * 5 + 1.0}});
+      co_await settle(loop);
+      CHECK(!root.cell(21, 30).press.hovered());
+      CHECK(!root.cell(22, 30).press.hovered());
+    },
+    pages_of_64);
+}
+
+TEST_CASE("ui frame: what a clipping box cuts away takes no press, and a box it cuts in two has the part that is left")
+{
+  field_t root;
+  // Column 40 begins 200 units into the box: two units of each of its cells are left, and
+  // nothing of the columns after it.
+  root.cut = 202;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      click(window, field_t::on(45, 20));
+      co_await settle(loop);
+      CHECK(root.presses() == 0);
+      click(window, field_t::on(39, 20));
+      co_await settle(loop);
+      CHECK(root.cell(39, 20).presses == 1);
+      // The half of a cell that is cut away.
+      click(window, {30.0 + 200 + 3, 101});
+      co_await settle(loop);
+      CHECK(root.presses() == 1);
+      CHECK(root.cell(40, 20).press.bounds() == ui::rect_t{230, 100, 2, 4});
+      CHECK(root.cell(40, 20).press.laid_out() == ui::rect_t{230, 100, 4, 4});
+
+      // The half that is left. Its view runs again and its box alone is placed again, which is
+      // cut as it was: by a clipping box that opened pages before the one it is in.
+      const std::size_t before = frames.size();
+      click(window, field_t::on(40, 20));
+      co_await settle(loop);
+      CHECK(root.cell(40, 20).presses == 1);
+      CHECK(root.presses() == 2);
+      const auto work = work_since(frames, before);
+      CHECK(work.views == 1);
+      CHECK(work.boxes == 1);
+      CHECK(root.cell(40, 20).press.bounds() == ui::rect_t{230, 100, 2, 4});
+      CHECK(root.cell(40, 20).press.laid_out() == ui::rect_t{230, 100, 4, 4});
+
+      // The same of a cell in the page the clipping box opens in.
+      CHECK(root.cell(40, 0).press.bounds() == ui::rect_t{230, 0, 2, 4});
+      click(window, field_t::on(40, 0));
+      co_await settle(loop);
+      CHECK(root.cell(40, 0).presses == 1);
+      CHECK(root.cell(40, 0).press.bounds() == ui::rect_t{230, 0, 2, 4});
+      CHECK(root.cell(40, 0).press.laid_out() == ui::rect_t{230, 0, 4, 4});
+    },
+    pages_of_64);
+}
+
+TEST_CASE("ui frame: a popup takes the presses over what it covers, and with a backdrop those beside it")
+{
+  field_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      // The popup is at 100, 50, over the cells of columns 14 to 19 and rows 10 to 15.
+      root.open = true;
+      co_await press_next(loop, window);
+      click(window, {101, 51});
+      co_await settle(loop);
+      CHECK(root.pad.cell.presses == 1);
+      CHECK(root.presses() == 0);
+      // Its plain part: nothing under it is pressed through it.
+      click(window, {121, 71});
+      co_await settle(loop);
+      CHECK(root.pad.cell.presses == 1);
+      CHECK(root.presses() == 0);
+      // Beside it, what is there is pressed as ever.
+      click(window, field_t::on(3, 3));
+      co_await settle(loop);
+      CHECK(root.cell(3, 3).presses == 1);
+      CHECK(root.closed == 0);
+
+      // With a backdrop a press beside the popup is the backdrop's, wherever it is.
+      root.backdrop = true;
+      co_await press_next(loop, window);
+      CHECK(root.step == 2);
+      click(window, field_t::on(5, 5));
+      co_await settle(loop);
+      CHECK(root.cell(5, 5).presses == 0);
+      CHECK(root.closed == 1);
+      CHECK(!root.open);
+      // And with the popup gone the cells it covered are pressed again.
+      click(window, field_t::on(5, 5));
+      co_await settle(loop);
+      CHECK(root.cell(5, 5).presses == 1);
+      click(window, field_t::on(15, 11));
+      co_await settle(loop);
+      CHECK(root.cell(15, 11).presses == 1);
+      CHECK(root.presses() == 3);
+    },
+    pages_of_64);
+}
+
+namespace
+{
+// Two boxes side by side. A press of the first is what lets the second take presses, and the
+// next one stops it again; neither is drawn any differently for it.
+struct toggles_t
+{
+  ui::pressable_t flip;
+  ui::pressable_t target{ui::focusable};
+  bool on = false;
+  int hits = 0;
+  mutable int views = 0;
+
+  ui::node_t view() const
+  {
+    ++views;
+    ui::box_t second{.size = {10, 10}, .color = blue};
+    if (on)
+      second.events = target;
+    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red, .events = flip}, std::move(second)}};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto flips = ui::subscribe<ui::press_event_t>(flip);
+    auto presses = ui::subscribe<ui::press_event_t>(target);
+    auto events = ui::merge(scope, flips, presses);
+    while (auto event = co_await events)
+    {
+      if (event->index() == 0)
+        on = !on;
+      else
+        ++hits;
+      scope.invalidate();
+    }
+  }
+};
+
+// A component that mounts it, and nothing else.
+struct holds_toggles_t
+{
+  toggles_t toggles;
+  ui::node_t view() const
+  {
+    return ui::mount(toggles);
+  }
+};
+
+// 600 boxes of the root's own, 30 to a row and 8 units apart. At the first step, and at no other,
+// one of them takes presses; it is drawn the same throughout. Among them in the order they are
+// drawn, and to the right of and below them all in the window, the two boxes above.
+struct plain_field_t : stepper_t
+{
+  mutable int hits = 0;
+  holds_toggles_t held;
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> all;
+    for (int i = 0; i < 600; ++i)
+    {
+      ui::box_t box{.size = {6, 6}, .color = {0, 0.5f, float(i % 30) / 30, 1}};
+      if (i == 310 && step == 1)
+        box.on_press = [count = &hits] { ++*count; };
+      all.push_back(ui::at_t{.x = float(30 + i % 30 * 8), .y = float(i / 30 * 8), .children = {std::move(box)}});
+      if (i == 300)
+        all.push_back(ui::at_t{.x = 270, .y = 170, .children = {ui::mount(held)}});
+    }
+    return stage(std::move(all));
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a box that comes to take presses, drawn as it was, is found by a press")
+{
+  plain_field_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      // The eleventh box of the eleventh row.
+      const vui::point_t on{30 + 10 * 8 + 3, 10 * 8 + 3};
+      click(window, on);
+      co_await settle(loop);
+      CHECK(root.hits == 0);
+      const auto drawn = frames.back().placed;
+
+      co_await press_next(loop, window);
+      CHECK(same_prims(frames.back().placed, drawn));
+      click(window, on);
+      co_await settle(loop);
+      CHECK(root.hits == 1);
+      // Its neighbours take none.
+      click(window, {on.x + 8, on.y});
+      co_await settle(loop);
+      click(window, {on.x, on.y - 8});
+      co_await settle(loop);
+      CHECK(root.hits == 1);
+
+      co_await press_next(loop, window);
+      CHECK(root.step == 2);
+      CHECK(same_prims(frames.back().placed, drawn));
+      click(window, on);
+      co_await settle(loop);
+      CHECK(root.hits == 1);
+    },
+    pages_of_64);
+}
+
+TEST_CASE("ui frame: a component that comes to take presses, drawn as it was, is found through all that mounts it")
+{
+  plain_field_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      // Nothing that takes presses is as far right as the second box: what can be pressed in the
+      // component, in the one that mounts it, in the page of the root's that it is in and in the
+      // root, all end where the first box does.
+      const vui::point_t flip{275, 175};
+      const vui::point_t target{285, 175};
+      auto &toggles = root.held.toggles;
+      click(window, target);
+      co_await settle(loop);
+      CHECK(toggles.hits == 0);
+      const auto drawn = frames.back().placed;
+
+      click(window, flip);
+      co_await settle(loop);
+      CHECK(toggles.on);
+      CHECK(toggles.views == 2);
+      CHECK(same_prims(frames.back().placed, drawn));
+      click(window, target);
+      co_await settle(loop);
+      CHECK(toggles.hits == 1);
+      CHECK(toggles.target.bounds() == ui::rect_t{280, 170, 10, 10});
+      CHECK(toggles.target.focused());
+
+      // The component is where it was and shows the pressable no more: nothing does, and a key
+      // finds the keyboard with no one.
+      click(window, flip);
+      co_await settle(loop);
+      CHECK(!toggles.on);
+      CHECK(toggles.target.focused());
+      window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, true});
+      window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, false});
+      co_await settle(loop);
+      CHECK(!toggles.target.focused());
+      click(window, target);
+      co_await settle(loop);
+      CHECK(toggles.hits == 1);
+    },
+    pages_of_64);
+}
+
+TEST_CASE("ui frame: what is under the pointer is looked for in the children that can hold it")
+{
+  // Forty rows of fifty leaves: a row is a child of the root's and has no chunk of its own.
+  many_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          REQUIRE(!frames.empty());
+          const std::size_t before = frames.size();
+          click(window, {30 + 3 * 5 + 1, 19 * 5 + 1});
+          co_await settle(loop);
+          CHECK(root.rows[19]->leaves[3]->views == 2);
+          const auto work = work_since(frames, before);
+          CHECK(work.views == 1);
+          CHECK(work.boxes == 1);
+          // About 120. Each place of the pointer that goes into every row of a page, and not
+          // only into the one it is over, is some 500 more.
+          CHECK(work.entries < 400);
+        });
+}
+
+namespace
+{
+// Thirty cells in a row, 5 units apart.
+struct shelf_t
+{
+  std::vector<std::unique_ptr<cell_t>> cells;
+  shelf_t()
+  {
+    for (int i = 0; i < 30; ++i)
+      cells.push_back(std::make_unique<cell_t>(ui::focusable));
+  }
+  // Whether every cell's box is where a shelf at that place has it.
+  [[nodiscard]] bool is_at(int x, int y) const
+  {
+    for (std::size_t i = 0; i < cells.size(); ++i)
+    {
+      if (cells[i]->press.bounds() != ui::rect_t{x + int(i) * 5, y, 4, 4})
+        return false;
+    }
+    return true;
+  }
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> all;
+    for (const auto &each : cells)
+      all.push_back(ui::mount(*each));
+    return ui::row_t{.gap = 1, .children = std::move(all)};
+  }
+};
+
+// Two of them: one that the steps move, out of the window at the second step and back in it,
+// somewhere else, at the third, and one that stays where it is.
+struct shelves_t : stepper_t
+{
+  shelf_t moved;
+  shelf_t still;
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = at({40.0f, 80.0f, -400.0f, 120.0f}), .y = 40, .children = {ui::mount(moved)}}, ui::at_t{.x = 40, .y = 80, .children = {ui::mount(still)}}});
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: the boxes placed again are those of what moved or changed, and a box out of the window is shown by nothing")
+{
+  shelves_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          REQUIRE(!frames.empty());
+          // The button and sixty cells.
+          CHECK(frames[0].stats.items == 61);
+
+          // One shelf moves: its thirty boxes, and the button of the root whose view ran.
+          std::size_t before = frames.size();
+          co_await press_next(loop, window);
+          CHECK(work_since(frames, before).boxes == 31);
+          CHECK(root.moved.is_at(80, 40));
+          CHECK(root.still.is_at(40, 80));
+
+          // One cell changes: its box.
+          before = frames.size();
+          click(window, {40.0 + 5 * 12 + 1, 81});
+          co_await settle(loop);
+          CHECK(root.still.cells[12]->presses == 1);
+          CHECK(root.still.cells[12]->press.focused());
+          CHECK(work_since(frames, before).boxes == 1);
+          // A key leaves the focus where it is: the cell is shown.
+          window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, true});
+          window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, false});
+          co_await settle(loop);
+          CHECK(root.still.cells[12]->press.focused());
+
+          // A cell of the shelf that moved is pressed where it is now, and has the focus.
+          click(window, {80.0 + 5 * 5 + 1, 41});
+          co_await settle(loop);
+          CHECK(root.moved.cells[5]->presses == 1);
+          CHECK(root.moved.cells[5]->press.focused());
+          CHECK(!root.still.cells[12]->press.focused());
+
+          // Out of the window nothing of the shelf is placed, and nothing shows the cell that has
+          // the focus, which a key then finds gone.
+          before = frames.size();
+          co_await press_next(loop, window);
+          CHECK(work_since(frames, before).boxes == 1);
+          CHECK(root.moved.cells[5]->press.focused());
+          window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, true});
+          window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, false});
+          co_await settle(loop);
+          CHECK(!root.moved.cells[5]->press.focused());
+          // Where it was there is nothing to press.
+          click(window, {80.0 + 5 * 5 + 1, 41});
+          co_await settle(loop);
+          CHECK(root.moved.cells[5]->presses == 1);
+
+          // Back in the window: placed again, where it is now, and pressed there. Each of its
+          // cells has been asked where it is, so each one's view runs again for having moved
+          // (G113), and its box is placed once more in the frame after.
+          before = frames.size();
+          co_await press_next(loop, window);
+          REQUIRE(frames.size() > before);
+          CHECK(frames[before].stats.items == 31);
+          CHECK(work_since(frames, before).boxes == 61);
+          CHECK(root.moved.is_at(120, 40));
+          CHECK(root.still.is_at(40, 80));
+          click(window, {120.0 + 5 * 7 + 1, 41});
+          co_await settle(loop);
+          CHECK(root.moved.cells[7]->presses == 1);
+        });
+}
+
+namespace
+{
+// A box that shows the pressable it is given, and beside it one of its own that a press widens
+// by nothing: its view runs again and gives what it gave.
+struct shows_t
+{
+  struct props_t
+  {
+    const ui::pressable_t *shared = nullptr;
+    bool operator==(const props_t &) const = default;
+  } props;
+  ui::pressable_t poke;
+  int pokes = 0;
+  mutable int views = 0;
+
+  ui::node_t view() const
+  {
+    ++views;
+    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red, .events = *props.shared}, ui::box_t{.size = {10, 10}, .color = blue, .events = poke}}};
+  }
+  ui::behaviour_t behave(ui::scope_t &scope)
+  {
+    auto heard = ui::subscribe<ui::press_event_t>(poke);
+    while (co_await heard)
+    {
+      ++pokes;
+      scope.invalidate();
+    }
+  }
+};
+
+// A component that mounts one of those, and nothing else: out of the window, what it mounts is
+// not looked at, and is what it was when it is back.
+struct wraps_t
+{
+  struct props_t
+  {
+    const ui::pressable_t *shared = nullptr;
+    // What it mounts is a popup, on a box of this one's own.
+    bool popup = false;
+    bool operator==(const props_t &) const = default;
+  } props;
+  shows_t shows;
+  ui::node_t view() const
+  {
+    if (props.popup)
+      return ui::box_t{.size = {20, 10}, .color = green, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(shows, {.shared = props.shared}).on_top()}};
+    return ui::mount(shows, {.shared = props.shared});
+  }
+};
+
+// Two showing one pressable. The one drawn first is not mounted at the second step, and is out
+// of the window at the fourth.
+struct twice_t : stepper_t
+{
+  ui::pressable_t shared;
+  wraps_t one;
+  shows_t other;
+  // Both are popups.
+  bool popups = false;
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> all;
+    if (step != 2)
+      all.push_back(ui::at_t{.x = step == 4 ? -400.0f : 40.0f, .y = 40, .children = {ui::mount(one, {.shared = &shared, .popup = popups})}});
+    all.push_back(ui::at_t{.x = 100, .y = 40, .children = {popups ? ui::mount(other, {.shared = &shared}).on_top() : ui::mount(other, {.shared = &shared})}});
+    return stage(std::move(all));
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a pressable that two components show has the box of the first of them, whichever of them changes")
+{
+  twice_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          // The second of them alone is placed again: the box is the first one's still.
+          click(window, {115, 45});
+          co_await settle(loop);
+          CHECK(root.other.pokes == 1);
+          CHECK(root.other.views == 2);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          // And the first alone.
+          click(window, {55, 45});
+          co_await settle(loop);
+          CHECK(root.one.shows.pokes == 1);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          // The same with a frame in which the root's view ran and neither of theirs.
+          co_await press_next(loop, window);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+
+          // The first is gone: the second one's box.
+          co_await press_next(loop, window);
+          CHECK(root.step == 2);
+          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          click(window, {115, 45});
+          co_await settle(loop);
+          CHECK(root.other.pokes == 2);
+          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+
+          // And back: the first one's again.
+          co_await press_next(loop, window);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          click(window, {115, 45});
+          co_await settle(loop);
+          CHECK(root.other.pokes == 3);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+
+          // Out of the window the first shows nothing: the second one's box.
+          co_await press_next(loop, window);
+          CHECK(root.step == 4);
+          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          // And back where it was, with nothing of it changed, it is the first again.
+          co_await press_next(loop, window);
+          CHECK(root.step == 5);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+        });
+}
+
+TEST_CASE("ui frame: of two popups that show one pressable the first has its box, when it is back as it left")
+{
+  twice_t root;
+  root.popups = true;
+  root.step = 3;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          // What mounts the first has a chunk of its own, which is out of the window: the popup
+          // is not shown, where a popup of a chunk that is in the window would be moved into it.
+          co_await press_next(loop, window);
+          CHECK(root.step == 4);
+          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          co_await press_next(loop, window);
+          CHECK(root.step == 5);
+          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+        },
+        [](ui::run_config_t &config) { config.chunk_threshold = 1; });
+}
+
+namespace
+{
+// A lazy child with a cell in it, which the steps take well out of view and back.
+struct lazily_t : stepper_t
+{
+  struct held_t
+  {
+    cell_t cell;
+    mutable int views = 0;
+    ui::node_t view() const
+    {
+      ++views;
+      return ui::box_t{.size = {20, 10}, .color = blue, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(cell)}};
+    }
+  } held;
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = at({50.0f, 5000.0f, 90.0f}), .y = 60, .children = {ui::mount(held).lazy({20, 10})}}});
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: a pressable in a lazy child has its box from the frame that makes the child, and none once the child is let go of")
+{
+  lazily_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          CHECK(root.held.views == 1);
+          CHECK(root.held.cell.press.bounds() == ui::rect_t{50, 60, 4, 4});
+          click(window, {51, 61});
+          co_await settle(loop);
+          CHECK(root.held.cell.presses == 1);
+          window.impl()->on_input(vui::pointer_move_event_t{{51, 61}});
+          co_await settle(loop);
+          CHECK(root.held.cell.press.hovered());
+
+          // Well out of view, what its view made is let go of: nothing is under the pointer.
+          co_await press_next(loop, window);
+          window.impl()->on_input(vui::pointer_move_event_t{{51, 61}});
+          co_await settle(loop);
+          CHECK(!root.held.cell.press.hovered());
+          click(window, {51, 61});
+          co_await settle(loop);
+          CHECK(root.held.cell.presses == 1);
+
+          // Made again somewhere else: its box is there, and so is a press.
+          co_await press_next(loop, window);
+          co_await settle(loop);
+          CHECK(root.held.views == 2);
+          CHECK(root.held.cell.press.bounds() == ui::rect_t{90, 60, 4, 4});
+          click(window, {51, 61});
+          co_await settle(loop);
+          CHECK(root.held.cell.presses == 1);
+          click(window, {91, 61});
+          co_await settle(loop);
+          CHECK(root.held.cell.presses == 2);
+        });
+}

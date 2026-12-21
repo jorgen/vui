@@ -42,6 +42,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "gui_test_helpers.h"
 #include "ui_dock.h"
+#include "ui_renderer.h"
 
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
@@ -63,12 +64,14 @@ struct seen_t
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
 
+// With `every_box` false the program asks for no list of every box, as most do not: `seen` stays
+// empty, and a test goes by what it knows of where things are.
 template <typename C>
-void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {400, 300})
+void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {400, 300}, bool every_box = true)
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size, bool every_box) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -79,13 +82,18 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {
                    auto window = vui::window_t::create(*display, {.size = size});
                    ui::run_config_t config;
                    layouts = 0;
-                   config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+                   if (every_box)
                    {
-                     ++layouts;
-                     seen.clear();
-                     for (const auto &item : items)
-                       seen.push_back({item.rect, item.box->events.source, item.color});
-                   };
+                     config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+                     {
+                       ++layouts;
+                       seen.clear();
+                       for (const auto &item : items)
+                         seen.push_back({item.rect, item.box->events.source, item.color});
+                     };
+                   }
+                   else
+                     config.on_stats = [](const ui::frame_stats_t &) { ++layouts; };
                    auto running = ui::run(*window, root, std::move(config));
                    co_await settle(loop);
                    co_await act(loop, *window);
@@ -93,7 +101,7 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {
                    co_await std::move(running);
                  }
                  loop.stop();
-               }(loop, root, seen, std::move(act), size));
+               }(loop, root, seen, std::move(act), size, every_box));
 }
 
 // The pause between a test's steps: time for the windows to take what was sent, lay out and draw.
@@ -1215,6 +1223,81 @@ TEST_CASE("ui dock: a home that holds nothing takes no room, and a square over t
           CHECK(root.left.started == 1);
           CHECK(root.left.ended == 0);
         });
+}
+
+// Every other test here hears of every box each frame, and the list made for that is what says
+// where a home with no size is. A program that does not ask has the list made when the manager
+// asks where the homes are, and not before (G117). The home is the one by the right edge: a slot
+// that nothing has placed would be taken to be at the window's corner, where the left one is.
+TEST_CASE("ui dock: a home that holds nothing has its square in a program that is told of no boxes")
+{
+  // The checks that every test runs with (test_main.cpp) make that list themselves, to compare
+  // with what was found without it: the second run is without them, as a program is.
+  struct unchecked_t
+  {
+    explicit unchecked_t(bool off) : off(off)
+    {
+      if (off)
+        ui::detail::set_walk_check({});
+    }
+    ~unchecked_t()
+    {
+      if (off)
+        ui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
+    }
+    bool off;
+  };
+  // Where the panel's tab and its home's square are, from a run that is told of every box; then
+  // the same run told of none.
+  vui::point_t tab{};
+  vui::point_t square{};
+  for (const bool every_box : {true, false})
+  {
+    const unchecked_t unchecked{!every_box};
+    flat_root_t root;
+    std::vector<seen_t> seen;
+    drive(
+      root, seen,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        if (every_box)
+        {
+          const auto middle = rect_of(seen, &root.middle);
+          REQUIRE(middle.width > 0);
+          tab = centre({middle.x + middle.width + 8, 4, 8, 8});
+        }
+        co_await tear_out(loop, window, tab);
+        auto at = where(*root.scope, &root.right);
+        REQUIRE(at.floating);
+        auto *floating = at.window;
+
+        // Over what is left in the first window nothing takes the panel; over the square of its
+        // home the home does.
+        co_await drag_from(loop, *floating, {12, 8});
+        auto held = co_await carry_to(loop, *floating, window, {200, 150});
+        CHECK(window.impl()->drop_answer == vui::drop_action_t::none);
+        if (every_box)
+        {
+          const auto homes = squares(seen);
+          REQUIRE(homes.size() == 1);
+          REQUIRE(homes[0].x > 300);
+          square = centre(homes[0]);
+        }
+        held = co_await carry_to(loop, *floating, window, square);
+        CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
+
+        button(*floating, held, false);
+        co_await settle(loop);
+        co_await settle(loop);
+        at = where(*root.scope, &root.right);
+        CHECK(at.home);
+        CHECK(at.window == &window);
+        CHECK(root.right.started == 1);
+        CHECK(root.right.ended == 0);
+      },
+      {400, 300}, every_box);
+    CHECK(seen.empty() == !every_box);
+  }
 }
 
 TEST_CASE("ui dock: two homes that hold nothing in one spot each have a square, and either takes any panel")
