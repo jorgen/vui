@@ -194,6 +194,15 @@ readme.
   through mapped memory must tell it which frames the GPU has finished. Metal, WebGPU and a list
   built by hand have every prim in `prims`. `frame_stats_t::sent` is what a frame sent, and
   `present` the part of `render` that was waiting for the display.
+- A frame's build looks only at what changed (G115). There is no walk of the tree: `invalidate`
+  puts a slot in `runtime_t::_dirty`, and anything else that sets `slot_t::dirty` has to call
+  `queue()` too, or the view never runs. A slot counts the mounts that name it (`refs`), knows
+  the slot that mounts it (`parent`) and the slots of its own mounts (`children`); only
+  `take()` and `release()` change those, and a slot left with no mount is unmounted by
+  `leave()` at the end of the build. A view runs once in a build. `detail::set_walk_check`
+  makes every frame check all of it against itself, and `test/test_main.cpp` sets it for the
+  whole suite: a test that fails with "the toolkit's record of what is mounted" has found that
+  bookkeeping wrong. `frame_stats_t::visited` is how many components a build looked at.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

@@ -2774,3 +2774,104 @@ one that failed is given the list its own way.
 
 Not verified: Linux and macOS, where none of this has been compiled; Metal and WebGPU, edited
 by one condition each and not built; GL on any driver but the Radeon's on Windows.
+
+## G115. A frame looks at the components that changed, not at every one
+
+`build` walked every slot from the root, each frame: to find the views that were dirty, to
+give each child what its mount says (props, scale, popup, lazy), and to note which slots it
+reached, so that a pass over all of them could unmount the rest. No view ran for a slot that
+had not changed, but the walk was there for each: with 100,402 components and one box
+changing it was 15.6 ms of a frame (`vui_ui_tree --bench`, Release), and the lazy sweep
+(G112) went over every slot once more.
+
+Now a slot knows what mounts it (`parent`: the slot whose view does, the first if more than
+one does), how many mounts name it (`refs`), and the slots of its own mounts (`children`).
+`invalidate` puts the slot in a list, and `build` is that list:
+
+- A view runs when no view above it is to run: one above may give it other props, or stop
+  mounting it. A view that ran is followed by what it left dirty below it, depth first, so a
+  new tree is made in the order it always was. Among components that are not above one
+  another the order is the one they were invalidated in.
+- A view that ran takes up what it mounts now, then lets go of what it mounted before, so a
+  child it still mounts is never without a mount. What a mount says is given to the child
+  then, when it can have changed; it was given every frame.
+- A slot whose count reaches zero goes in a second list. At the end of the build those of it
+  that still have no mount leave, with everything only they mount: a child leaves when every
+  mount that names it is in a slot that leaves. So a component that one view lets go of and
+  another takes up in the same frame goes on as it was, whichever runs first, and one that two
+  views mount is there while either does. When the first of two lets go, the other is found by
+  looking through every slot: rare, and no slot keeps a list for it.
+- Marks (`subtree_dirty`) go up through `parent` from a view that ran, to the first slot
+  already marked.
+- A view runs once in a build. One that invalidates itself as it runs, as the drawer does to
+  slide (G110), has its next turn in the next frame; the walk gave it that by reaching each
+  slot once.
+- A slot that has left is not put in the list, though a behaviour of it that is still ending
+  may ask: it is freed with no word to the list.
+
+Docking (G111). What leaves is first worked out with nothing changed. If homes among it hold
+panels declared elsewhere, the outermost send them home, the views are built again and it is
+worked out again, as before. Slots that go to another window (`adopt`) arrive there with no
+mount, in both lists: a view takes them up in the next build, or they leave. In the window
+they left, a slot whose view mounts one of them still is noted (`remount`), and the next
+build finds or makes those slots again without running the view: a mount whose slot was not
+there was always given one, and the manager relies on nothing else. The count of builds a
+slot's view last ran in is per window, and is cleared on the way.
+
+Lazy mounts (G112). A lazy child's view runs from emit, and what it mounts is built there,
+for this frame: only what is below it. A view asked for from there for a component elsewhere
+waits for the next build, since this frame's layout is done and its marks are about to be
+cleared. Lazy slots that are shown are in a list, and the sweep after emit looks at those.
+
+`frame_stats_t::visited` is how many components the build looked at: those that had changed
+and what the views that ran mount. `detail::set_walk_check` (`src/ui_renderer.h`) is for
+tests: with it every frame checks the counts, parents, child slots and the three lists against
+each other, by looking at everything, and says what does not hold. `test/test_main.cpp` sets
+it for the whole suite, so every frame of every test is checked.
+
+`vui_ui_tree --bench`, Release, Direct3D 11, RX 5700 XT, the commit before and this one, the
+mean of two runs. Views is ms a frame; frames is how many were shown in three seconds:
+
+| case | views before | views after | frames before | frames after |
+|---|---|---|---|---|
+| one cell changes | 16.2 | 0.33 | 149 | 181 |
+| a box beside the tree changes | 15.6 | 0.01 | 153 | 180 |
+| moved a unit, every cell pressable | 17.0 | 0.18 | 77 | 144 |
+| rows of 50 in one chunk, one cell changes | 19.1 | 0.86 | 93 | 180 |
+| 100,000 lazy rows, a box beside changes | 18.0 | 0.75 | 47 | 80 |
+
+The last is 0.02 ms in a frame that runs the box's view; the mean has the one frame in which
+the root's view ran again, with its 100,000 mounts. Its display list went from 20.0 to 13.4
+ms, the sweep being part of that. `vui_ui_chips --bench`, the mean of three runs each, in ms
+of CPU a frame for its five workloads: 0.45, 0.85, 6.43, 0.64 and 5.45 before, 0.47, 0.89,
+6.23, 0.65 and 5.31 after, which is less than one run differs from the next. The chips are
+few components. What is left in the tree's cases is the hit-test list (20 ms with
+100,000 pressable boxes), the one chunk of the rows of 50 (8.7 ms, all 100,002 prims sent),
+and the layout and display list of 100,000 rows (23 and 13 ms).
+
+Tested, all in `test/test_ui_frame.cpp` on the null backend. Of 2,041 components the frame
+that runs one leaf's view looks at 1, and the one that runs the root's at 41; a component
+handed from one holder to the other, either way round, goes on with its behaviour and no
+view run, hears a press where it is now, ends when neither mounts it and starts again when
+one does; one mounted by two is there while either mounts it; a view that was to run does not
+when its component is no longer mounted, and does in that same frame when the holder that
+mounted it first is gone and another has it still; a view that was to run and is given other
+props in the same frame runs once; a view that invalidates itself runs once a frame; a
+behaviour that asks for its view as it ends, after its component left, is given none; a view
+asked for by a lazy child as it is made, for a component beside it, runs in the next frame and
+is drawn then; a component taken into a window that does not mount it ends there and is made
+anew in the window whose view mounts it still, and taken as the views change hands it goes on
+in the other window; and a view of 20,000 mounts runs again for less than it took to make
+them. Each fails with its part taken out: a slot that left let into the list (which also
+crashed), no second run barred, no other parent looked for, no build after a leave that left
+a view waiting, a dirty child run under what is no longer mounted, children run before the
+view above them, a child counted out while another view mounts it, a slot unmounted though
+taken up again, emit's build running views that are not below the lazy child, a lazy child
+that lets go of nothing, adopted slots not listed as without a mount or not made anew where
+they came from, and each child looked for among all the others when a view runs again, which
+was the square of them and was how this first stood. The dock and lazy tests of G111 and G112
+pass unchanged; the one that takes a panel with a panel inside it to another window failed
+while the count of builds went along to the other window.
+
+Not verified: Linux and macOS, where this has not been compiled; docking by hand on X11 and
+Wayland with it.

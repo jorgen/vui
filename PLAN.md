@@ -445,9 +445,12 @@ scrolling regions and plot areas will need.
 
 **What a frame does** (G29), in `runtime_t::step`:
 
-1. `build` re-runs the dirty views and marks `subtree_dirty` on the way back up through its return
-   values, so an ancestor is marked without its view running. It still walks every slot to find
-   which ones left the tree; that walk is pointer chasing, not views.
+1. `build` runs the views that are dirty, from a list `invalidate` fills (G115): those nearest the
+   root first, each followed by what it left dirty below it. A view that ran takes up what it
+   mounts now and lets go of what it mounted before; a slot counts the mounts that name it, and
+   one that is left with none leaves at the end of the build, with all that only it mounts.
+   `subtree_dirty` is marked from the view that ran up through what mounts it, so an ancestor is
+   marked without its view running. Nothing is looked at that did not change.
 2. `lay_out` revisits only marked slots. Each lays out its marked children, then places its own
    output around them in one pass, producing its *entries*: primitives in its own coordinates and
    children at offsets. A clean slot keeps its size and entries. There are no constraints yet --
@@ -467,9 +470,9 @@ scrolling regions and plot areas will need.
    is laid out, if it is in view; one that is far out of view lets go of what it had.
 5. The hit-test list is rebuilt from the entries, with no view run.
 
-So per frame the work that scales with the whole window is a pointer walk, a run per chunk in
-view, and one walk of the boxes for hit testing; `view()`, layout, flattening and what is sent to
-the GPU scale with what changed. A renderer that keeps chunks (G114) has each in a range of one
+So per frame the work that scales with the whole window is a run per chunk in view and one walk
+of the boxes for hit testing; `view()`, the search for the views to run, layout, flattening and
+what is sent to the GPU scale with what changed. A renderer that keeps chunks (G114) has each in a range of one
 buffer, by the id it was flattened under, and is sent only the chunks it does not hold
 (`src/ui_prim_store.h`); Metal and WebGPU are still sent every primitive each frame.
 
@@ -606,7 +609,7 @@ Open:
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
 | -- | Lazy mounts: a child whose view runs when it comes into view, and `in_view` for one that makes only the part of itself that is (G112). **In on Windows**, on the null backend and in the chips | `vui_ui_chips`; `test/test_ui_lazy.cpp` |
-| -- | What a frame costs: a moved box runs no view (G113), and chunks are kept on the GPU, a frame sending only those that changed (G114). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
+| -- | What a frame costs: a moved box runs no view (G113), chunks are kept on the GPU, a frame sending only those that changed (G114), and a frame looks at the components that changed, not at every one (G115). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
 
 ## Stress test
 

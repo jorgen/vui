@@ -2721,6 +2721,9 @@ struct frame_stats_t
   std::size_t items = 0;
   std::size_t components = 0;
   std::size_t views_run = 0;
+  // The components the frame looked at to find the views to run and what was no longer mounted:
+  // those that had changed, and what the views that ran mount (G115).
+  std::size_t visited = 0;
   // The prims the renderer was sent for this frame: all of them, or with a renderer that keeps
   // chunks between frames only those it did not hold (G114). 0 with no renderer.
   std::size_t sent = 0;

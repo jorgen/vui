@@ -31,6 +31,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <cstdio>
 #include <unordered_map>
 #include <vector>
 
@@ -150,9 +151,30 @@ struct slot_t
   // Its view must run again.
   bool dirty = true;
   // It or something below it changed since the last frame, so its layout, entries and chunk are
-  // stale. Set on the way back up from a view that ran; never re-runs this slot's own view.
+  // stale. Set from a view that ran, on it and on what mounts it, up to the root; never re-runs
+  // this slot's own view.
   bool subtree_dirty = false;
-  bool reached = false;
+  // In the list of views to run (G115), and the build its view last ran in: a view runs once in
+  // a build, so one that invalidates itself as it runs, to be shown again as time goes, has its
+  // next turn in the next frame.
+  bool queued = false;
+  std::uint64_t built = 0;
+  // The run of a view that last took it up (take()), for that view to know what it still mounts.
+  std::uint64_t taken = 0;
+  // What mounts it: the slot whose view does, and the first that did if more than one does. None
+  // for the root, and for a slot nothing mounts. `refs` is how many mounts name it, in all the
+  // views as they last ran, and `children` the slots of `mounts`, one for one.
+  slot_t *parent = nullptr;
+  std::uint32_t refs = 0;
+  std::vector<slot_t *> children;
+  // Some of what its view mounts went to another window (adopt), and those of `children` are
+  // null until the next build finds or makes their slots again, without running the view.
+  bool remount = false;
+  // Leaving the tree, and how many of the mounts that name it are in slots that are (leave()).
+  bool leaving = false;
+  std::uint32_t gone = 0;
+  // In the list of lazy slots that are shown.
+  bool listed = false;
   // Laid out at least once; until then it counts as changed.
   bool laid_out = false;
 
@@ -481,6 +503,7 @@ public:
   void invalidate(slot_t &slot) noexcept
   {
     slot.dirty = true;
+    queue(slot);
     wake_frame();
   }
   void wake_frame() noexcept
@@ -531,32 +554,21 @@ public:
         slot->laid_out = false;
     }
     if (!_root)
+    {
       _root = make_slot(_root_mount);
-    for (auto &[component, slot] : _slots)
-      slot->reached = false;
+      queue(*_root);
+    }
     const auto owners = tracked_owners();
-    build(*_root);
-    if (_dock)
-      keep_strays();
+    check_walk(walk_at_t::start);
+    build();
+    // A view that waited on one that left, and is mounted from elsewhere too, runs now.
+    while (leave(owners))
+      build();
+    check_walk(walk_at_t::built);
     _items.clear();
     _popup_items.clear();
     _popup_rects.clear();
     _stats.views = clock::now() - started;
-
-    std::vector<slot_t *> leaving;
-    for (auto it = _slots.begin(); it != _slots.end();)
-    {
-      if (it->second->reached)
-      {
-        ++it;
-        continue;
-      }
-      leaving.push_back(it->second.get());
-      _dying.push_back(std::move(it->second));
-      it = _slots.erase(it);
-    }
-    for (auto *slot : leaving)
-      unmount(*slot, owners);
 
     const auto laying = clock::now();
     _measured.clear();
@@ -588,6 +600,7 @@ public:
       emit_all();
     }
     sweep_lazy();
+    check_walk(walk_at_t::emitted);
     for (auto *slot : std::exchange(_touched, {}))
       slot->subtree_dirty = false;
     // What emit ran of views and layout is counted as that.
@@ -1016,8 +1029,9 @@ public:
       auto node = from._slots.extract(key_t{slot->component, slot->view});
       slot->scope->_home->runtime = this;
       slot->dirty = true;
+      // The build it last ran in was counted by the other runtime.
+      slot->built = 0;
       slot->subtree_dirty = false;
-      slot->reached = false;
       slot->laid_out = false;
       slot->natural_valid = false;
       slot->holder = false;
@@ -1027,6 +1041,14 @@ public:
       slot->targets = 0;
       slot->chunk = {};
       _slots.insert(std::move(node));
+      // Nothing here mounts it yet (let_go). The view that takes it up puts it in the list of
+      // views to run, and it leaves at the end of the next build if none has by then.
+      _orphans.push_back(slot);
+      if (slot->lazy && slot->shown)
+      {
+        slot->listed = true;
+        _shown.push_back(slot);
+      }
     }
     from.wake_frame();
     wake_frame();
@@ -1082,8 +1104,51 @@ private:
       if (std::find(slots.begin(), slots.end(), item.slot) != slots.end())
         item.box = &nothing;
     }
+    // Nothing here mounts them from now on, and what they mount that stays has that many mounts
+    // fewer. Among themselves they start over where they go: every view of theirs runs again there.
     for (auto *slot : slots)
-      std::erase(_touched, slot);
+      slot->leaving = true;
+    for (auto &[key, other] : _slots)
+    {
+      if (other->leaving)
+        continue;
+      for (auto *&child : other->children)
+      {
+        if (child && child->leaving)
+        {
+          child = nullptr;
+          other->remount = true;
+        }
+      }
+      // If its view goes on mounting them, the next build makes them anew here.
+      if (other->remount)
+        queue(*other);
+    }
+    for (auto *slot : slots)
+    {
+      std::vector<slot_t *> before;
+      before.swap(slot->children);
+      for (auto *child : before)
+      {
+        if (child && !child->leaving)
+          release(*slot, *child);
+      }
+    }
+    const auto going = [](const slot_t *slot) { return slot->leaving; };
+    std::erase_if(_touched, going);
+    std::erase_if(_dirty, going);
+    std::erase_if(_orphans, going);
+    std::erase_if(_shown, going);
+    for (auto *slot : slots)
+    {
+      slot->leaving = false;
+      slot->queued = false;
+      slot->listed = false;
+      slot->remount = false;
+      slot->parent = nullptr;
+      slot->refs = 0;
+      slot->gone = 0;
+    }
     return focused;
   }
 
@@ -1434,11 +1499,15 @@ public:
     std::vector<slot_t *> leaving;
     for (auto &[component, slot] : _slots)
     {
+      slot->leaving = true;
       leaving.push_back(slot.get());
       _dying.push_back(std::move(slot));
     }
     _slots.clear();
     _root = nullptr;
+    _dirty.clear();
+    _orphans.clear();
+    _shown.clear();
     _items.clear();
     _popup_items.clear();
     _popup_rects.clear();
@@ -1583,9 +1652,8 @@ private:
     std::vector<const slot_t *> seen{&slot};
     for (std::size_t i = 0; i < seen.size(); ++i)
     {
-      for (const auto *mount : seen[i]->mounts)
+      for (const auto *child : seen[i]->children)
       {
-        const auto *child = existing(*mount);
         if (child == &below)
           return true;
         if (child && std::find(seen.begin(), seen.end(), child) == seen.end())
@@ -1595,71 +1663,159 @@ private:
     return false;
   }
 
-  // A panel's home that was not reached is leaving, and may hold panels that were declared
-  // elsewhere (G111). Those go to their own homes before anything is unmounted, and the views are
-  // built again to find them there, or they would be unmounted with it and start afresh at home.
-  // The outermost such homes first: one inside a panel that is sent home is not leaving at all,
-  // and keeps what it holds. Each pass leaves fewer panels astray, so this ends; the count is for
-  // a tree that does not hold what the manager thinks it does.
-  void keep_strays()
+  // ---- the views that have to run, and what is no longer mounted (G115). Nothing here looks at
+  // a component that did not change: a slot knows what mounts it and how many mounts name it, a
+  // view that is to run is in a list, and a slot the last mount of which has gone is in another.
+
+  // Into the list of views to run. Not one that has left the tree: a behaviour of its that is
+  // still winding up invalidates it, and it is freed with no notice to that list.
+  void queue(slot_t &slot) noexcept
   {
-    for (int pass = 0; pass < 32; ++pass)
+    if (slot.queued || slot.leaving)
+      return;
+    slot.queued = true;
+    _dirty.push_back(&slot);
+  }
+
+  // What stands between a dirty slot and its view running.
+  enum class standing_t : std::uint8_t
+  {
+    // Nothing.
+    run,
+    // A view above it that is to run too, which may give it other props or stop mounting it.
+    wait,
+    // Nothing mounts it, or what does is itself not mounted; or, in a build from emit, it is not
+    // below the lazy slot being shown, and its turn is the next frame's.
+    hold,
+  };
+  [[nodiscard]] standing_t standing(const slot_t &slot, const slot_t *under) const noexcept
+  {
+    bool waits = false;
+    const slot_t *top = &slot;
+    for (const auto *above = slot.parent; above; above = above->parent)
     {
-      std::vector<slot_t *> holders;
-      for (auto &[key, slot] : _slots)
+      top = above;
+      // What is above the slot being shown was built by this frame already.
+      if (above == under)
+        return waits ? standing_t::wait : standing_t::run;
+      if (above->dirty && !above->lazy)
+        waits = true;
+    }
+    if (under || top != _root)
+      return standing_t::hold;
+    return waits ? standing_t::wait : standing_t::run;
+  }
+
+  // Run the views that are dirty, those nearest the root first, and mark the subtrees they are in.
+  // A view that ran is followed at once by those below it that it left dirty, in the order it
+  // mounts them, so that what is new is made depth first. A lazy slot's own view is not run here:
+  // it waits for emit to find it in view (G112). `under` is a build from there, for what the lazy
+  // slot being shown mounts: only what is below it runs, and the rest keeps its place in the list.
+  void build(slot_t *under = nullptr)
+  {
+    ++_builds;
+    std::vector<slot_t *> round;
+    for (bool ran = true; ran && !_dirty.empty();)
+    {
+      ran = false;
+      round.clear();
+      round.swap(_dirty);
+      for (auto *slot : round)
       {
-        if (!slot->reached && dock_holds_strays(*_dock, slot->component))
-          holders.push_back(slot.get());
+        slot->queued = false;
+        const bool view = slot->dirty && !slot->lazy;
+        if (!view && !slot->remount)
+          continue;
+        if (standing(*slot, under) != standing_t::run)
+        {
+          queue(*slot);
+          continue;
+        }
+        ++_stats.visited;
+        if (view && slot->built != _builds)
+        {
+          run_from(*slot, under);
+          ran = true;
+          continue;
+        }
+        if (slot->remount)
+        {
+          mount_again(*slot, under);
+          ran = true;
+        }
+        // Its view ran in this build already: its turn is the next frame's.
+        if (view)
+          queue(*slot);
       }
-      std::vector<const void *> outermost;
-      for (const auto *holder : holders)
-      {
-        if (std::none_of(holders.begin(), holders.end(), [&](const slot_t *other) { return other != holder && mounts_below(*other, *holder); }))
-          outermost.push_back(holder->component);
-      }
-      if (outermost.empty())
-        return;
-      for (const auto *home : outermost)
-        dock_send_strays_home(*_dock, home);
-      for (auto &[key, slot] : _slots)
-        slot->reached = false;
-      build(*_root);
     }
   }
 
-  // Re-run the views that are dirty, starting at `slot`, and mark what is still mounted. Returns
-  // whether anything at or below `slot` changed, which is what marks it subtree_dirty: the mark
-  // travels up through the return values and never re-runs a view.
-  // A lazy slot's own view is not run here, and it is not marked for a layout it has not had:
-  // both wait for emit to find it in view (G112). `late` is a build from there.
-  bool build(slot_t &slot, bool late = false)
+  void run_from(slot_t &slot, slot_t *under)
   {
-    slot.reached = true;
-    bool changed = false;
-    if (slot.dirty && !slot.lazy)
+    slot.built = _builds;
+    run_view(slot);
+    mark_up(slot, under);
+    // By index: a child's view takes and lets go of slots, never of this one's.
+    for (std::size_t i = 0; i < slot.children.size(); ++i)
     {
-      run_view(slot);
-      changed = true;
+      auto *child = slot.children[i];
+      if (child && child->dirty && !child->lazy && child->built != _builds)
+        run_from(*child, under);
     }
-    // Only the mounts, found once when the view ran: walking a clean view's whole tree every frame
-    // to find them cost as much as a frame of a large scene (G45).
-    for (const auto *mount : slot.mounts)
-    {
-      if (visit_mount(*mount, late))
-        changed = true;
-    }
-    if (changed || (!slot.laid_out && !slot.lazy))
-      mark(slot);
-    return slot.subtree_dirty;
   }
 
+  // The slot changed: it and what mounts it, up to the root, are laid out and drawn again.
+  void mark_up(slot_t &slot, slot_t *under)
+  {
+    for (auto *above = &slot; above && !above->subtree_dirty; above = above->parent)
+    {
+      mark(*above);
+      // A lazy slot's size is its mount's, and its chunk its own: nothing above it changed.
+      if (above == under)
+        break;
+    }
+  }
+
+  // Find or make the slots of the mounts whose slots went to another window: a view that mounts a
+  // component still, after that, has it made anew here, as a mount whose slot is not there always was.
+  void mount_again(slot_t &slot, slot_t *under)
+  {
+    slot.remount = false;
+    for (std::size_t i = 0; i < slot.children.size(); ++i)
+    {
+      if (slot.children[i])
+        continue;
+      auto *child = take(slot, *slot.mounts[i], ++_takes);
+      slot.children[i] = child;
+      if (child->dirty && !child->lazy && child->built != _builds)
+        run_from(*child, under);
+    }
+    mark_up(slot, under);
+  }
+
+  // Run the slot's view, and take up what it mounts now and let go of what it mounted before, in
+  // that order: a child it still mounts is never without a mount in between.
   void run_view(slot_t &slot)
   {
     slot.dirty = false;
+    slot.remount = false;
     ++_stats.views_run;
     slot.output = slot.view(slot.component);
     slot.mounts.clear();
     find_mounts(slot.output, slot.mounts);
+    std::vector<slot_t *> before;
+    before.swap(slot.children);
+    slot.children.reserve(slot.mounts.size());
+    const std::uint64_t run = ++_takes;
+    for (const auto *mount : slot.mounts)
+      slot.children.push_back(take(slot, *mount, run));
+    // What this run took is what the view mounts still: looking for each in `children` would be
+    // the square of them.
+    for (auto *child : before)
+    {
+      if (child)
+        release(slot, *child, child->taken == run);
+    }
   }
 
   // The mounts in a view's output. A dockable one (G111) is replaced, there in the output, by the
@@ -1681,9 +1837,17 @@ private:
     }
   }
 
-  bool visit_mount(const mount_t &mount, bool late = false)
+  // The slot of what `mount` mounts, in the view of `parent` that just ran: found or made, counted
+  // as mounted once more, and given what the mount says. One that is dirty for it, or new, is in
+  // the list of views to run. `run` is one number for all that one run of a view takes.
+  slot_t *take(slot_t &parent, const mount_t &mount, std::uint64_t run)
   {
     auto *child = slot_for(mount);
+    ++_stats.visited;
+    ++child->refs;
+    child->taken = run;
+    if (!child->parent && child != _root)
+      child->parent = &parent;
     if (mount.keep && child->keep != mount.keep)
       child->keep = mount.keep;
     child->scale = mount.scale > 0 ? mount.scale : 1;
@@ -1697,24 +1861,175 @@ private:
       drop(*child);
       child->lazy = lazy;
       child->dirty = true;
+      child->built = 0;
     }
     if (lazy)
     {
       child->lazy_size = *mount.lazy_size;
       child->set_in_view = mount.set_in_view;
-      _lazy_slots = true;
     }
     if (mount.props && !mount.props_equal(child->component, mount.props.get()))
     {
+      // Other props are shown by this frame, whether or not its view has run in this build.
       mount.apply_props(child->component, mount.props.get());
       child->dirty = true;
+      child->built = 0;
     }
-    // In a build from emit this frame's views have run already: a child that was reached then and
-    // is given other props now runs again here, or it would draw the old ones until something
-    // else asked for a frame. A lazy child is left to emit, which reaches it next.
-    const bool again = late && child->dirty && !child->lazy;
-    return (!child->reached || again) && build(*child, late);
+    if (child->dirty && !child->lazy)
+      queue(*child);
+    return child;
   }
+
+  // `parent`'s view no longer mounts `child`, or, with `still`, not as often. One that nothing
+  // mounts now leaves at the end of the next build, unless a view takes it up before then.
+  void release(slot_t &parent, slot_t &child, bool still = false)
+  {
+    assert(child.refs > 0);
+    if (--child.refs == 0)
+    {
+      child.parent = nullptr;
+      _orphans.push_back(&child);
+      return;
+    }
+    if (child.parent == &parent && !still)
+      child.parent = other_parent(child);
+  }
+
+  // Another slot that mounts `slot`, for one mounted from more than one view whose first has let
+  // go of it. Looked for among them all: it is rare, and no slot keeps a list for it.
+  [[nodiscard]] slot_t *other_parent(const slot_t &slot) const
+  {
+    for (const auto &[key, other] : _slots)
+    {
+      if (!other->leaving && std::find(other->children.begin(), other->children.end(), &slot) != other->children.end())
+        return other.get();
+    }
+    return nullptr;
+  }
+
+  // What nothing mounts any more, and everything only it mounts. Nothing is changed but the two
+  // notes this leaves on the slots, which forgive() takes back.
+  void gather(std::vector<slot_t *> &leaving)
+  {
+    leaving.clear();
+    for (auto *slot : _orphans)
+    {
+      if (slot->refs == 0 && !slot->leaving && slot != _root)
+      {
+        slot->leaving = true;
+        leaving.push_back(slot);
+      }
+    }
+    for (std::size_t i = 0; i < leaving.size(); ++i)
+    {
+      for (auto *child : leaving[i]->children)
+      {
+        if (child && !child->leaving && ++child->gone == child->refs)
+        {
+          child->leaving = true;
+          leaving.push_back(child);
+        }
+      }
+    }
+  }
+  void forgive(const std::vector<slot_t *> &leaving)
+  {
+    for (auto *slot : leaving)
+    {
+      slot->leaving = false;
+      for (auto *child : slot->children)
+      {
+        if (child)
+          child->gone = 0;
+      }
+    }
+  }
+
+  // Unmount what nothing mounts any more. With panels that leave their place (G111) one thing
+  // comes first: a panel's home that is leaving may hold panels that were declared elsewhere.
+  // Those go to their own homes before anything is unmounted, and the views are built again to
+  // find them there, or they would be unmounted with it and start afresh at home. The outermost
+  // such homes first: one inside a panel that is sent home is not leaving at all, and keeps what
+  // it holds. Each pass leaves fewer panels astray, so this ends; the count is for a tree that
+  // does not hold what the manager thinks it does.
+  // Returns whether a view may be waiting on what left: one whose first mount was among it.
+  struct tracked_owners_t;
+  bool leave(const tracked_owners_t &owners)
+  {
+    if (_orphans.empty())
+      return false;
+    std::vector<slot_t *> leaving;
+    for (int pass = 0;; ++pass)
+    {
+      gather(leaving);
+      if (!_dock || pass == 32)
+        break;
+      std::vector<slot_t *> holders;
+      for (auto *slot : leaving)
+      {
+        if (dock_holds_strays(*_dock, slot->component))
+          holders.push_back(slot);
+      }
+      std::vector<const void *> outermost;
+      for (const auto *holder : holders)
+      {
+        if (std::none_of(holders.begin(), holders.end(), [&](const slot_t *other) { return other != holder && mounts_below(*other, *holder); }))
+          outermost.push_back(holder->component);
+      }
+      if (outermost.empty())
+        break;
+      forgive(leaving);
+      for (const auto *home : outermost)
+        dock_send_strays_home(*_dock, home);
+      build();
+    }
+    _orphans.clear();
+    if (leaving.empty())
+      return false;
+    // What a leaving slot mounted and something else still does is mounted that much less.
+    bool waited = false;
+    for (auto *slot : leaving)
+    {
+      for (auto *child : slot->children)
+      {
+        if (!child || child->leaving)
+          continue;
+        child->gone = 0;
+        --child->refs;
+        if (child->parent == slot)
+        {
+          child->parent = other_parent(*child);
+          waited = true;
+        }
+      }
+    }
+    const auto gone = [](const slot_t *slot) { return slot->leaving; };
+    std::erase_if(_dirty, gone);
+    std::erase_if(_touched, gone);
+    std::erase_if(_shown, gone);
+    for (auto *slot : leaving)
+    {
+      const auto it = _slots.find(key_t{slot->component, slot->view});
+      _dying.push_back(std::move(it->second));
+      _slots.erase(it);
+    }
+    for (auto *slot : leaving)
+      unmount(*slot, owners);
+    return waited && !_dirty.empty();
+  }
+
+  // For tests (set_walk_check): what the slots say of each other is what their views mount, and
+  // the lists hold what they are said to. At a frame's start only the lists are looked at: what
+  // happened since the last one may have left slots to be mounted again, or without a mount.
+  // After the build nothing is without one; after emit a lazy slot may have let go of what it
+  // mounted, which the next build unmounts.
+  enum class walk_at_t : std::uint8_t
+  {
+    start,
+    built,
+    emitted,
+  };
+  void check_walk(walk_at_t at) const;
 
   void mark(slot_t &slot)
   {
@@ -2556,19 +2871,20 @@ private:
           slot.in_view = own(around);
           slot.set_in_view(slot.component, slot.in_view);
         }
-        const auto before = mounted_by(slot);
         run_view(slot);
         slot.shown = true;
-        for (const auto *mount : slot.mounts)
-          visit_mount(*mount, true);
-        // What it mounted until now and no longer does was reached by this frame's build, before
-        // its view ran: the next frame unmounts it, and has to be asked for.
-        if (!before.empty())
+        if (!slot.listed)
         {
-          const auto after = mounted_by(slot);
-          if (!std::includes(after.begin(), after.end(), before.begin(), before.end(), std::less<const slot_t *>{}))
-            wake_frame();
+          slot.listed = true;
+          _shown.push_back(&slot);
         }
+        // What it mounts that is new, or was given other props, is built now, for this frame:
+        // this frame's build is over.
+        build(&slot);
+        // What it mounted until now and no longer does is unmounted by the next frame's build,
+        // which has to be asked for.
+        if (!_orphans.empty())
+          wake_frame();
         mark(slot);
         _late_views += clock::now() - started;
       }
@@ -2591,26 +2907,22 @@ private:
     return true;
   }
 
-  // The slots of what a slot's view mounts, ordered, to tell whether a later view still mounts them.
-  [[nodiscard]] std::vector<const slot_t *> mounted_by(const slot_t &slot) const
-  {
-    std::vector<const slot_t *> out;
-    out.reserve(slot.mounts.size());
-    for (const auto *mount : slot.mounts)
-    {
-      if (const auto it = _slots.find(key_of(*mount)); it != _slots.end())
-        out.push_back(it->second.get());
-    }
-    std::sort(out.begin(), out.end(), std::less<const slot_t *>{});
-    return out;
-  }
-
-  // Let go of what a lazy slot's view made. What it mounted is no longer reached, and is unmounted
-  // by the next frame, which this asks for.
+  // Let go of what a lazy slot's view made. What it mounted has one mount fewer, and what
+  // nothing mounts now is unmounted by the next frame, which this asks for.
   void drop(slot_t &slot)
   {
-    if (!slot.mounts.empty())
+    if (!slot.children.empty())
+    {
+      std::vector<slot_t *> before;
+      before.swap(slot.children);
+      for (auto *child : before)
+      {
+        if (child)
+          release(slot, *child);
+      }
       wake_frame();
+    }
+    slot.remount = false;
     slot.output = {};
     slot.mounts.clear();
     slot.entries.clear();
@@ -2622,21 +2934,21 @@ private:
     slot.natural_valid = false;
   }
 
-  // After emit: every lazy slot that emit did not find in view or near this frame, because it is
-  // far out of view or because nothing that holds it was drawn at all, lets go of what it has.
+  // After emit: every lazy slot that is shown and that emit did not find in view or near this
+  // frame, because it is far out of view or because nothing that holds it was drawn at all, lets
+  // go of what it has.
   void sweep_lazy()
   {
-    if (!_lazy_slots)
-      return;
-    _lazy_slots = false;
-    for (auto &[key, slot] : _slots)
-    {
-      if (!slot->lazy)
-        continue;
-      _lazy_slots = true;
-      if (slot->shown && slot->seen != _frame)
-        drop(*slot);
-    }
+    std::erase_if(_shown,
+                  [&](slot_t *slot)
+                  {
+                    if (slot->shown && slot->seen == _frame)
+                      return false;
+                    if (slot->shown)
+                      drop(*slot);
+                    slot->listed = false;
+                    return true;
+                  });
   }
 
   // The hit-test list, from the entries as they stand: no view runs for it. A box is cut to the clips
@@ -2922,7 +3234,15 @@ private:
   std::vector<slot_t *> _touched;
   // Lazy children (G112): whether any slot is one, the frame count their `seen` is taken from, and
   // what this frame's emit spent running their views and laying them out.
-  bool _lazy_slots = false;
+  // The views to run (G115): slots that are dirty, in the order they were made so. One stays in
+  // it while nothing mounts it, and a build from emit leaves what is not its own.
+  std::vector<slot_t *> _dirty;
+  std::uint64_t _builds = 0;
+  std::uint64_t _takes = 0;
+  // Slots whose last mount went, since the last time what is not mounted was unmounted.
+  std::vector<slot_t *> _orphans;
+  // The lazy slots that are shown (G112), for the sweep after emit.
+  std::vector<slot_t *> _shown;
   std::uint64_t _frame = 0;
   std::chrono::nanoseconds _late_views{0};
   std::chrono::nanoseconds _late_layout{0};
@@ -3226,6 +3546,124 @@ vio::task_t<void> repaint_loop(window_t &window, runtime_t &runtime)
   runtime.wake_frame();
 }
 } // namespace
+
+namespace
+{
+walk_fault_t &walk_fault()
+{
+  static walk_fault_t fault;
+  return fault;
+}
+} // namespace
+
+void set_walk_check(walk_fault_t fault)
+{
+  walk_fault() = std::move(fault);
+}
+
+void runtime_t::check_walk(walk_at_t at) const
+{
+  const auto &fault = walk_fault();
+  if (!fault)
+    return;
+  const bool settled = at == walk_at_t::built;
+  const auto say = [&](const slot_t *slot, const char *what)
+  {
+    static constexpr const char *when[] = {" before the build", "", " after emit"};
+    char text[200];
+    std::snprintf(text, sizeof text, "frame %llu%s, component %p: %s", static_cast<unsigned long long>(_frame), when[int(at)], slot ? slot->component : nullptr, what);
+    fault(text);
+  };
+  // Each slot there is, with the slots whose views mount it, once for each mount.
+  std::unordered_map<const slot_t *, std::vector<const slot_t *>> mounted;
+  for (const auto &[key, slot] : _slots)
+    mounted.emplace(slot.get(), std::vector<const slot_t *>{});
+  const auto live = [&](const slot_t *slot) { return mounted.contains(slot); };
+  const auto in = [](const std::vector<slot_t *> &list, const slot_t *slot) { return std::count(list.begin(), list.end(), slot); };
+  const auto all_live = [&](const std::vector<slot_t *> &list, const char *what)
+  {
+    for (const auto *slot : list)
+    {
+      if (!live(slot))
+      {
+        say(nullptr, what);
+        return;
+      }
+    }
+  };
+  all_live(_dirty, "the list of views to run has a slot that is not there");
+  all_live(_shown, "the list of lazy slots shown has a slot that is not there");
+  all_live(_touched, "the list of slots that changed has a slot that is not there");
+  all_live(_orphans, "the list of slots nothing mounts has a slot that is not there");
+  if (at == walk_at_t::start)
+    return;
+  for (const auto &[key, slot] : _slots)
+  {
+    // One whose view is yet to run again here, having come from another window, mounts nothing.
+    if (slot->children.size() != slot->mounts.size() && !(slot->children.empty() && slot->dirty))
+      say(slot.get(), "the slots it mounts are not one for each mount of its view");
+    for (const auto *child : slot->children)
+    {
+      if (!child)
+      {
+        if (!slot->remount || !slot->queued)
+          say(slot.get(), "a mount of its view has no slot, and it is not to be given one");
+        continue;
+      }
+      if (const auto it = mounted.find(child); it != mounted.end())
+        it->second.push_back(slot.get());
+      else
+        say(slot.get(), "it mounts a slot that is not there");
+    }
+  }
+  const bool few = _slots.size() <= 4096;
+  for (const auto &[key, owned] : _slots)
+  {
+    const auto *slot = owned.get();
+    const auto &by = mounted[slot];
+    if (slot->refs != by.size())
+      say(slot, "its count of mounts is not the mounts that name it");
+    if (slot->leaving || slot->gone != 0)
+      say(slot, "it is marked as leaving, and is still here");
+    if (slot == _root)
+    {
+      if (slot->parent || slot->refs != 0)
+        say(slot, "the root is mounted");
+    }
+    else if (slot->refs == 0)
+    {
+      if (slot->parent)
+        say(slot, "nothing mounts it, and it has a parent");
+      if (settled || in(_orphans, slot) == 0)
+        say(slot, "nothing mounts it, and it is not about to leave");
+    }
+    else
+    {
+      if (!slot->parent || std::find(by.begin(), by.end(), slot->parent) == by.end())
+        say(slot, "its parent does not mount it");
+      else if (settled)
+      {
+        std::size_t steps = 0;
+        const auto *top = slot;
+        while (top->parent && live(top->parent) && steps++ <= _slots.size())
+          top = top->parent;
+        if (top != _root)
+          say(slot, "what mounts it does not lead to the root");
+      }
+    }
+    if (slot->dirty && !slot->lazy && !slot->queued)
+      say(slot, "its view is to run, and it is not in the list of those");
+    if (slot->lazy && slot->shown && !slot->listed)
+      say(slot, "it is lazy and shown, and not in the list of those");
+    // Looking a slot up in a list is the list's length: for the trees of tests that are not about size.
+    if (few && (slot->queued ? 1 : 0) != in(_dirty, slot))
+      say(slot, "it is not in the list of views to run as often as it says");
+    if (few && (slot->listed ? 1 : 0) != in(_shown, slot))
+      say(slot, "it is not in the list of lazy slots shown as often as it says");
+  }
+  if (settled && !_orphans.empty())
+    say(nullptr, "slots that nothing mounts were left after the build");
+}
 
 void set_renderer_source(renderer_source_t source)
 {

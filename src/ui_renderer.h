@@ -72,6 +72,12 @@ public:
 using renderer_source_t = std::function<std::unique_ptr<renderer_t>(window_t &)>;
 void set_renderer_source(renderer_source_t source);
 
+// For tests: when set, every frame of every window checks what the runtime keeps of which component
+// mounts which, and of the views that are to run (G115), against the views as they last ran, and
+// says here what does not hold. It looks at every component, which is what G115 is there to avoid.
+using walk_fault_t = std::function<void(const std::string &)>;
+void set_walk_check(walk_fault_t fault);
+
 // Each returns nullptr with `why` filled in when its API is unavailable here.
 std::unique_ptr<renderer_t> make_vulkan_renderer(window_t &window, const std::optional<vulkan_device_t> &shared, std::string &why);
 // With `lent` it draws with that context, the program's own on the window (G109), and makes none.

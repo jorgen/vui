@@ -224,7 +224,7 @@ platform code, and its tests run on the null backend.
 - **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
 - Not done is listed at the end of G112.
 
-## 6. What a frame costs (G113, G114): what is left to check
+## 6. What a frame costs (G113, G114, G115): what is left to check
 
 Added on 21 December 2026 from Windows.
 
@@ -244,6 +244,14 @@ Added on 21 December 2026 from Windows.
   `prim_store_t` is what Direct3D 12 does (`pipeline_t::write_prims` in `src/ui_d3d12.cpp`): one
   buffer for all frames, a plan a frame, and telling the store when a frame's plan has finished.
   `frame_stats_t::present` is zero for both, so `render` still includes their wait.
+- **The build without a walk (G115)** is all in `src/ui.cpp`, and neither GCC nor Clang has
+  compiled it. `./build/vui_tests -tc="ui frame*,ui dock*,ui lazy*"`: every frame of every test
+  checks what the runtime keeps of which component mounts which (`test/test_main.cpp`), and a
+  fault is reported as "the toolkit's record of what is mounted". Then by hand,
+  `./build/vui_ui_dock` on X11 and on Wayland: drag a tab out to a window of its own, drop it
+  beside and onto another panel, close a floating window that holds a panel from elsewhere. A
+  panel keeps what was typed or scrolled in it through each; one that starts afresh was
+  unmounted on the way.
 - Not done is listed at the end of G114.
 
 ## 7. Switches
