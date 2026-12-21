@@ -2649,3 +2649,42 @@ them over several. What a subtree draws outside its box is still a guess of 64 u
 known: a child cannot say that it draws nothing outside its box, which is what the 64 units
 cost the chips. A widget that cuts a large area into cells, so that a program needs no tile of
 its own.
+
+## G113. A moved box runs its view again only once something has asked where it is
+
+`update_bounds` ran the view of every pressable box that was somewhere else than a frame ago
+(G50), so that a view can fit what it shows to its own box. Almost no view asks for its box,
+and every one paid for those that do: scrolling or panning anything that holds pressables ran
+every view under it again, each frame it moved. `examples/ui_tree.cpp`, new with this, is 400
+rows of 250 cells, every cell a component with one box; with each box pressable and the tree
+moved a unit a step, 97,369 of its 100,402 views ran each frame, and it showed 38 frames in
+three seconds (Release, Direct3D 11, RX 5700 XT).
+
+`pressable_t::bounds()` and `laid_out()` now note on the pressable that they were asked, and a
+box that moved runs its view again only if either ever was. Where the box is, is still kept
+every frame: whoever asks later is told where it is now, and from then on a move runs the view.
+The note is not taken back, so a view that asked once and no longer does is run for moves it
+has no use for, which is what every view was until now. Asking from anywhere counts, a
+behaviour or another component's view as much as the view that shows the box: an accessor
+cannot tell who is calling, and the view of the box is what was run before. `bounds_event_t`
+(G107) is as it was.
+
+The same tree now runs one view a frame while it moves, the root's: 14.4 ms a frame of views
+where it was 25.8, 0.1 ms of layout where it was 26.6, and 89 frames in the three seconds. What
+is left is the walk of every slot and the hit-test list of every box, which are their own
+decisions.
+
+`examples/ui_tree.cpp` is the benchmark for those too: where the chips (G45) are a great deal
+drawn by few components, it is a great many components with one small thing changing, and what a
+frame costs there says what follows the size of the tree and not the size of the change.
+`vui_ui_tree --bench` runs five cases for three seconds each: one cell changing, a box beside
+the tree changing, the tree moved, rows too small to hold a chunk of their own (G29), and
+100,000 rows mounted lazy (G112).
+
+Tested (`test/test_ui_frame.cpp`, null backend): of two pressable boxes that move together,
+the one whose view asks for its bounds runs again for the place its first layout gave it and
+for each move, and is told the new box; the other's view runs once; its bounds are where it is
+all the same, and from the frame something asked for them a move runs its view too. Seen to
+fail without the change, the second view having run for every move.
+
+Not verified: Linux and macOS, where this has not been compiled.

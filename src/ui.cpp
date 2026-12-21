@@ -2653,7 +2653,8 @@ private:
   }
 
   // Each pressable's box as drawn this frame; the first box showing it wins. A change rebuilds the
-  // component that shows it, which is how a view learns its own size (G50).
+  // component that shows it, which is how a view learns its own size (G50), if anything has asked
+  // for the box (G113).
   void update_bounds()
   {
     // A new scale is a new size in pixels for every box, though none moved.
@@ -2670,7 +2671,10 @@ private:
       {
         source->_bounds = item.rect;
         source->_laid_out = item.whole;
-        invalidate(*item.slot);
+        // Kept for whoever asks; the view runs again only if something has (G113). Most boxes
+        // are never asked about, and one that moved would otherwise run its view each frame.
+        if (source->_bounds_read)
+          invalidate(*item.slot);
       }
       if (moved || rescaled)
       {

@@ -216,10 +216,11 @@ struct hover_event_t
 
 // The box that shows a pressable is somewhere else, or another size, than a frame ago, or the
 // window's scale changed and with it the box's size in pixels (G107). Sent after the layout that
-// placed it, with what bounds() and laid_out() give from then on. A view is rebuilt for a change
-// of its box without it; this is for a behaviour that makes something to fit the box, such as a
-// texture drawn at the size it is shown: `laid_out`, the whole box, times scope_t::scale(). Only
-// what subscribes pays for it, and it hears of changes from then on, not of where the box is.
+// placed it, with what bounds() and laid_out() give from then on. A view that has asked for its
+// box is rebuilt for a change of it without this (G113); this is for a behaviour that makes
+// something to fit the box, such as a texture drawn at the size it is shown: `laid_out`, the whole
+// box, times scope_t::scale(). Only what subscribes pays for it, and it hears of changes from then
+// on, not of where the box is.
 struct bounds_event_t
 {
   const pressable_t *source = nullptr;
@@ -614,15 +615,19 @@ public:
   }
   // Where the box showing it was in the last frame, in window layout units and cut to whatever
   // clips it (G50); empty until it has been drawn. A change rebuilds the component that shows it,
-  // so a view can fit what it shows to its own box, a frame later.
+  // so a view can fit what it shows to its own box, a frame later -- from the first time anything
+  // asks, here or of laid_out(): a box nobody has asked about moves without its view running
+  // again (G113).
   [[nodiscard]] rect_t bounds() const noexcept
   {
+    _bounds_read = true;
     return _bounds;
   }
   // The same box where layout put it, whole, before any clip cut it (G64): how tall a list is that
   // scrolls inside a smaller box. Its offset follows the scroll; its size is the content's.
   [[nodiscard]] rect_t laid_out() const noexcept
   {
+    _bounds_read = true;
     return _laid_out;
   }
   // The answer to a drag over it (G70): what a drop would do, `none` to refuse. Set from a behaviour
@@ -655,6 +660,8 @@ private:
   std::vector<std::string> _drop_formats;
   rect_t _bounds;
   rect_t _laid_out;
+  // Something has asked for either: only then is a change worth running the view again (G113).
+  mutable bool _bounds_read = false;
   std::uint64_t _bounds_frame = 0;
 };
 

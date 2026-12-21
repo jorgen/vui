@@ -219,6 +219,7 @@ cmake --build --preset dist-windows
 | `vui_ui_list` | a list of rows that grows and shrinks |
 | `vui_ui_feed` | a UI fed from a socket |
 | `vui_ui_chips` | 200,000 chips, the stress test |
+| `vui_ui_tree` | 100,000 components with one small thing changing, the other stress test |
 | `vui_ui_widgets` | the widget set |
 | `vui_ui_text` | labels, line edits, a notes pane and a log fed by a timer |
 | `vui_ui_cells` | a terminal's grid of styled cells on one canvas: colours, bold and italic, underline styles, fallback fonts, raw keys and mouse |

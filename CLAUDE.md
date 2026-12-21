@@ -68,10 +68,12 @@ readme.
 - vui code lives in `namespace vui`, so vio names are always written `vio::`.
 - Text widgets (G50) are fixed-width: `text_t::advance` puts text on a grid, so caret and selection
   are column arithmetic. A text input reads `typing_event_t`, never a merge of keys and text,
-  which reorders them. A view that sizes itself from `pressable_t::bounds()` must not place
-  anything that can grow the box being measured, or it grows every frame; put it in a
-  `box_t{.clip = true}` that has a size of its own or is given one, which then does not grow to
-  fit its children (a clipping box with neither is as large as its content).
+  which reorders them. A box that moves runs its view again only once something has called
+  `bounds()` or `laid_out()` on its pressable (G113). A view that sizes itself from
+  `pressable_t::bounds()` must not place anything that can grow the box being measured, or it
+  grows every frame; put it in a `box_t{.clip = true}` that has a size of its own or is given
+  one, which then does not grow to fit its children (a clipping box with neither is as large as
+  its content).
 - `examples/explorer/` has a shell layer the same way (`shell.h`, one file per platform), and
   `vui_explorer --probe` checks it in CI. A folder streams in batches from a worker thread; keep
   anything per file out of `shell::list`.
