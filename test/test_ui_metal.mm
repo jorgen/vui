@@ -662,7 +662,10 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
   struct seen_t
   {
     int frames = 0;
+    int frames_drawn = 0;
     int frames_resizing = 0;
+    // How far the test has come, for when it does not finish.
+    const char *stage = "opening the window";
     std::vector<std::string> reports;
     vui::extent_t before;
     vui::extent_t after;
@@ -671,6 +674,7 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
   };
   vio::event_loop_t loop;
   seen_t seen;
+  INFO("stopped while " << seen.stage << ", after " << seen.frames << " frames, " << seen.frames_drawn << " of them drawn and " << seen.frames_resizing << " during the resize");
   run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     REQUIRE(display.has_value());
@@ -684,15 +688,19 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
       config.api = ui::render_api_t::metal;
       config.background = {1, 1, 1, 1};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_stats = [&seen, view](const ui::frame_stats_t &) {
+      config.on_stats = [&seen, view](const ui::frame_stats_t &stats) {
         ++seen.frames;
+        if (stats.presented)
+          ++seen.frames_drawn;
         if ([view inLiveResize])
           ++seen.frames_resizing;
       };
       auto running = ui::run(*window, root, std::move(config));
+      seen.stage = "waiting for the first frames";
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       seen.before = window->size();
+      seen.stage = "holding the window's edge";
       // The lower right corner, in the window's own coordinates (origin at the lower left).
       const NSRect frame = [ns_window frame];
       NSPoint at = NSMakePoint(frame.size.width - 2, 2);
@@ -711,20 +719,25 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
       // tracking, and draws, until the release.
       for (int i = 0; i < 10; ++i)
         (void)co_await vio::sleep(loop, 20ms);
+      seen.stage = "waiting for the resize to end";
       post(NSEventTypeLeftMouseUp, at);
       for (int i = 0; i < 50 && !(window->size() != seen.before && ![view inLiveResize]); ++i)
         (void)co_await vio::sleep(loop, 20ms);
+      seen.stage = "waiting after the resize";
       for (int i = 0; i < 10; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       seen.after = window->size();
+      seen.stage = "reading the window back";
       seen.image = capture_window(*window);
       seen.scale = window->scale();
+      seen.stage = "closing the window";
       window->close();
       co_await std::move(running);
+      seen.stage = "closing the display";
     }
     loop.stop();
   }(loop, seen));
-  MESSAGE("size " << seen.before.width << "x" << seen.before.height << " -> " << seen.after.width << "x" << seen.after.height << ", frames " << seen.frames << ", during the resize " << seen.frames_resizing);
+  MESSAGE("size " << seen.before.width << "x" << seen.before.height << " -> " << seen.after.width << "x" << seen.after.height << ", frames " << seen.frames << " (" << seen.frames_drawn << " drawn), during the resize " << seen.frames_resizing);
   CHECK(seen.after.width > seen.before.width);
   CHECK(seen.after.height > seen.before.height);
   CHECK(seen.frames_resizing > 0);
