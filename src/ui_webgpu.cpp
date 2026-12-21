@@ -229,8 +229,14 @@ public:
     co_return true;
   }
 
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
+
   bool render(const display_list_t &list) override
   {
+    _presented = false;
     if (_lost)
       return false;
     const extent_t target = list.framebuffer;
@@ -343,6 +349,7 @@ public:
     wgpuTextureViewRelease(view);
     wgpuTextureRelease(current.texture);
     // The canvas shows what was drawn when the browser's task ends; there is nothing to present.
+    _presented = true;
     return true;
   }
 
@@ -626,6 +633,7 @@ private:
   std::string _description;
   bool _encode_srgb = true;
   bool _lost = false;
+  bool _presented = false;
 };
 } // namespace
 

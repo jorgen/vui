@@ -5474,6 +5474,8 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
     // window says that one is lost: the frame says so, and so does the event (repaint_loop), for
     // a program that takes frames of its own and got that one.
     const bool draws = renderer && (frame->damaged || !runtime.same_picture());
+    // `given`: the renderer took the frame. `drawn`: and the display has it.
+    bool given = false;
     bool drawn = false;
     if (draws && !renderer->render(runtime.display_list()))
     {
@@ -5494,16 +5496,20 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
     else if (draws)
     {
       replaced = 0;
-      drawn = true;
-      runtime.drawn();
+      given = true;
+      // A renderer that had nothing to draw into has shown nothing (G120): the display has what
+      // it had, and the next frame is drawn though it shows what this one does.
+      drawn = renderer->presented();
+      if (drawn)
+        runtime.drawn();
     }
     // The window gave a frame and the display gets none for it.
     if (!drawn)
       window.drop_frame();
     runtime.stats().presented = drawn;
     runtime.stats().render = draws ? std::chrono::steady_clock::now() - rendering : std::chrono::nanoseconds{};
-    runtime.stats().sent = !drawn ? 0 : renderer->keeps_chunks() ? renderer->sent() : runtime.stats().prims;
-    runtime.stats().present = drawn ? renderer->presenting() : std::chrono::nanoseconds{};
+    runtime.stats().sent = !given ? 0 : renderer->keeps_chunks() ? renderer->sent() : runtime.stats().prims;
+    runtime.stats().present = given ? renderer->presenting() : std::chrono::nanoseconds{};
     if (runtime.config().on_stats)
       runtime.config().on_stats(runtime.stats());
   }

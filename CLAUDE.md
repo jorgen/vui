@@ -225,7 +225,10 @@ readme.
   changes, and only a test that counts renders will show it (`counting_t` in
   `test/test_ui_frame.cpp`). `frame_stats_t::presented` says whether a frame was drawn. A
   backend whose next frame waits for the display to have shown the last has to implement
-  `window_backend_t::frame_dropped`, as Wayland does.
+  `window_backend_t::frame_dropped`, as Wayland does. A renderer that returns true from
+  `render` without having given the display the frame, for want of something to draw into, has
+  to say so in `renderer_t::presented()` (G120): a frame taken for drawn that was not is a
+  window that shows the one before it until something changes.
 - A slot keeps its layout while the children on the way to a change come out the size they were,
   and no frame lists every box (G117). What has to be kept in step: `entry_t::target` says a
   box takes presses, and `add_drawn` puts it in `drawn_t::press`, the box that hit testing goes

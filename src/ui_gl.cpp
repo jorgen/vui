@@ -797,10 +797,15 @@ public:
   {
     return _presenting;
   }
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
 
   bool render(const display_list_t &list) override
   {
     _presenting = {};
+    _presented = false;
     if (!_context.make_current())
       return false;
     if (list.framebuffer.width <= 0 || list.framebuffer.height <= 0)
@@ -815,6 +820,7 @@ public:
     const auto presenting = std::chrono::steady_clock::now();
     const bool swapped = bool(_context.swap_buffers());
     _presenting = std::chrono::steady_clock::now() - presenting;
+    _presented = swapped;
     return swapped;
   }
 
@@ -826,6 +832,7 @@ private:
   std::unique_ptr<pipeline_t> _pipeline;
   std::string _name;
   std::chrono::nanoseconds _presenting{0};
+  bool _presented = false;
 };
 
 // GL 4.1 core, which the shader is: macOS has no more, and every desktop driver has it.

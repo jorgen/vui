@@ -3424,3 +3424,40 @@ that changed. Each part fails without its line, 4 ways: names taken back not cou
 pressable destroyed not counted out, names given twice counted twice, and the window not told
 once more. The four tests that failed on macOS pass on Windows in the order that failed them,
 and the whole suite passes in the order of its files and in the order of its names.
+
+## G120. A frame the renderer had nothing to draw into is not taken for drawn
+
+A renderer that cannot draw a frame is not always a renderer that is lost. Metal passes a frame
+over when no drawable comes in time, or one of another size does. Vulkan does when its swap
+chain is out of date, cannot be made, or is none for a window that is minimized. Direct3D does
+when the window is minimized, and its frame is not shown when nothing shows the window
+(`DXGI_STATUS_OCCLUDED`). WebGPU does when the canvas gives no texture, and all of them when
+the framebuffer has no size. Each returns true from `render`, as it must: false is a lost
+device, and makes a new renderer (G88). "The frame is skipped, and the next one draws", as
+`src/ui_metal.mm` has it, and until G118 the next one did, since every wake was a frame drawn.
+
+Since G118 a frame that shows what the last one drawn shows is not drawn, and the frame loop
+took every `render` that returned true for a frame drawn. A frame that was passed over was
+then the last one drawn, as far as the loop knew, and the window went on showing the one
+before it for as long as nothing in it changed. Found by reading the renderers after G118
+failed a test on macOS, not by a window seen to do it.
+
+Now:
+
+- **`renderer_t::presented()`** says whether the last `render` gave the display the frame. It
+  is true unless a renderer says otherwise, and each of the six says so on the paths above.
+- **A frame that was given and not presented is not noted as drawn** (`runtime_t::drawn`), so
+  the next frame is drawn whatever it shows, as every frame was before G118.
+  `frame_stats_t::presented` is false for it, and the window is told that nothing came of the
+  frame it gave (`window_t::drop_frame`): on Wayland nothing was committed, so the frame
+  callback would not come.
+- Its `render`, `sent` and `present` are the renderer's, as they were: it was called.
+
+Tested, in `test/test_ui_frame.cpp` on the null backend, with a renderer that passes over the
+second frame it is given, keeping chunks and not. That frame is worked out and not presented;
+the next shows what it showed and is drawn; and the one after that, which shows the same, is
+not. It fails with the loop taking every frame given for drawn.
+
+Not verified: the paths themselves. Each renderer was changed by a flag set where it returns,
+and none of the conditions was made to happen: no test takes a drawable away from Metal, puts
+a swap chain out of date, or covers a Direct3D window.

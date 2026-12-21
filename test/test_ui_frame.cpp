@@ -267,6 +267,10 @@ struct fake_renderer_t final : ui::detail::renderer_t
   bool fails = false;
   // The call of render() that fails, counted from 1, and every one after it; 0 for none.
   int fails_at = 0;
+  // The call of render() that has nothing to draw into, counted from 1, as a window with no
+  // drawable has: it draws nothing, says so, and can still draw; 0 for none.
+  int passes_at = 0;
+  bool shown = true;
   // Counts the frames it drew.
   int *renders = nullptr;
   int asked = 0;
@@ -278,10 +282,17 @@ struct fake_renderer_t final : ui::detail::renderer_t
     ++asked;
     if (fails || (fails_at != 0 && asked >= fails_at))
       return false;
+    shown = asked != passes_at;
+    if (!shown)
+      return true;
     last_sent = keeps ? store.plan(list).sent : list.prims.size();
     if (renders)
       ++*renders;
     return true;
+  }
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return shown;
   }
   [[nodiscard]] std::string describe() const override
   {
@@ -3511,6 +3522,8 @@ struct still_scene_t : stepper_t
 struct counting_t
 {
   int renders = 0;
+  // The call of render() that the renderer passes over (fake_renderer_t::passes_at).
+  int passes_at = 0;
   fakes_t fakes;
   explicit counting_t(bool keeps = true)
     : fakes([this, keeps](int)
@@ -3518,6 +3531,7 @@ struct counting_t
               auto renderer = std::make_unique<fake_renderer_t>();
               renderer->keeps = keeps;
               renderer->renders = &renders;
+              renderer->passes_at = passes_at;
               return renderer;
             })
   {
@@ -3655,6 +3669,59 @@ const ui::run_t *six_run(const frame_seen_t &frame)
   return nullptr;
 }
 } // namespace
+
+// Metal with no drawable in time, a swap chain that is out of date: the renderer is given the
+// frame, has nothing to draw it into, and is no worse for it. The display shows what it showed.
+TEST_CASE("ui frame: a frame the renderer had nothing to draw into is not taken for drawn (G120)")
+{
+  for (const bool keeps : {true, false})
+  {
+    CAPTURE(keeps);
+    counting_t counting(keeps);
+    counting.passes_at = 2;
+    int &renders = counting.renders;
+    still_scene_t root;
+    frames_t frames;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        REQUIRE(!frames.empty());
+        CHECK(renders == 1);
+        co_await press_next(loop, window);
+        CHECK(renders == 1);
+
+        // The blue box is wider, and the renderer passes the frame over: no frame was drawn.
+        std::size_t before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(root.step == 2);
+        REQUIRE(frames.size() > before);
+        CHECK(renders == 1);
+        CHECK(presented(frames, before) == 0);
+        const auto wider = frames.back();
+        CHECK(!same_drawn(wider, frames[0]));
+
+        // The next frame shows what that one did, which the display never got: it is drawn.
+        before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(root.step == 3);
+        REQUIRE(frames.size() > before);
+        CHECK(same_drawn(frames.back(), wider));
+        CHECK(renders == 2);
+        CHECK(presented(frames, before) == 1);
+        CHECK(frames[before].stats.presented);
+
+        // And once the display has it, a frame that shows the same is not drawn again.
+        before = frames.size();
+        window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, true});
+        window.impl()->on_input(vui::key_event_t{vui::key_t::a, 0, vui::modifier_t::none, false});
+        co_await settle(loop);
+        CHECK(renders == 2);
+        CHECK(presented(frames, before) == 0);
+      },
+      [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+  }
+}
 
 TEST_CASE("ui frame: the same prims at the same place are another picture when they are cut, or at another size")
 {

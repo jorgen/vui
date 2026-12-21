@@ -1351,10 +1351,15 @@ public:
   {
     return _presenting;
   }
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
 
   bool render(const display_list_t &list) override
   {
     _presenting = {};
+    _presented = false;
     if (draw(list))
       return true;
     // Whatever went wrong may be the device's: the renderer that replaces this one, and any after
@@ -1492,6 +1497,8 @@ private:
         _stale = true;
       else if (presented != VK_SUCCESS)
         return false;
+      // Out of date, the image was not shown.
+      _presented = presented != VK_ERROR_OUT_OF_DATE_KHR;
       return true;
     }
     return true;
@@ -1667,6 +1674,7 @@ private:
   std::unique_ptr<pipeline_t> _pipeline;
   std::array<frame_slot_t, 2> _frames{};
   std::chrono::nanoseconds _presenting{0};
+  bool _presented = false;
   std::size_t _index = 0;
   VkSwapchainKHR _swapchain = VK_NULL_HANDLE;
   VkExtent2D _extent{};

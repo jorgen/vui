@@ -65,6 +65,14 @@ public:
   {
     return {};
   }
+  // Whether the last render() that returned true gave the display the frame. One that had nothing
+  // to draw into passes the frame over and is still a renderer that can draw: a window with no
+  // size, no drawable in time, a swap chain that is out of date or that nothing shows. The display
+  // then shows what it showed, and the frame loop must not take the frame for drawn (G120).
+  [[nodiscard]] virtual bool presented() const noexcept
+  {
+    return true;
+  }
 };
 
 // For tests: when set, the frame loop takes every renderer from here instead of choosing one, so a

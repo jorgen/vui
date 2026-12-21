@@ -732,10 +732,15 @@ public:
   {
     return _presenting;
   }
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
 
   bool render(const display_list_t &list) override
   {
     _presenting = {};
+    _presented = false;
     const extent_t wanted = clamp_extent(list.framebuffer);
     if (wanted.width <= 0 || wanted.height <= 0 || IsIconic(_hwnd))
     {
@@ -779,6 +784,7 @@ public:
       return true;
     if (is_lost(hr) || FAILED(hr))
       return false;
+    _presented = true;
     return true;
   }
 
@@ -818,6 +824,7 @@ private:
   device_t _d;
   std::unique_ptr<pipeline_t> _pipeline;
   std::chrono::nanoseconds _presenting{0};
+  bool _presented = false;
   HWND _hwnd = nullptr;
   com_t<IDXGISwapChain1> _swapchain;
   com_t<ID3D11RenderTargetView> _target;

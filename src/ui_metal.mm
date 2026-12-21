@@ -478,8 +478,14 @@ public:
     return "metal: " + _name + (_borrowed ? " (the program's device)" : "");
   }
 
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
+
   bool render(const display_list_t &list) override
   {
+    _presented = false;
     if (_lost->load())
       return false;
     if (list.framebuffer.width <= 0 || list.framebuffer.height <= 0)
@@ -535,6 +541,7 @@ public:
         [commands waitUntilScheduled];
         [drawable present];
       }
+      _presented = drawn;
     }
     return true;
   }
@@ -548,6 +555,7 @@ private:
   pipeline_t _pipeline;
   std::array<frame_slot_t, 3> _slots;
   std::size_t _next = 0;
+  bool _presented = false;
   std::shared_ptr<std::atomic<bool>> _lost = std::make_shared<std::atomic<bool>>(false);
   std::string _name;
 };

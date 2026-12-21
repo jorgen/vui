@@ -1174,10 +1174,15 @@ public:
   {
     return _presenting;
   }
+  [[nodiscard]] bool presented() const noexcept override
+  {
+    return _presented;
+  }
 
   bool render(const display_list_t &list) override
   {
     _presenting = {};
+    _presented = false;
     // Whatever path leaves without submitting a frame has not uploaded the atlas's changes.
     struct skipped_t
     {
@@ -1232,6 +1237,7 @@ public:
     // Occluded is not an error: the frame was simply not shown.
     if (FAILED(presented) || frame.done == 0)
       return false;
+    _presented = presented != DXGI_STATUS_OCCLUDED;
     return _d.device->GetDeviceRemovedReason() == S_OK;
   }
 
@@ -1295,6 +1301,7 @@ private:
   com_t<ID3D12GraphicsCommandList> _cmd;
   std::unique_ptr<pipeline_t> _pipeline;
   std::chrono::nanoseconds _presenting{0};
+  bool _presented = false;
 };
 } // namespace
 
