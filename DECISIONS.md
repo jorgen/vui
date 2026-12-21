@@ -3382,3 +3382,45 @@ Not verified: Linux and macOS, where this has not been compiled, `frame_dropped`
 Wayland backend least of all; any renderer but Direct3D 11, though none was changed; whether a
 WebGPU canvas keeps its picture through frames that draw nothing; and the examples by hand.
 The figures above are from messages posted to the window, not from a hand on the mouse.
+
+## G119. Every box is listed for drag formats only while a pressable names some
+
+G112 to G118 were pushed from Windows and did not pass on the two systems they had not been
+built on. On Linux `src/ui.cpp` did not compile: `std::memcmp` with no `<cstring>`, which
+MSVC's headers bring in by another way. On macOS four tests of what a frame goes through
+failed, each counting every box where it expected the one that changed, and the same four fail
+on Windows when a test that names drag formats is run before them (`-ob=name`).
+
+That was G102's latch. "No frame looks for names until some view has given some" was a flag of
+the process, which the first `take_formats` set and nothing cleared, and with it set every
+frame lists every box (`all()`, G117) to find the pressables that are shown and name formats.
+On macOS `test/test_cocoa.mm` names one and comes before `test/test_ui_frame.cpp`; on Windows
+the tests that name some come after it. The tests were right about the frames they measured
+and wrong to depend on what had run before them. A program was no better off: one drop zone,
+shown once and long gone, left every frame of every window listing every box.
+
+Now:
+
+- **The flag is a count** of the pressables that name formats (`detail::formats_named`).
+  `take_formats` counts one in when it is given names and out when it is given none, and a
+  pressable that still names some is counted out when it is destroyed. A move leaves the names
+  with the pressable that had them, as before, so that is where they are counted.
+- **A frame lists every box for formats while the count is not zero**, whether or not the
+  pressable is shown: without the list the runtime cannot tell that it is not in its window.
+  And once more after the count is zero, if the window was last told some names, to take them
+  back (`_reported_formats`).
+- The count is atomic. The flag was written by whichever thread a view named formats on.
+
+What it does not do: while one pressable names formats anywhere in the process, every frame of
+every window still lists every box. Knowing which runtime shows it, and looking again only
+when a box that names some is placed or let go, is not done.
+
+Tested, in `test/test_ui_frame.cpp` on the null backend. With a view that names a format, a
+frame in which one cell changes lists all 32 boxes. When the view takes its names back, the
+next frame lists them once more and the window's list is empty, and the frame after places the
+two boxes that changed. Named again and shown no more, the window's list is empty and the 31
+boxes that are left are still listed. With the view destroyed a frame places the two boxes
+that changed. Each part fails without its line, 4 ways: names taken back not counted out, a
+pressable destroyed not counted out, names given twice counted twice, and the window not told
+once more. The four tests that failed on macOS pass on Windows in the order that failed them,
+and the whole suite passes in the order of its files and in the order of its names.

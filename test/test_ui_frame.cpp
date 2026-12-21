@@ -3196,6 +3196,98 @@ TEST_CASE("ui frame: the boxes placed again are those of what moved or changed, 
 
 namespace
 {
+// A cell that takes a format from a drag another program brings.
+struct taker_t
+{
+  ui::pressable_t zone;
+  ui::node_t view() const
+  {
+    return ui::box_t{.size = {4, 4}, .color = green, .events = zone};
+  }
+  ui::behaviour_t behave(ui::scope_t &)
+  {
+    zone.take_formats({"application/x-taken"});
+    auto drops = ui::subscribe<ui::drop_event_t>(zone);
+    while (co_await drops)
+    {
+    }
+  }
+};
+
+// A shelf, and under it a taker until the first step.
+struct taken_t : stepper_t
+{
+  shelf_t shelf;
+  std::unique_ptr<taker_t> taker = std::make_unique<taker_t>();
+  ui::node_t view() const
+  {
+    std::vector<ui::node_t> all;
+    all.push_back(ui::at_t{.x = 40, .y = 80, .children = {ui::mount(shelf)}});
+    if (step == 0)
+      all.push_back(ui::at_t{.x = 40, .y = 120, .children = {ui::mount(*taker)}});
+    return stage(std::move(all));
+  }
+};
+} // namespace
+
+// The frames of the tests above place the boxes that changed and no others. They would list
+// every box had a test before them left the toolkit looking for formats, as one did on macOS,
+// where a test that names some comes first.
+TEST_CASE("ui frame: every box is listed for the formats that views take from a drag only while a pressable names some (G119)")
+{
+  taken_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          REQUIRE(!frames.empty());
+          const std::vector<std::string> named{"application/x-taken"};
+          const auto press_cell = [&](int cell) -> vio::task_t<std::size_t>
+          {
+            const std::size_t before = frames.size();
+            click(window, {40.0 + 5 * cell + 1, 81});
+            co_await settle(loop);
+            REQUIRE(root.shelf.cells[std::size_t(cell)]->presses == 1);
+            REQUIRE(frames.size() > before);
+            co_return before;
+          };
+          CHECK(window.impl()->drop_formats == named);
+
+          // One cell changes, and every box is listed: the button, the thirty cells and the taker.
+          std::size_t before = co_await press_cell(1);
+          CHECK(frames[before].stats.items == 32);
+          CHECK(frames.back().stats.items == 32);
+
+          // It takes its names back: the next frame lists every box once more, to tell the window,
+          // and the ones after it place what changed, the cell pressed and the one that had the
+          // focus.
+          root.taker->zone.take_formats({});
+          before = co_await press_cell(2);
+          CHECK(frames[before].stats.items == 32);
+          CHECK(window.impl()->drop_formats.empty());
+          before = co_await press_cell(3);
+          CHECK(work_since(frames, before).boxes == 2);
+
+          // Named again, twice over, which counts once, and shown no more: nothing is read for it,
+          // and it is looked for still, among the thirty-one boxes that are left.
+          root.taker->zone.take_formats(named);
+          root.taker->zone.take_formats(named);
+          before = co_await press_cell(4);
+          CHECK(window.impl()->drop_formats == named);
+          co_await press_next(loop, window);
+          CHECK(window.impl()->drop_formats.empty());
+          before = co_await press_cell(5);
+          CHECK(frames.back().stats.items == 31);
+
+          // Gone: no pressable names any, and no frame lists every box.
+          root.taker.reset();
+          before = co_await press_cell(6);
+          CHECK(work_since(frames, before).boxes == 2);
+        });
+}
+
+namespace
+{
 // A box that shows the pressable it is given, and beside it one of its own that a press widens
 // by nothing: its view runs again and gives what it gave.
 struct shows_t

@@ -235,7 +235,12 @@ readme.
   where it was unless `mark()` reached it (`unplace`): whatever moves or cuts a box without
   marking its slot, and without moving where the slot is drawn, leaves `bounds()` as it was.
   `all()` is the list of every box and is made only when called: use `at()` for what is at a
-  point and `owner_of()` for the slot that shows a pressable. It is also the only walk that
+  point and `owner_of()` for the slot that shows a pressable. Every frame calls it while any
+  pressable in the process names drag formats (`take_formats`, counted in
+  `detail::formats_named`, G119), so a test that measures what a frame goes through must not
+  leave one alive, nor keep anything else of the process's that changes what a frame does:
+  the suite runs in the order of its files' names, which is another order on each system, and
+  has to pass in any (`./build/vui_tests -ob=name`). It is also the only walk that
   comes to a slot with nothing to press in it, so it is what `runtime_placed` asks
   (`slot_t::corner_in`): nothing else says where such a slot is. `detail::set_walk_check` checks
   each of these against the long way round in every frame of every test (`check_kept`,

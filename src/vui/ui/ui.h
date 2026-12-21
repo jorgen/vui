@@ -577,6 +577,13 @@ public:
     _raw_input = other._raw_input;
     return *this;
   }
+  // The formats it names are its own, which a move leaves where they are, and it is counted for
+  // as long as it names some (G119).
+  ~pressable_t()
+  {
+    if (!_drop_formats.empty())
+      take_formats({});
+  }
 
   // The pointer is over it.
   [[nodiscard]] bool hovered() const noexcept
@@ -645,6 +652,8 @@ public:
   // (G102). The window reads, of what such a drag offers, the formats named by the views that are
   // shown and listen for drops, so each view finds its own in drop_event_t::data and answers by
   // them. Said once, where the behaviour starts. A drag of this program's own needs no naming.
+  // While any pressable names some, shown or not, every frame lists every box to find them
+  // (G119): no names takes them back.
   void take_formats(std::vector<std::string> names);
 
 private:

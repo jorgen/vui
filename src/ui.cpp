@@ -52,11 +52,11 @@ namespace vui::ui
 {
 namespace detail
 {
-// Whether any view has named formats it takes from a drag (G102): until one has, no frame looks
-// for them.
-bool &formats_named() noexcept
+// How many pressables name formats they take from a drag (G102): while none does, no frame looks
+// for them (G119).
+std::atomic<std::size_t> &formats_named() noexcept
 {
-  static bool named = false;
+  static std::atomic<std::size_t> named{0};
   return named;
 }
 
@@ -937,8 +937,10 @@ public:
     if (_dock)
       dock_laid_out(*_dock, *this);
     take_focus_request();
-    // Every box, for the two that ask for them all each frame.
-    if (_config.on_layout || formats_named())
+    // Every box, for the two that ask for them all each frame: the formats while a pressable
+    // names some, and once more to take back what the window was told (G119).
+    const bool formats = formats_named().load(std::memory_order_relaxed) != 0 || !_reported_formats.empty();
+    if (_config.on_layout || formats)
       (void)all();
     _stats.display_list = clock::now() - emitting - _late_views - _late_layout;
     _stats.prims = _drawn;
@@ -950,7 +952,7 @@ public:
     // An answer to a drag given since the last event: told now rather than at the next move.
     if (_drop_target)
       report_drop_answer();
-    if (formats_named())
+    if (formats)
       report_drop_formats();
     if (_config.on_layout)
       _config.on_layout(all());
@@ -5680,8 +5682,12 @@ float scope_t::scale() const noexcept
 
 void pressable_t::take_formats(std::vector<std::string> names)
 {
+  // Counted for as long as it names some (G119).
+  if (_drop_formats.empty() && !names.empty())
+    detail::formats_named().fetch_add(1, std::memory_order_relaxed);
+  else if (!_drop_formats.empty() && names.empty())
+    detail::formats_named().fetch_sub(1, std::memory_order_relaxed);
   _drop_formats = std::move(names);
-  detail::formats_named() = true;
 }
 
 void scope_t::cancel()
