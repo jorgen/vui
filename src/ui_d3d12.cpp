@@ -37,6 +37,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <vector>
 
 #include "shaders/ui_dxbc.h"
+#include "ui_prim_store.h"
 #include "ui_renderer.h"
 
 namespace vui::ui::detail
@@ -631,22 +633,47 @@ public:
     return true;
   }
 
-  // Grow `buffer` to hold `prims` and copy them in. One per frame in flight, so nothing the GPU
-  // still reads is overwritten.
-  bool upload(buffer_t &buffer, std::span<const prim_t> prims)
+  // The instance buffer as `list` needs it (G114): the prims of the chunks it does not hold yet
+  // are copied into the ranges the store gives them, and the rest are there from the frames
+  // before. One buffer for every frame in flight, in an upload heap and mapped for good. The GPU
+  // may be reading it for a frame not yet finished, so the store gives out a range again only once
+  // the frames that drew from it are done, which finished() tells it; and a buffer the store has
+  // replaced is kept until the frames that drew from it are. Null when a buffer cannot be made.
+  const prim_store_t::plan_t *write_prims(const display_list_t &list)
   {
-    const std::uint64_t needed = std::max<std::uint64_t>(prims.size_bytes(), sizeof(prim_t));
-    if (buffer.capacity < needed)
+    const auto &plan = _store.plan(list, _completed);
+    std::erase_if(_retired, [&](const retired_t &old) { return old.last <= _completed; });
+    if (plan.fresh || !_prims.resource)
     {
-      std::uint64_t capacity = 64 * sizeof(prim_t);
-      while (capacity < needed)
-        capacity *= 2;
-      if (!make_buffer(_d.device.get(), buffer, capacity, D3D12_HEAP_TYPE_UPLOAD))
-        return false;
+      if (_prims.resource)
+        _retired.push_back({std::move(_prims), plan.frame - 1});
+      if (!make_buffer(_d.device.get(), _prims, std::uint64_t(plan.capacity) * sizeof(prim_t), D3D12_HEAP_TYPE_UPLOAD))
+      {
+        _store.forget();
+        return nullptr;
+      }
     }
-    if (!prims.empty())
-      std::memcpy(buffer.mapped, prims.data(), prims.size_bytes());
-    return true;
+    for (const auto &write : plan.writes)
+      std::memcpy(static_cast<std::byte *>(_prims.mapped) + std::size_t(write.first) * sizeof(prim_t), write.prims.data(), write.prims.size_bytes());
+    _sent = plan.sent;
+    return &plan;
+  }
+
+  // Which plan of the store's the last record() was, for the caller to hand to finished() once
+  // the GPU is done with the frame it submitted for it. A frame that was not submitted has nothing
+  // to report: its plan counts as finished with the next that is.
+  [[nodiscard]] std::uint64_t planned() const noexcept
+  {
+    return _store.frame();
+  }
+  void finished(std::uint64_t plan) noexcept
+  {
+    _completed = std::max(_completed, plan);
+  }
+  // The prims the last record() copied into the buffer.
+  [[nodiscard]] std::size_t sent() const noexcept
+  {
+    return _sent;
   }
 
   // A frame was skipped, so a dirty rectangle went by unseen: upload the whole atlases next time.
@@ -659,8 +686,12 @@ public:
   // Record one frame into `target`, which is in RENDER_TARGET: the atlases' changes, a clear, then
   // one instanced draw per run with the run's origin as root constants. `frame` is the frame slot,
   // whose last use the caller has waited for: its descriptors and what it held are free again.
-  bool record(ID3D12GraphicsCommandList *cmd, UINT frame, D3D12_CPU_DESCRIPTOR_HANDLE target, extent_t extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list)
+  bool record(ID3D12GraphicsCommandList *cmd, UINT frame, D3D12_CPU_DESCRIPTOR_HANDLE target, extent_t extent, buffer_t &staging, const display_list_t &list)
   {
+    _sent = 0;
+    const auto *plan = write_prims(list);
+    if (!plan)
+      return false;
     _held[frame].clear();
     if (!prepare_atlases(cmd, staging, list))
       return false;
@@ -681,8 +712,8 @@ public:
     cmd->SetPipelineState(_pipeline.get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     D3D12_VERTEX_BUFFER_VIEW vertices{};
-    vertices.BufferLocation = prims.resource->GetGPUVirtualAddress();
-    vertices.SizeInBytes = UINT(prims.capacity);
+    vertices.BufferLocation = _prims.resource->GetGPUVirtualAddress();
+    vertices.SizeInBytes = UINT(_prims.capacity);
     vertices.StrideInBytes = sizeof(prim_t);
     cmd->IASetVertexBuffers(0, 1, &vertices);
     const D3D12_VIEWPORT viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
@@ -699,12 +730,14 @@ public:
     for (std::size_t i = 0; i < list.runs.size(); ++i)
     {
       const auto &run = list.runs[i];
+      // Where the run's prims are in the buffer; nowhere for an empty run.
+      const std::uint32_t first = plan->firsts[i];
       // A clipping box's cut, in pixels and inside the framebuffer (G50), as Vulkan rounds it.
       const float x0 = std::clamp(std::floor(run.clip[0] * push.scale[0]), 0.0f, float(extent.width));
       const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
       const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
       const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-      if (x1 <= x0 || y1 <= y0 || run.count == 0)
+      if (x1 <= x0 || y1 <= y0 || first == prim_store_t::not_drawn)
         continue;
       // A texture of the program's own is read through its own table, the glyph atlas and then the
       // texture (G107); one that is not this renderer's to read has none and is not drawn.
@@ -726,7 +759,7 @@ public:
       push.origin[1] = run.y;
       push.zoom = run.scale;
       cmd->SetGraphicsRoot32BitConstants(0, sizeof(push) / 4, &push, 0);
-      cmd->DrawInstanced(6, run.count, 0, run.first);
+      cmd->DrawInstanced(6, run.count, 0, first);
     }
     return true;
   }
@@ -994,6 +1027,19 @@ private:
   UINT _pairs = 0;
   // Per frame slot, the program's textures its last frame showed (native_texture_t::keep).
   std::vector<std::vector<std::shared_ptr<const void>>> _held;
+  // The prims, and where each chunk's are in them (G114).
+  prim_store_t _store;
+  buffer_t _prims;
+  // The last plan of the store's whose frame the GPU has finished.
+  std::uint64_t _completed = 0;
+  std::size_t _sent = 0;
+  // Buffers the store has replaced, each until the last plan that drew from it has finished.
+  struct retired_t
+  {
+    buffer_t buffer;
+    std::uint64_t last = 0;
+  };
+  std::vector<retired_t> _retired;
   DXGI_FORMAT _target_format = DXGI_FORMAT_UNKNOWN;
   texture_t _coverage;
   texture_t _images;
@@ -1116,9 +1162,22 @@ public:
   {
     return "d3d12: " + describe_device(_d);
   }
+  [[nodiscard]] bool keeps_chunks() const noexcept override
+  {
+    return true;
+  }
+  [[nodiscard]] std::size_t sent() const noexcept override
+  {
+    return _pipeline ? _pipeline->sent() : 0;
+  }
+  [[nodiscard]] std::chrono::nanoseconds presenting() const noexcept override
+  {
+    return _presenting;
+  }
 
   bool render(const display_list_t &list) override
   {
+    _presenting = {};
     // Whatever path leaves without submitting a frame has not uploaded the atlas's changes.
     struct skipped_t
     {
@@ -1138,6 +1197,7 @@ public:
     // Until the one queued frame has been shown. Bounded, so a window that is never shown (hidden,
     // occluded, on a display that went to sleep) cannot hold the loop; the fence below still keeps
     // a buffer the GPU uses from being written.
+    const auto waiting = std::chrono::steady_clock::now();
     if (_latency)
       WaitForSingleObjectEx(_latency, 100, TRUE);
 
@@ -1145,23 +1205,28 @@ public:
     auto &frame = _frames[index];
     if (!_fence.wait(frame.done, _d.device.get()))
       return false;
+    _presenting = std::chrono::steady_clock::now() - waiting;
+    // The frame this slot was last submitted for is done, and with it every range of the prim
+    // buffer that it and the frames before it were the last to draw from.
+    _pipeline->finished(frame.planned);
     if (FAILED(frame.allocator->Reset()) || FAILED(_cmd->Reset(frame.allocator.get(), nullptr)))
-      return false;
-    if (!_pipeline->upload(frame.prims, list.prims))
       return false;
     ID3D12Resource *buffer = _buffers[index].get();
     transition(_cmd.get(), buffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     auto target = _targets->GetCPUDescriptorHandleForHeapStart();
     target.ptr += SIZE_T(index) * _target_size;
-    const bool recorded = _pipeline->record(_cmd.get(), index, target, _extent, frame.prims, frame.staging, list);
+    const bool recorded = _pipeline->record(_cmd.get(), index, target, _extent, frame.staging, list);
     transition(_cmd.get(), buffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     if (FAILED(_cmd->Close()) || !recorded)
       return false;
     ID3D12CommandList *lists[] = {_cmd.get()};
     _d.queue->ExecuteCommandLists(1, lists);
     skipped.recorded = true;
+    frame.planned = _pipeline->planned();
     // Vsync. With the waitable swap chain Present does not block; the wait above does.
+    const auto presenting = std::chrono::steady_clock::now();
     const HRESULT presented = _swap->Present(1, 0);
+    _presenting += std::chrono::steady_clock::now() - presenting;
     frame.done = _fence.signal(_d.queue.get());
     _d.report_messages();
     // Occluded is not an error: the frame was simply not shown.
@@ -1178,8 +1243,9 @@ private:
   {
     com_t<ID3D12CommandAllocator> allocator;
     UINT64 done = 0;
-    buffer_t prims;
     buffer_t staging;
+    // The plan of the prim store's that the frame last submitted from this slot drew (G114).
+    std::uint64_t planned = 0;
   };
 
   bool take_buffers()
@@ -1204,6 +1270,8 @@ private:
   {
     if (!_fence.idle(_d.queue.get(), _d.device.get()))
       return false;
+    if (_pipeline)
+      _pipeline->finished(_pipeline->planned());
     for (auto &buffer : _buffers)
       buffer.reset();
     const HRESULT resized = _swap->ResizeBuffers(frame_count, UINT(size.width), UINT(size.height), DXGI_FORMAT_UNKNOWN, swap_flags);
@@ -1226,6 +1294,7 @@ private:
   std::array<frame_slot_t, frame_count> _frames;
   com_t<ID3D12GraphicsCommandList> _cmd;
   std::unique_ptr<pipeline_t> _pipeline;
+  std::chrono::nanoseconds _presenting{0};
 };
 } // namespace
 
@@ -1308,7 +1377,6 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
 
   const std::uint64_t pitch = align_up(std::uint64_t(extent.width) * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
   buffer_t readback;
-  buffer_t prims;
   buffer_t staging;
   if (!make_buffer(d.device.get(), readback, pitch * std::uint64_t(extent.height), D3D12_HEAP_TYPE_READBACK))
   {
@@ -1330,7 +1398,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
     const bool last = i + 1 == lists.size();
     allocator->Reset();
     cmd->Reset(allocator.get(), nullptr);
-    if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd.get(), 0, target, extent, prims, staging, lists[i]))
+    if (!pipeline.record(cmd.get(), 0, target, extent, staging, lists[i]))
     {
       why = "a frame could not be recorded";
       cmd->Close();
@@ -1360,6 +1428,8 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
       why = "the device was lost";
       return std::nullopt;
     }
+    // Done, so the next list may write over what only this one drew from.
+    pipeline.finished(pipeline.planned());
     d.report_messages();
   }
   offscreen_image_t out;

@@ -23,8 +23,10 @@ Copyright (c) 2026 Jørgen Lind
 #pragma once
 
 // The seam between the toolkit and a graphics API. A renderer is handed a whole display list each
-// frame and draws all of it (PLAN.md, "Rendering"); it keeps nothing of the toolkit's.
+// frame and draws all of it (PLAN.md, "Rendering"). It keeps nothing of the toolkit's but, if it
+// says so, the prims of chunks it has been shown, by their ids (G114, ui_prim_store.h).
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -45,6 +47,24 @@ public:
   virtual bool render(const display_list_t &list) = 0;
   // What draws, for run_config_t::on_renderer.
   [[nodiscard]] virtual std::string describe() const = 0;
+  // Whether it keeps chunks between frames (G114). One that does is given display lists whose prims
+  // are left in their chunks (display_list_t::chunks), and sends the GPU only the chunks it does not
+  // hold; any other is given every prim in display_list_t::prims, each frame.
+  [[nodiscard]] virtual bool keeps_chunks() const noexcept
+  {
+    return false;
+  }
+  // The prims the last render() sent to the GPU, for frame_stats_t::sent.
+  [[nodiscard]] virtual std::size_t sent() const noexcept
+  {
+    return 0;
+  }
+  // How long the last render() spent handing the frame to the display, for frame_stats_t::present:
+  // with vsync, mostly waiting. Zero from a renderer that does not measure it.
+  [[nodiscard]] virtual std::chrono::nanoseconds presenting() const noexcept
+  {
+    return {};
+  }
 };
 
 // For tests: when set, the frame loop takes every renderer from here instead of choosing one, so a

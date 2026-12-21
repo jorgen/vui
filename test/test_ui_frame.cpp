@@ -26,8 +26,12 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <vio/event_loop.h>
@@ -37,6 +41,8 @@ Copyright (c) 2026 Jørgen Lind
 #include <vui/vui.h>
 
 #include "gui_test_helpers.h"
+#include "ui_prim_store.h"
+#include "ui_renderer.h"
 
 using namespace std::chrono_literals;
 namespace ui = vui::ui;
@@ -52,8 +58,13 @@ constexpr ui::color_t clear{0, 0, 0, 0};
 struct frame_seen_t
 {
   ui::frame_stats_t stats;
+  // The list's own prims, and its runs.
   std::vector<ui::prim_t> prims;
   std::vector<ui::run_t> runs;
+  // The chunks it named, each by its id and how many prims it has (G114).
+  std::vector<std::pair<std::uint64_t, std::size_t>> chunks;
+  // The prims its runs draw, run after run, wherever the list had them.
+  std::vector<ui::prim_t> drawn;
 };
 using frames_t = std::vector<frame_seen_t>;
 
@@ -82,6 +93,13 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {})
                      auto &frame = frames.emplace_back();
                      frame.prims.assign(list.prims.begin(), list.prims.end());
                      frame.runs.assign(list.runs.begin(), list.runs.end());
+                     for (const auto &chunk : list.chunks)
+                       frame.chunks.emplace_back(chunk.id, chunk.prims.size());
+                     for (const auto &run : list.runs)
+                     {
+                       const auto prims = ui::run_prims(list, run);
+                       frame.drawn.insert(frame.drawn.end(), prims.begin(), prims.end());
+                     }
                    };
                    config.on_stats = [&frames](const ui::frame_stats_t &stats)
                    {
@@ -218,4 +236,259 @@ TEST_CASE("ui frame: a box that moves runs its view again only once something ha
           CHECK(root.plain.views == 2);
           CHECK(root.plain.press.bounds() == ui::rect_t{150, 40, 30, 20});
         });
+}
+
+// ---- chunks a renderer keeps between frames (G114)
+
+namespace
+{
+// A renderer that draws nothing. One that keeps chunks counts, as a real one does, the prims it
+// would have had to be sent: those of the chunks it does not hold.
+struct fake_renderer_t final : ui::detail::renderer_t
+{
+  bool keeps = true;
+  bool fails = false;
+  ui::detail::prim_store_t store;
+  std::size_t last_sent = 0;
+
+  bool render(const ui::display_list_t &list) override
+  {
+    if (fails)
+      return false;
+    last_sent = keeps ? store.plan(list).sent : list.prims.size();
+    return true;
+  }
+  [[nodiscard]] std::string describe() const override
+  {
+    return keeps ? "fake: keeps chunks" : "fake: keeps nothing";
+  }
+  [[nodiscard]] bool keeps_chunks() const noexcept override
+  {
+    return keeps;
+  }
+  [[nodiscard]] std::size_t sent() const noexcept override
+  {
+    return last_sent;
+  }
+};
+
+// For as long as it lives a window's renderer is a fake one: the nth made is what `make(n)` gives.
+struct fakes_t
+{
+  explicit fakes_t(std::function<std::unique_ptr<fake_renderer_t>(int)> make = [](int) { return std::make_unique<fake_renderer_t>(); })
+  {
+    ui::detail::set_renderer_source([make = std::move(make), made = 0](vui::window_t &) mutable -> std::unique_ptr<ui::detail::renderer_t> { return make(made++); });
+  }
+  fakes_t(const fakes_t &) = delete;
+  fakes_t &operator=(const fakes_t &) = delete;
+  ~fakes_t()
+  {
+    ui::detail::set_renderer_source({});
+  }
+};
+
+// Six boxes in a row: with the threshold at four, a chunk of their own.
+struct six_t
+{
+  mutable int views = 0;
+  ui::node_t view() const
+  {
+    ++views;
+    std::vector<ui::node_t> cells;
+    for (int i = 0; i < 6; ++i)
+      cells.push_back(ui::box_t{.size = {10, 10}, .color = green});
+    return ui::row_t{.gap = 2, .children = std::move(cells)};
+  }
+};
+
+// A blue box that grows at the first step, and the six, which move along at the second.
+struct kept_scene_t : stepper_t
+{
+  six_t six;
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = 40, .y = 0, .children = {ui::box_t{.size = {at({10, 30, 30}), 10}, .color = blue}}},
+                  ui::at_t{.x = at({60.0f, 60.0f, 100.0f}), .y = 40, .children = {ui::mount(six)}}});
+  }
+};
+
+// The frames of that scene, and how many there were when it had settled, after each of two
+// presses, and after the window was then damaged.
+struct kept_run_t
+{
+  frames_t frames;
+  std::size_t settled = 0;
+  std::size_t grown = 0;
+  std::size_t moved = 0;
+  std::size_t damaged = 0;
+  int six_views = 0;
+};
+
+void run_kept_scene(kept_run_t &run)
+{
+  kept_scene_t root;
+  drive(
+    root, run.frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      run.settled = run.frames.size();
+      co_await press_next(loop, window);
+      run.grown = run.frames.size();
+      co_await press_next(loop, window);
+      run.moved = run.frames.size();
+      window.impl()->on_damage();
+      co_await settle(loop);
+      run.damaged = run.frames.size();
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+  run.six_views = root.six.views;
+}
+
+bool same_prims(const std::vector<ui::prim_t> &a, const std::vector<ui::prim_t> &b)
+{
+  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(ui::prim_t)) == 0);
+}
+
+// The id of the frame's chunk that has `prims` prims, or of the one that has not; 0 for none.
+std::uint64_t chunk_of(const frame_seen_t &frame, std::size_t prims, bool has = true)
+{
+  for (const auto &[id, count] : frame.chunks)
+  {
+    if ((count == prims) == has)
+      return id;
+  }
+  return 0;
+}
+} // namespace
+
+TEST_CASE("ui frame: a renderer that keeps chunks is given them by id, and sent only the ones that changed")
+{
+  kept_run_t run;
+  {
+    fakes_t fakes;
+    run_kept_scene(run);
+  }
+  const auto &frames = run.frames;
+  REQUIRE(run.settled >= 1);
+  REQUIRE(run.grown > run.settled);
+  REQUIRE(run.moved > run.grown);
+  REQUIRE(run.damaged > run.moved);
+  CHECK(run.six_views == 1);
+
+  // The prims stay in their chunks: the list's own array is empty, and every run names a chunk.
+  const auto &settled = frames[run.settled - 1];
+  CHECK(settled.prims.empty());
+  REQUIRE(settled.chunks.size() == 2);
+  const std::uint64_t six = chunk_of(settled, 6);
+  const std::uint64_t rest = chunk_of(settled, 6, false);
+  REQUIRE(six != 0);
+  REQUIRE(rest != 0);
+  CHECK(six != rest);
+  std::size_t rest_prims = 0;
+  for (const auto &[id, count] : settled.chunks)
+    rest_prims += id == rest ? count : 0;
+  for (const auto &each : settled.runs)
+    CHECK(each.chunk != 0);
+  CHECK(settled.stats.prims == settled.drawn.size());
+  CHECK(settled.drawn.size() == 6 + rest_prims);
+  // The first frame sent everything it drew.
+  CHECK(frames[0].stats.sent == frames[0].drawn.size());
+
+  // The blue box grew: its chunk is another, the six's is the one it was, and that is not sent.
+  const auto &grown = frames[run.grown - 1];
+  CHECK(chunk_of(grown, 6) == six);
+  CHECK(chunk_of(grown, 6, false) != rest);
+  std::size_t most = 0;
+  for (std::size_t i = run.settled; i < run.grown; ++i)
+    most = std::max(most, frames[i].stats.sent);
+  CHECK(most == rest_prims);
+
+  // The six moved: their chunk is still the one it was, drawn from another origin, and not sent.
+  const auto &moved = frames[run.moved - 1];
+  CHECK(chunk_of(moved, 6) == six);
+  const auto origin = [](const frame_seen_t &frame)
+  {
+    for (const auto &each : frame.runs)
+    {
+      if (each.count == 6)
+        return each.x;
+    }
+    return -1.0f;
+  };
+  CHECK(origin(grown) == 60);
+  CHECK(origin(moved) == 100);
+  for (std::size_t i = run.grown; i < run.moved; ++i)
+    CHECK(frames[i].stats.sent <= rest_prims);
+
+  // Drawn again with nothing changed: the same chunks, and nothing sent.
+  for (std::size_t i = run.moved; i < run.damaged; ++i)
+  {
+    CHECK(frames[i].chunks == moved.chunks);
+    CHECK(frames[i].stats.sent == 0);
+    CHECK(frames[i].stats.prims == moved.drawn.size());
+  }
+}
+
+TEST_CASE("ui frame: a frame draws the same prims whether the renderer keeps chunks or is sent them all")
+{
+  kept_run_t kept;
+  {
+    fakes_t fakes;
+    run_kept_scene(kept);
+  }
+  // No renderer at all, as on the null backend: every prim in the list's own array.
+  kept_run_t whole;
+  run_kept_scene(whole);
+  const std::pair<std::size_t, std::size_t> stages[] = {{kept.settled, whole.settled}, {kept.grown, whole.grown}, {kept.moved, whole.moved}, {kept.damaged, whole.damaged}};
+  for (const auto &[with, without] : stages)
+  {
+    REQUIRE(with >= 1);
+    REQUIRE(without >= 1);
+    const auto &a = kept.frames[with - 1];
+    const auto &b = whole.frames[without - 1];
+    CHECK(b.chunks.empty());
+    CHECK(b.prims.size() == b.drawn.size());
+    CHECK(b.stats.sent == 0);
+    CHECK(same_prims(a.drawn, b.drawn));
+    CHECK(a.stats.prims == b.stats.prims);
+    REQUIRE(a.runs.size() == b.runs.size());
+    for (std::size_t i = 0; i < a.runs.size(); ++i)
+    {
+      CHECK(a.runs[i].count == b.runs[i].count);
+      CHECK(a.runs[i].x == b.runs[i].x);
+      CHECK(a.runs[i].y == b.runs[i].y);
+      CHECK(a.runs[i].scale == b.runs[i].scale);
+      CHECK(b.runs[i].chunk == 0);
+    }
+  }
+}
+
+TEST_CASE("ui frame: a renderer that takes over from one that failed is given the list its own way")
+{
+  for (const bool first_keeps : {false, true})
+  {
+    CAPTURE(first_keeps);
+    kept_run_t run;
+    {
+      // The first fails at its first frame; the one that replaces it is the other kind.
+      fakes_t fakes([first_keeps](int index)
+                    {
+                      auto renderer = std::make_unique<fake_renderer_t>();
+                      renderer->keeps = (index == 0) == first_keeps;
+                      renderer->fails = index == 0;
+                      return renderer;
+                    });
+      run_kept_scene(run);
+    }
+    REQUIRE(run.settled >= 2);
+    // The frame the first was given, and the one the second was: the same prims, the other way.
+    const auto &before = run.frames[0];
+    const auto &after = run.frames[run.settled - 1];
+    CHECK(before.chunks.empty() == !first_keeps);
+    CHECK(before.prims.empty() == first_keeps);
+    CHECK(after.chunks.empty() == first_keeps);
+    CHECK(after.prims.empty() == !first_keeps);
+    CHECK(same_prims(before.drawn, after.drawn));
+    CHECK(after.drawn.size() >= 7);
+  }
 }

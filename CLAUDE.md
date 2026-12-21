@@ -185,6 +185,15 @@ readme.
   the scale changed, to draw a texture at the size it is shown: `laid_out()` times
   `scope_t::scale()`. On Direct3D 11 a program may draw its texture from another thread inside
   the device's multithread lock, which the renderer holds for each frame.
+- Chunks are kept on the GPU (G114). A display list for a renderer that keeps them
+  (`renderer_t::keeps_chunks`: Direct3D 11 and 12, Vulkan, GL) leaves its prims in their chunks:
+  `display_list_t::chunks` names them, each with an id that stands for those prims for good, and
+  `run_t::chunk` says which a run draws from. `display_list_t::prims` is then empty, so read a
+  run's prims with `ui::run_prims()`. `prim_store_t` (`src/ui_prim_store.h`) is what a renderer
+  asks where each chunk is in its one buffer and what has to be written; a renderer that writes
+  through mapped memory must tell it which frames the GPU has finished. Metal, WebGPU and a list
+  built by hand have every prim in `prims`. `frame_stats_t::sent` is what a frame sent, and
+  `present` the part of `render` that was waiting for the display.
 - Frames (G96): the first frame after a pause is due at once and the next an interval later. On
   Windows the host wait ends on a high-resolution timer; a wait in whole milliseconds is up to
   15.6 ms late, which is what made frames late. `VUI_VULKAN_PRESENT=fifo|mailbox|immediate`

@@ -34,9 +34,11 @@ Copyright (c) 2026 Jørgen Lind
 // one the renderer shows the program's textures (G107), and it takes nothing about the context's
 // state for granted: what a frame depends on it sets, every frame, and leaves as it set it.
 
+#include "ui_prim_store.h"
 #include "ui_renderer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -93,6 +95,8 @@ constexpr GLenum gl_pack_alignment = 0x0D05;
 constexpr GLenum gl_array_buffer = 0x8892;
 constexpr GLenum gl_uniform_buffer = 0x8A11;
 constexpr GLenum gl_stream_draw = 0x88E0;
+constexpr GLenum gl_dynamic_draw = 0x88E8;
+constexpr GLenum gl_copy_read_buffer = 0x8F36;
 constexpr GLenum gl_uniform_buffer_offset_alignment = 0x8A34;
 constexpr GLenum gl_framebuffer = 0x8D40;
 constexpr GLenum gl_read_framebuffer = 0x8CA8;
@@ -180,6 +184,8 @@ struct gl_t
   void (*GenBuffers)(GLsizei, GLuint *) = nullptr;
   void (*BindBuffer)(GLenum, GLuint) = nullptr;
   void (*BufferData)(GLenum, GLsizeiptr, const void *, GLenum) = nullptr;
+  void (*BufferSubData)(GLenum, GLintptr, GLsizeiptr, const void *) = nullptr;
+  void (*CopyBufferSubData)(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr) = nullptr;
   void (*BindBufferRange)(GLenum, GLuint, GLuint, GLintptr, GLsizeiptr) = nullptr;
   void (*DeleteBuffers)(GLsizei, const GLuint *) = nullptr;
   void (*VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *) = nullptr;
@@ -257,6 +263,8 @@ struct gl_t
     get(GenBuffers, "glGenBuffers");
     get(BindBuffer, "glBindBuffer");
     get(BufferData, "glBufferData");
+    get(BufferSubData, "glBufferSubData");
+    get(CopyBufferSubData, "glCopyBufferSubData");
     get(BindBufferRange, "glBindBufferRange");
     get(DeleteBuffers, "glDeleteBuffers");
     get(VertexAttribPointer, "glVertexAttribPointer");
@@ -314,8 +322,8 @@ public:
       gl.DeleteProgram(_program);
     if (_vertex_array)
       gl.DeleteVertexArrays(1, &_vertex_array);
-    const GLuint buffers[] = {_prims, _pushes};
-    gl.DeleteBuffers(2, buffers);
+    const GLuint buffers[] = {_prims, _pushes, _staged};
+    gl.DeleteBuffers(3, buffers);
     const GLuint textures[] = {_coverage.texture, _images.texture, _frame};
     gl.DeleteTextures(3, textures);
     if (_sampler)
@@ -368,6 +376,7 @@ public:
     gl.GenVertexArrays(1, &_vertex_array);
     gl.GenBuffers(1, &_prims);
     gl.GenBuffers(1, &_pushes);
+    gl.GenBuffers(1, &_staged);
     gl.GenTextures(1, &_coverage.texture);
     gl.GenTextures(1, &_images.texture);
     gl.GenTextures(1, &_frame);
@@ -457,7 +466,8 @@ public:
     const auto &bg = list.background;
     gl.ClearColor(to_linear(bg.r), to_linear(bg.g), to_linear(bg.b), bg.a);
     gl.Clear(gl_color_buffer_bit);
-    if (!list.runs.empty() && !list.prims.empty())
+    _sent = 0;
+    if (!list.runs.empty())
     {
       gl.UseProgram(_program);
       gl.BindVertexArray(_vertex_array);
@@ -471,7 +481,7 @@ public:
       gl.BlendFuncSeparate(gl_one, gl_one_minus_src_alpha, gl_one, gl_one_minus_src_alpha);
       gl.Enable(gl_scissor_test);
       gl.BindBuffer(gl_array_buffer, _prims);
-      gl.BufferData(gl_array_buffer, GLsizeiptr(list.prims.size_bytes()), list.prims.data(), gl_stream_draw);
+      const auto &plan = write_prims(list);
 
       push_t push{};
       push.scale[0] = list.logical.width > 0 ? float(extent.width) / float(list.logical.width) : list.scale;
@@ -504,11 +514,13 @@ public:
         // A texture of the program's own takes the image atlas's place for its draw (G107), read
         // through the renderer's sampler. One that is not this context's to read is not drawn.
         const GLuint shown = run.texture != 0 ? program_texture(list, run) : 0;
-        if (x1 <= x0 || y1 <= y0 || run.count == 0 || (run.texture != 0 && !shown))
+        // Where the run's prims are in the buffer; nowhere for an empty run.
+        const std::uint32_t first = plan.firsts[i];
+        if (x1 <= x0 || y1 <= y0 || first == prim_store_t::not_drawn || (run.texture != 0 && !shown))
           continue;
         gl.Scissor(GLint(x0), extent.height - GLint(y1), GLsizei(x1 - x0), GLsizei(y1 - y0));
         gl.BindBufferRange(gl_uniform_buffer, 0, _pushes, GLintptr(i * stride), GLsizeiptr(sizeof(push_t)));
-        point_attributes(run.first);
+        point_attributes(first);
         // The image atlas's unit is the active one since the atlases were bound above.
         if (shown)
         {
@@ -528,6 +540,47 @@ public:
     }
     gl.Disable(gl_framebuffer_srgb);
     return true;
+  }
+
+  // The prims the last draw sent to the GPU: those the buffer did not hold (G114).
+  [[nodiscard]] std::size_t sent() const noexcept
+  {
+    return _sent;
+  }
+
+  // The instance buffer as `list` needs it (G114), bound as the array buffer: the prims of the
+  // chunks it does not hold yet are put in the ranges the store gives them, and the rest are there
+  // from the frames before. GL orders what is asked of it, so a range no later list draws from can
+  // be given out at once. The prims go by way of a second buffer, made afresh each time, and from
+  // there in copies the GPU makes: glBufferSubData straight into a buffer that is being drawn from
+  // is a write some drivers wait for the GPU before making. On the one driver this was measured
+  // with (a Radeon's, on Windows) the two cost the same.
+  const prim_store_t::plan_t &write_prims(const display_list_t &list)
+  {
+    const auto &plan = _store.plan(list);
+    // Another store of the same name: draws already asked for keep the one they read.
+    if (plan.fresh)
+      gl.BufferData(gl_array_buffer, GLsizeiptr(std::size_t(plan.capacity) * sizeof(prim_t)), nullptr, gl_dynamic_draw);
+    if (plan.sent > 0)
+    {
+      gl.BindBuffer(gl_copy_read_buffer, _staged);
+      gl.BufferData(gl_copy_read_buffer, GLsizeiptr(plan.sent * sizeof(prim_t)), nullptr, gl_stream_draw);
+      std::size_t at = 0;
+      for (const auto &write : plan.writes)
+      {
+        gl.BufferSubData(gl_copy_read_buffer, GLintptr(at), GLsizeiptr(write.prims.size_bytes()), write.prims.data());
+        at += write.prims.size_bytes();
+      }
+      at = 0;
+      for (const auto &write : plan.writes)
+      {
+        gl.CopyBufferSubData(gl_copy_read_buffer, gl_array_buffer, GLintptr(at), GLintptr(std::size_t(write.first) * sizeof(prim_t)), GLsizeiptr(write.prims.size_bytes()));
+        at += write.prims.size_bytes();
+      }
+      gl.BindBuffer(gl_copy_read_buffer, 0);
+    }
+    _sent = plan.sent;
+    return plan;
   }
 
   // The frame's texture onto the window's framebuffer, as it stands.
@@ -671,6 +724,10 @@ private:
   GLuint _vertex_array = 0;
   GLuint _prims = 0;
   GLuint _pushes = 0;
+  // Where each chunk's prims are in `_prims`, and what new ones are sent through (G114).
+  prim_store_t _store;
+  GLuint _staged = 0;
+  std::size_t _sent = 0;
   GLint _push_alignment = 256;
   std::vector<std::uint8_t> _push_bytes;
   texture_t _coverage;
@@ -728,9 +785,22 @@ public:
   {
     return "gl: " + _name + (_lent ? " (the program's context)" : "");
   }
+  [[nodiscard]] bool keeps_chunks() const noexcept override
+  {
+    return true;
+  }
+  [[nodiscard]] std::size_t sent() const noexcept override
+  {
+    return _pipeline ? _pipeline->sent() : 0;
+  }
+  [[nodiscard]] std::chrono::nanoseconds presenting() const noexcept override
+  {
+    return _presenting;
+  }
 
   bool render(const display_list_t &list) override
   {
+    _presenting = {};
     if (!_context.make_current())
       return false;
     if (list.framebuffer.width <= 0 || list.framebuffer.height <= 0)
@@ -742,7 +812,10 @@ public:
     // GL reports a context it can no longer draw with only as out of memory.
     if (_gl.GetError() == gl_out_of_memory)
       return false;
-    return bool(_context.swap_buffers());
+    const auto presenting = std::chrono::steady_clock::now();
+    const bool swapped = bool(_context.swap_buffers());
+    _presenting = std::chrono::steady_clock::now() - presenting;
+    return swapped;
   }
 
 private:
@@ -752,6 +825,7 @@ private:
   gl_t _gl;
   std::unique_ptr<pipeline_t> _pipeline;
   std::string _name;
+  std::chrono::nanoseconds _presenting{0};
 };
 
 // GL 4.1 core, which the shader is: macOS has no more, and every desktop driver has it.

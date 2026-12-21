@@ -2594,10 +2594,24 @@ struct run_t
   // For a run of one texture prim, one more than the index in display_list_t::textures of what it
   // shows; 0 for every other run (G107).
   std::uint32_t texture = 0;
+  // Which prims `first` counts in: 0 for display_list_t::prims, else one more than the index in
+  // display_list_t::chunks of the chunk they are in (G114).
+  std::uint32_t chunk = 0;
 };
 
-// One frame's worth of drawing, in painter's order. `prims` is assembled afresh every frame from
-// cached chunks; only what changed was regenerated.
+// Prims that outlive a frame (G114). The same `id` is the same prims, in every display list for as
+// long as the process runs: a renderer that holds them need not be sent them again, and one that
+// does not finds them here. 0 is no id: prims for this list alone.
+struct prim_chunk_t
+{
+  std::uint64_t id = 0;
+  std::span<const prim_t> prims;
+};
+
+// One frame's worth of drawing, in painter's order: `runs`, each a range of prims and where to draw
+// it. The prims are in `prims`, assembled afresh every frame from the cached chunks, or, for a
+// renderer that keeps chunks between frames, left in the chunks themselves, which `chunks` names
+// (G114); a run says which. Only what changed was regenerated either way.
 struct display_list_t
 {
   std::span<const prim_t> prims;
@@ -2612,7 +2626,18 @@ struct display_list_t
   atlas_view_t images;
   // The program's own textures that this frame shows, named by the runs that draw them (G107).
   std::span<const native_texture_t> textures;
+  // The chunks this frame draws from, named by the runs (G114). Empty when everything is in `prims`.
+  std::span<const prim_chunk_t> chunks;
 };
+
+// The prims a run draws, wherever the list has them; none for a run that names what is not there.
+[[nodiscard]] inline std::span<const prim_t> run_prims(const display_list_t &list, const run_t &run) noexcept
+{
+  if (run.chunk > list.chunks.size())
+    return {};
+  const auto prims = run.chunk == 0 ? list.prims : list.chunks[run.chunk - 1].prims;
+  return std::uint64_t(run.first) + run.count <= prims.size() ? prims.subspan(run.first, run.count) : std::span<const prim_t>{};
+}
 
 // A Vulkan device the program already has, for the renderer to share rather than create its own
 // (G31). Handles are the Vulkan ones, passed as pointers so this header needs no vulkan.h.
@@ -2685,6 +2710,10 @@ struct frame_stats_t
   std::chrono::nanoseconds layout{0};
   std::chrono::nanoseconds display_list{0};
   std::chrono::nanoseconds render{0};
+  // The part of `render` spent handing the frame to the display, and waiting for one before it to
+  // be done with: with vsync that is mostly waiting, and it is not work. What is left of `render`
+  // is. Zero where it is not measured: Metal and WebGPU.
+  std::chrono::nanoseconds present{0};
   // From the start of the previous frame to the start of this one.
   std::chrono::nanoseconds interval{0};
   std::size_t prims = 0;
@@ -2692,6 +2721,9 @@ struct frame_stats_t
   std::size_t items = 0;
   std::size_t components = 0;
   std::size_t views_run = 0;
+  // The prims the renderer was sent for this frame: all of them, or with a renderer that keeps
+  // chunks between frames only those it did not hold (G114). 0 with no renderer.
+  std::size_t sent = 0;
 };
 
 struct run_config_t
@@ -2726,7 +2758,9 @@ struct run_config_t
   font_t font;
   // Called after every layout with the hit-test list it produced.
   std::function<void(std::span<const draw_item_t>)> on_layout;
-  // Called after every layout with the display list, whether or not anything draws it.
+  // Called after every layout with the display list, whether or not anything draws it. With a
+  // renderer that keeps chunks the prims are in display_list_t::chunks (G114): run_prims() finds a
+  // run's either way.
   std::function<void(const display_list_t &)> on_display_list;
   // Drags begun with ui::start_drag go to the window system where it can take them (G72). Off, the
   // runtime carries them inside the window: for a test that drives the window through its input

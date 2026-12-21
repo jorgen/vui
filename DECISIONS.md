@@ -2688,3 +2688,89 @@ all the same, and from the frame something asked for them a move runs its view t
 fail without the change, the second view having run for every move.
 
 Not verified: Linux and macOS, where this has not been compiled.
+
+## G114. Chunks are kept on the GPU, and a frame sends only the ones that changed
+
+G29 copied every chunk into one array each frame and the renderer sent all of it: "a copy of
+tens of microseconds". With the chips (G45) it is two copies of 16 MB, into the display list
+and into the vertex buffer, in a frame in which nothing but a run's origin changed. Panning
+all 200,000 cost 3.2 ms of the loop thread a frame, and 2.8 of it was those two.
+
+A display list now names the chunks its runs draw from (`display_list_t::chunks`,
+`prim_chunk_t`), and a run says which (`run_t::chunk`; 0 is the list's own `prims`, as
+before). A chunk has an id, the next of a counter the process keeps, given each time the chunk
+is flattened: the same id is the same prims, for good. A renderer that says it keeps chunks
+(`renderer_t::keeps_chunks`) is given lists whose prims are left in their chunks, and nothing
+is copied; any other is given what it was, every prim in `prims`. A list built by hand, as the
+tests' are, is the second kind and draws as it did. `run_prims()` finds a run's prims in
+either.
+
+`prim_store_t` (`src/ui_prim_store.h`) is the renderer's side of it and knows no graphics API.
+It gives each chunk a range of one buffer that outlives the frame, first fit with free
+neighbours joined, and for each list makes a plan: the ranges to write (chunks it does not
+hold, the list's own prims, chunks with no id), where each run's first prim is, and whether
+the buffer has to be another. A chunk is never written over in place: one that changed has
+another id and so another range. A range comes free when its chunk is no longer drawn and
+room is needed, and is given out again only once the frames that drew from it have finished.
+Direct3D 11 and GL order a write after the draws asked for before it, so for them that is the
+next frame. Direct3D 12 and Vulkan write through mapped memory that the GPU may be reading:
+there each frame slot remembers the plan it submitted, and the wait on the slot's fence,
+which was there already, is what tells the store that plan is done. A buffer with no room is
+replaced by one half as large again as what the list draws, then twice that, up to four times
+what is drawn: enough for a list whose every chunk changes every frame with three frames in
+flight. One that large whose room is in pieces is packed again at the same size. All the list
+draws is written into the new buffer, and the old one is kept until the frames that drew from
+it are done. A buffer does not shrink, as none did before.
+
+Direct3D 11 writes a range with `UpdateSubresource`, Direct3D 12 and Vulkan with `memcpy` into
+the one mapped buffer that took the place of a buffer per frame slot. GL sends new prims to a
+second buffer, made afresh, and has the GPU copy them into place (`glCopyBufferSubData`):
+`glBufferSubData` into a buffer being drawn from is a write some drivers wait for the GPU
+before making. On the Radeon the two measured the same, as did the like of it tried for
+Direct3D 11, which was dropped for being more code. Metal and WebGPU are as they were, sent
+every prim each frame: neither can be run from Windows, and a renderer that says nothing is
+given the list it always was.
+
+`frame_stats_t` gains `sent`, the prims the renderer was sent for the frame, and `present`, the
+part of `render` spent handing the frame to the display and waiting for the one before: with
+vsync `render` was mostly that wait, 2 to 14 ms from run to run, and said nothing about the
+work. Both benchmarks print render without it, and sent.
+
+`vui_ui_chips --bench`, Release, RX 5700 XT, the build before with only `present` added and
+the build after, Direct3D 11. CPU is views, layout, display list and render without the wait,
+ms a frame; sent is prims a frame:
+
+| workload | CPU before | CPU after | sent before | sent after |
+|---|---|---|---|---|
+| all 200,000 in view, panning | 3.18 | 0.34 | 200,068 | 68 |
+| zoomed in to labels, panning | 1.32 | 0.70 | 56,976 | 859 |
+| zooming, all in view | 7.89 | 6.29 | 197,646 | 20,895 |
+| dragging a chip, all in view | 3.34 | 0.48 | 200,068 | 725 |
+| typing into a label, zoomed in | 5.16 | 4.46 | 54,070 | 13,597 |
+
+The other three after, in the same order: Vulkan 0.48, 0.81, 5.41, 0.64, 5.18; Direct3D 12
+0.49, 0.85, 5.51, 0.67, 4.82; GL 0.95, 0.90, 6.51, 1.14, 4.99, each sending what Direct3D 11
+does. Screenshots of the chips before and after, at three zooms, differ in the window's
+rounded corners only, where the desktop shows. `vui_ui_tree --bench`: with one cell changing,
+the display list went from 0.75 to 0.05 ms and render from 0.62 to 0.12, 501 prims sent of
+100,002. Its case of rows too small for a chunk of their own still sends all 100,002 for one
+cell, as it flattens all of them: a chunk has no bound yet, and typing in the chips sends
+13,597 prims for a glyph for the same reason.
+
+Tested. `test/test_ui_chunks.cpp`: the store alone (a chunk is written once and stays where
+it is; the list's own prims every time; a run that names what is not there; a range reused
+only once finished, and the buffer replaced when it cannot be; and 600 lists of chunks that
+come, change and go, with the GPU up to three frames behind, against a buffer kept as a
+renderer keeps it: every run finds its prims and no write lands under a frame not yet
+finished. That last fails if a range is given back when it is let go of, and if one is taken
+from a chunk a frame still draws); four frames through each of Vulkan, GL, Direct3D 11 and
+Direct3D 12 offscreen, with chunks kept, moved, changed, dropped and one too large for the
+buffer, each frame the same to the byte as that frame drawn alone with every prim sent; and a
+window on each of the four, which sends 201 prims for its first frame and 1 for each after it.
+`test/test_ui_frame.cpp`, a fake renderer on the null backend: a chunk keeps its id while it
+is not flattened and through a move, a changed one has another, a frame with nothing changed
+sends nothing; the prims drawn are the same with and without; a renderer that takes over from
+one that failed is given the list its own way.
+
+Not verified: Linux and macOS, where none of this has been compiled; Metal and WebGPU, edited
+by one condition each and not built; GL on any driver but the Radeon's on Windows.

@@ -30,6 +30,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +56,7 @@ Copyright (c) 2026 Jørgen Lind
 #endif
 
 #include "shaders/ui_spirv.h"
+#include "ui_prim_store.h"
 #include "ui_renderer.h"
 #include "vui/context.h"
 
@@ -558,8 +560,12 @@ public:
   }
   pipeline_t(const pipeline_t &) = delete;
   pipeline_t &operator=(const pipeline_t &) = delete;
+  // The device is idle by now: its owner has waited for it.
   ~pipeline_t()
   {
+    release(_d, _prims);
+    for (auto &old : _retired)
+      release(_d, old.buffer);
     for (auto &slot : _texture_sets)
     {
       for (auto pool : slot.pools)
@@ -773,23 +779,55 @@ public:
     return ok;
   }
 
-  // Grow `buffer` to hold `prims` and copy them in. The buffer is host-visible and coherent and
-  // stays mapped; one per frame in flight, so nothing the GPU still reads is overwritten.
-  bool upload(buffer_t &buffer, std::span<const prim_t> prims)
+  // The instance buffer as `list` needs it (G114): the prims of the chunks it does not hold yet
+  // are copied into the ranges the store gives them, and the rest are there from the frames
+  // before. One buffer for every frame in flight, host-visible, coherent and mapped for good. The
+  // GPU may be reading it for a frame not yet finished, so the store gives out a range again only
+  // once the frames that drew from it are done, which finished() tells it; and a buffer the store
+  // has replaced is kept until the frames that drew from it are. Null when a buffer cannot be made.
+  const prim_store_t::plan_t *write_prims(const display_list_t &list)
   {
-    const VkDeviceSize needed = std::max<VkDeviceSize>(prims.size_bytes(), sizeof(prim_t));
-    if (buffer.capacity < needed)
+    const auto &plan = _store.plan(list, _completed);
+    std::erase_if(_retired,
+                  [&](retired_t &old)
+                  {
+                    if (old.last > _completed)
+                      return false;
+                    release(_d, old.buffer);
+                    return true;
+                  });
+    if (plan.fresh || !_prims.buffer)
     {
-      release(_d, buffer);
-      VkDeviceSize capacity = 64 * sizeof(prim_t);
-      while (capacity < needed)
-        capacity *= 2;
-      if (!make_buffer(_d, buffer, capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
-        return false;
+      if (_prims.buffer)
+        _retired.push_back({_prims, plan.frame - 1});
+      _prims = {};
+      if (!make_buffer(_d, _prims, VkDeviceSize(plan.capacity) * sizeof(prim_t), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
+      {
+        _store.forget();
+        return nullptr;
+      }
     }
-    if (!prims.empty())
-      std::memcpy(buffer.mapped, prims.data(), prims.size_bytes());
-    return true;
+    for (const auto &write : plan.writes)
+      std::memcpy(static_cast<std::byte *>(_prims.mapped) + std::size_t(write.first) * sizeof(prim_t), write.prims.data(), write.prims.size_bytes());
+    _sent = plan.sent;
+    return &plan;
+  }
+
+  // Which plan of the store's the last record() was, for the caller to hand to finished() once
+  // the GPU is done with the frame it submitted for it. A frame that was not submitted has nothing
+  // to report: its plan counts as finished with the next that is.
+  [[nodiscard]] std::uint64_t planned() const noexcept
+  {
+    return _store.frame();
+  }
+  void finished(std::uint64_t plan) noexcept
+  {
+    _completed = std::max(_completed, plan);
+  }
+  // The prims the last record() copied into the buffer.
+  [[nodiscard]] std::size_t sent() const noexcept
+  {
+    return _sent;
   }
 
   // One of the two atlases on the GPU: the glyph atlas (one byte a texel) or the image atlas (four).
@@ -925,8 +963,12 @@ public:
   // Record one frame: the atlas's changes, a clear, then one instanced draw per run with the run's
   // origin pushed. `slot` names the frame in flight it is recorded for; the caller records a slot
   // only once the GPU has finished the last frame recorded for it.
-  bool record(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, const buffer_t &prims, buffer_t &staging, const display_list_t &list, bool encode_srgb, std::size_t slot)
+  bool record(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, buffer_t &staging, const display_list_t &list, bool encode_srgb, std::size_t slot)
   {
+    _sent = 0;
+    const auto *plan = write_prims(list);
+    if (!plan)
+      return false;
     if (_texture_sets.size() <= slot)
       _texture_sets.resize(slot + 1);
     auto &shown_sets = _texture_sets[slot];
@@ -957,7 +999,7 @@ public:
       _d.vkCmdSetViewport(cmd, 0, 1, &viewport);
       _d.vkCmdSetScissor(cmd, 0, 1, &scissor);
       VkDeviceSize offset = 0;
-      _d.vkCmdBindVertexBuffers(cmd, 0, 1, &prims.buffer, &offset);
+      _d.vkCmdBindVertexBuffers(cmd, 0, 1, &_prims.buffer, &offset);
       push_t push{};
       push.scale[0] = list.logical.width > 0 ? float(extent.width) / float(list.logical.width) : list.scale;
       push.scale[1] = list.logical.height > 0 ? float(extent.height) / float(list.logical.height) : list.scale;
@@ -967,14 +1009,17 @@ public:
       const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
       _d.vkCmdPushConstants(cmd, _layout, stages, 0, sizeof(push), &push);
       VkRect2D current = scissor;
-      for (const auto &run : list.runs)
+      for (std::size_t i = 0; i < list.runs.size(); ++i)
       {
+        const auto &run = list.runs[i];
+        // Where the run's prims are in the buffer; nowhere for an empty run.
+        const std::uint32_t first = plan->firsts[i];
         // A clipping box's cut, in pixels and inside the framebuffer (G50).
         const float x0 = std::clamp(std::floor(run.clip[0] * push.scale[0]), 0.0f, float(extent.width));
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        if (x1 <= x0 || y1 <= y0 || run.count == 0)
+        if (x1 <= x0 || y1 <= y0 || first == prim_store_t::not_drawn)
           continue;
         // A texture of the program's own takes the image atlas's place for its draw (G107). One that
         // is not this renderer's to read is not drawn.
@@ -993,7 +1038,7 @@ public:
         _d.vkCmdPushConstants(cmd, _layout, stages, 0, sizeof(push), &push);
         if (shown)
           _d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, _layout, 0, 1, &shown, 0, nullptr);
-        _d.vkCmdDraw(cmd, 6, run.count, 0, run.first);
+        _d.vkCmdDraw(cmd, 6, run.count, 0, first);
         if (shown)
           _d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, _layout, 0, 1, &_set, 0, nullptr);
       }
@@ -1191,6 +1236,19 @@ private:
   texture_t _coverage;
   texture_t _images;
   std::vector<texture_sets_t> _texture_sets;
+  // The prims, and where each chunk's are in them (G114).
+  prim_store_t _store;
+  buffer_t _prims;
+  // The last plan of the store's whose frame the GPU has finished.
+  std::uint64_t _completed = 0;
+  std::size_t _sent = 0;
+  // Buffers the store has replaced, each until the last plan that drew from it has finished.
+  struct retired_t
+  {
+    buffer_t buffer;
+    std::uint64_t last = 0;
+  };
+  std::vector<retired_t> _retired;
 };
 
 bool is_srgb(VkFormat format)
@@ -1212,7 +1270,6 @@ public:
     destroy_swapchain();
     for (auto &frame : _frames)
     {
-      release(_d, frame.prims);
       release(_d, frame.staging);
       if (frame.acquired)
         _d.vkDestroySemaphore(_d.device, frame.acquired, nullptr);
@@ -1282,9 +1339,22 @@ public:
   {
     return "vulkan: " + _d.name;
   }
+  [[nodiscard]] bool keeps_chunks() const noexcept override
+  {
+    return true;
+  }
+  [[nodiscard]] std::size_t sent() const noexcept override
+  {
+    return _pipeline ? _pipeline->sent() : 0;
+  }
+  [[nodiscard]] std::chrono::nanoseconds presenting() const noexcept override
+  {
+    return _presenting;
+  }
 
   bool render(const display_list_t &list) override
   {
+    _presenting = {};
     if (draw(list))
       return true;
     // Whatever went wrong may be the device's: the renderer that replaces this one, and any after
@@ -1369,9 +1439,16 @@ private:
           return true; // minimised: nothing to draw into
       }
       auto &frame = _frames[_index];
+      // Waiting for the frame before last, and for an image to draw into, is waiting for the
+      // display, as presenting is.
+      const auto waiting = std::chrono::steady_clock::now();
       _d.vkWaitForFences(_d.device, 1, &frame.fence, VK_TRUE, UINT64_MAX);
+      // The frame this slot was last submitted for is done, and with it every range of the prim
+      // buffer that it and the frames before it were the last to draw from.
+      _pipeline->finished(frame.planned);
       std::uint32_t image = 0;
       const VkResult acquired = _d.vkAcquireNextImageKHR(_d.device, _swapchain, UINT64_MAX, frame.acquired, VK_NULL_HANDLE, &image);
+      _presenting += std::chrono::steady_clock::now() - waiting;
       if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
       {
         _stale = true;
@@ -1380,13 +1457,11 @@ private:
       if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR)
         return false;
       _d.vkResetFences(_d.device, 1, &frame.fence);
-      if (!_pipeline->upload(frame.prims, list.prims))
-        return false;
 
       VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
       begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
       _d.vkBeginCommandBuffer(frame.cmd, &begin);
-      skipped.recorded = _pipeline->record(frame.cmd, _framebuffers[image], _extent, frame.prims, frame.staging, list, !is_srgb(_pipeline->format()), _index);
+      skipped.recorded = _pipeline->record(frame.cmd, _framebuffers[image], _extent, frame.staging, list, !is_srgb(_pipeline->format()), _index);
       _d.vkEndCommandBuffer(frame.cmd);
       if (!skipped.recorded)
         return false;
@@ -1402,13 +1477,16 @@ private:
       submit.pSignalSemaphores = &_rendered[image];
       if (_d.vkQueueSubmit(_d.queue, 1, &submit, frame.fence) != VK_SUCCESS)
         return false;
+      frame.planned = _pipeline->planned();
       VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
       present.waitSemaphoreCount = 1;
       present.pWaitSemaphores = &_rendered[image];
       present.swapchainCount = 1;
       present.pSwapchains = &_swapchain;
       present.pImageIndices = &image;
+      const auto presenting = std::chrono::steady_clock::now();
       const VkResult presented = _d.vkQueuePresentKHR(_d.queue, &present);
+      _presenting += std::chrono::steady_clock::now() - presenting;
       _index = (_index + 1) % _frames.size();
       if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR)
         _stale = true;
@@ -1425,8 +1503,9 @@ private:
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
-    buffer_t prims;
     buffer_t staging;
+    // The plan of the prim store's that the frame last submitted from this slot drew (G114).
+    std::uint64_t planned = 0;
   };
 
   // Returns false only on a failure that ends the renderer (`_lost`); a surface with no area leaves
@@ -1587,6 +1666,7 @@ private:
   VkCommandPool _pool = VK_NULL_HANDLE;
   std::unique_ptr<pipeline_t> _pipeline;
   std::array<frame_slot_t, 2> _frames{};
+  std::chrono::nanoseconds _presenting{0};
   std::size_t _index = 0;
   VkSwapchainKHR _swapchain = VK_NULL_HANDLE;
   VkExtent2D _extent{};
@@ -1650,7 +1730,6 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
   VkFramebuffer framebuffer = VK_NULL_HANDLE;
   VkCommandPool pool = VK_NULL_HANDLE;
   VkFence fence = VK_NULL_HANDLE;
-  buffer_t prims;
   buffer_t staging;
   buffer_t readback;
   std::optional<offscreen_image_t> result;
@@ -1728,7 +1807,7 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     for (std::size_t i = 0; i + 1 < lists.size(); ++i)
     {
       d.vkBeginCommandBuffer(cmd, &begin);
-      if (!pipeline.upload(prims, lists[i].prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, lists[i], false, 0))
+      if (!pipeline.record(cmd, framebuffer, extent, staging, lists[i], false, 0))
       {
         why = "an earlier frame could not be recorded";
         return;
@@ -1741,9 +1820,11 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
       }
       d.vkWaitForFences(d.device, 1, &fence, VK_TRUE, UINT64_MAX);
       d.vkResetFences(d.device, 1, &fence);
+      // Done, so the next list may write over what only this one drew from.
+      pipeline.finished(pipeline.planned());
     }
     d.vkBeginCommandBuffer(cmd, &begin);
-    if (!pipeline.upload(prims, list.prims) || !pipeline.record(cmd, framebuffer, extent, prims, staging, list, false, 0))
+    if (!pipeline.record(cmd, framebuffer, extent, staging, list, false, 0))
     {
       why = "the frame could not be recorded";
       return;
@@ -1782,7 +1863,6 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     d.vkDestroyFence(d.device, fence, nullptr);
   if (pool)
     d.vkDestroyCommandPool(d.device, pool, nullptr);
-  release(d, prims);
   release(d, staging);
   release(d, readback);
   if (framebuffer)

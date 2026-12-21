@@ -24,6 +24,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -107,6 +108,13 @@ struct chunk_t
   // What the chunk's texture prims show. Copies, so a chunk owns what it draws.
   std::vector<native_texture_t> textures;
   bool valid = false;
+  // What names these prims to a renderer that keeps chunks (G114): another each time the chunk is
+  // flattened, and never one that any chunk in the process has had.
+  std::uint64_t id = 0;
+  // Its place among the chunks of the display list being made, one more than its index, and which
+  // emit that was.
+  std::uint32_t listed = 0;
+  std::uint64_t listed_in = 0;
 };
 
 // What the framework keeps for one mounted component.
@@ -407,6 +415,12 @@ public:
   {
     return _stats;
   }
+  // Whether the display list leaves its prims in their chunks, for a renderer that keeps them
+  // (G114). From the next frame on.
+  void keep_chunks(bool keep) noexcept
+  {
+    _keep_chunks = keep;
+  }
 
   [[nodiscard]] const run_config_t &config() const noexcept
   {
@@ -611,7 +625,7 @@ public:
       dock_laid_out(*_dock, *this);
     take_focus_request();
     _stats.display_list = clock::now() - emitting - _late_views - _late_layout;
-    _stats.prims = _prims.size();
+    _stats.prims = _drawn;
     _stats.runs = _runs.size();
     _stats.items = _items.size();
     _stats.components = _slots.size();
@@ -630,7 +644,7 @@ public:
 
   [[nodiscard]] display_list_t display_list() const noexcept
   {
-    return {_prims, _runs, _config.background, _logical, _framebuffer, _scale, _text.atlas(), _text.images(), _textures};
+    return {_prims, _runs, _config.background, _logical, _framebuffer, _scale, _text.atlas(), _text.images(), _textures, _chunks};
   }
 
   // ---- input. Pointer positions arrive in the window system's units (G9) and are kept in layout
@@ -2358,6 +2372,27 @@ private:
     walk(walk, holder, 0, 0);
     close_run();
     chunk.valid = true;
+    chunk.id = new_chunk_id();
+  }
+
+  // Counted across every runtime, as a renderer may be shown the lists of more than one.
+  [[nodiscard]] static std::uint64_t new_chunk_id() noexcept
+  {
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+  }
+
+  // The chunk's place among this display list's, one more than its index: named once, however
+  // many runs draw from it.
+  [[nodiscard]] std::uint32_t list_chunk(chunk_t &chunk)
+  {
+    if (chunk.listed_in != _emits)
+    {
+      _chunks.push_back({chunk.id, chunk.prims});
+      chunk.listed = std::uint32_t(_chunks.size());
+      chunk.listed_in = _emits;
+    }
+    return chunk.listed;
   }
 
   // Concatenate the chunks into this frame's prims, one run per segment. A clean chunk is a copy.
@@ -2375,6 +2410,9 @@ private:
     _prims.clear();
     _runs.clear();
     _textures.clear();
+    _chunks.clear();
+    _drawn = 0;
+    ++_emits;
     _root->holder = true;
     _popups.clear();
     emit(*_root, 0, 0, 1);
@@ -2447,10 +2485,18 @@ private:
       }
       if (empty(cut))
         continue;
-      const auto first = std::uint32_t(_prims.size());
-      _prims.insert(_prims.end(), holder.chunk.prims.begin() + segment.begin, holder.chunk.prims.begin() + segment.end);
-      run_t run{first, segment.end - segment.begin, x, y, s};
+      run_t run{segment.begin, segment.end - segment.begin, x, y, s};
       std::copy(cut.begin(), cut.end(), run.clip);
+      _drawn += run.count;
+      // For a renderer that keeps chunks the prims stay where they are and the run says which
+      // chunk (G114); for any other they are copied into the frame's own array.
+      if (_keep_chunks)
+        run.chunk = list_chunk(holder.chunk);
+      else
+      {
+        run.first = std::uint32_t(_prims.size());
+        _prims.insert(_prims.end(), holder.chunk.prims.begin() + segment.begin, holder.chunk.prims.begin() + segment.end);
+      }
       if (segment.texture != 0)
       {
         _textures.push_back(holder.chunk.textures[segment.texture - 1]);
@@ -2883,6 +2929,13 @@ private:
   std::vector<draw_item_t> _items;
   std::vector<prim_t> _prims;
   std::vector<run_t> _runs;
+  // For a renderer that keeps chunks (G114): the display list leaves the prims in their chunks and
+  // names those it draws from, here. `_emits` counts the lists made, to tell which of them a chunk
+  // was last named in, and `_drawn` the prims of this one's runs.
+  bool _keep_chunks = false;
+  std::vector<prim_chunk_t> _chunks;
+  std::uint64_t _emits = 0;
+  std::size_t _drawn = 0;
   // The program's textures this frame's runs show (G107). Emptied and filled again each frame, so
   // a texture nothing shows any more is let go of at the next one.
   std::vector<native_texture_t> _textures;
@@ -3196,6 +3249,7 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
   if (started)
     *started = &runtime;
   auto renderer = co_await choose_renderer(window, runtime.config());
+  runtime.keep_chunks(renderer && renderer->keeps_chunks());
   auto pointer = pointer_loop(window, runtime);
   auto keys = key_loop(window, runtime);
   auto repaints = repaint_loop(window, runtime);
@@ -3215,6 +3269,7 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
       if (replaced++ < most_replaced)
       {
         renderer = co_await choose_renderer(window, runtime.config());
+        runtime.keep_chunks(renderer && renderer->keeps_chunks());
         // The display list as it stands, into the new renderer, without waiting for a change.
         if (renderer)
           runtime.wake_frame();
@@ -3225,6 +3280,8 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
     else if (renderer)
       replaced = 0;
     runtime.stats().render = std::chrono::steady_clock::now() - rendering;
+    runtime.stats().sent = !renderer ? 0 : renderer->keeps_chunks() ? renderer->sent() : runtime.stats().prims;
+    runtime.stats().present = renderer ? renderer->presenting() : std::chrono::nanoseconds{};
     if (runtime.config().on_stats)
       runtime.config().on_stats(runtime.stats());
   }

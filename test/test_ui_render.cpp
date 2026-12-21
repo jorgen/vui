@@ -1799,7 +1799,8 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
                 CHECK(list.runs[1].texture == 1);
                 CHECK(list.runs[1].count == 1);
                 CHECK(list.runs[2].texture == 0);
-                CHECK(list.prims[list.runs[1].first].kind == ui::prim_kind_t::texture);
+                REQUIRE(ui::run_prims(list, list.runs[1]).size() == 1);
+                CHECK(ui::run_prims(list, list.runs[1])[0].kind == ui::prim_kind_t::texture);
                 seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
               }
               auto &image = list.textures[0].handle == seen.first ? seen.with_first : seen.with_second;

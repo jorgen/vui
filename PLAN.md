@@ -458,17 +458,20 @@ scrolling regions and plot areas will need.
    those of every non-holding descendant into one array, cut into segments wherever a holding
    descendant sits in painter's order. Only marked holders flatten again; a clean one is reused.
    Every primitive lives in one chunk, so memory is at most twice the primitives.
-4. Assembly copies the chunks into one array and records a `run_t` per segment: a range and the
-   origin it is drawn at. Moving a chunk changes its origin and nothing in it. A lazy child
+4. Assembly records a `run_t` per segment: a range and the origin it is drawn at. Moving a chunk
+   changes its origin and nothing in it. For a renderer that keeps chunks (G114: Direct3D 11 and
+   12, Vulkan, GL) the prims stay where they are and the list names the chunks; for any other the
+   chunks are copied into one array. A lazy child
    (G112) is the exception to the order above: steps 1 and 2 skip its view and give it its stated
    size, and it is here, where its place in the window is first known, that its view runs and it
    is laid out, if it is in view; one that is far out of view lets go of what it had.
 5. The hit-test list is rebuilt from the entries, with no view run.
 
-So per frame the work that scales with the whole window is a pointer walk, one copy of every
-primitive, and one walk of the boxes for hit testing; `view()`, layout and flattening scale with
-what changed. Not yet: boundaries, subtrees that keep their own GPU buffer so that even the copy is
-skipped (G29). They wait for a profile that asks for them -- plots are the likely first.
+So per frame the work that scales with the whole window is a pointer walk, a run per chunk in
+view, and one walk of the boxes for hit testing; `view()`, layout, flattening and what is sent to
+the GPU scale with what changed. A renderer that keeps chunks (G114) has each in a range of one
+buffer, by the id it was flattened under, and is sent only the chunks it does not hold
+(`src/ui_prim_store.h`); Metal and WebGPU are still sent every primitive each frame.
 
 **Units** (G35). Layout is in logical units: `frame.framebuffer / frame.scale`, which is the
 window's size on Wayland and macOS and its size divided by the UI scale on Windows and X11. The
@@ -603,6 +606,7 @@ Open:
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
 | -- | Lazy mounts: a child whose view runs when it comes into view, and `in_view` for one that makes only the part of itself that is (G112). **In on Windows**, on the null backend and in the chips | `vui_ui_chips`; `test/test_ui_lazy.cpp` |
+| -- | What a frame costs: a moved box runs no view (G113), and chunks are kept on the GPU, a frame sending only those that changed (G114). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
 
 ## Stress test
 
@@ -644,3 +648,15 @@ the renderer's share varied between 2 and 14 ms from run to run with nothing cha
 What is saved is layout, since a child whose size is stated is not laid out to be measured first.
 The workloads step by the clock since G112, where they stepped as often as the benchmark got to
 run, so neither column compares with the table above.
+
+With chunks kept on the GPU (G114), the same day and machine. CPU is now views, layout, display
+list and the renderer's share without its wait for the display (`frame_stats_t::present`), which
+is what varied; sent is the prims the renderer was sent a frame:
+
+| workload | CPU before | CPU after | sent before | sent after |
+|---|---|---|---|---|
+| all 200,000 in view, panning | 3.18 | 0.34 | 200,068 | 68 |
+| zoomed in to labels, panning | 1.32 | 0.70 | 56,976 | 859 |
+| zooming, all in view | 7.89 | 6.29 | 197,646 | 20,895 |
+| dragging a chip, all in view | 3.34 | 0.48 | 200,068 | 725 |
+| typing into a label, zoomed in | 5.16 | 4.46 | 54,070 | 13,597 |

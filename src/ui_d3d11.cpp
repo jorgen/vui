@@ -27,6 +27,7 @@ Copyright (c) 2026 Jørgen Lind
 // swapchain and the shader does not encode. Nothing is linked: d3d11.dll is loaded at run time
 // (G6, G31), and DXGI is reached through the device, so a machine without it gets a reason.
 
+#include "ui_prim_store.h"
 #include "ui_renderer.h"
 
 #include <algorithm>
@@ -437,21 +438,28 @@ public:
     _images.current = false;
   }
 
+  // The prims the last draw sent to the GPU: those the buffer did not hold (G114).
+  [[nodiscard]] std::size_t sent() const noexcept
+  {
+    return _sent;
+  }
+
   // Draw `list` into `target`, `extent` pixels: the atlases' changes, a clear, then one instanced
   // draw per run with the run's constants written before it. False when the device fails.
   bool draw(ID3D11RenderTargetView *target, extent_t extent, const display_list_t &list)
   {
     const locked_t locked(_d);
     auto *context = _d.context.get();
+    _sent = 0;
     if (!upload(_coverage, list.atlas) || !upload(_images, list.images))
       return false;
     const auto &bg = list.background;
     const float clear[4] = {to_linear(bg.r), to_linear(bg.g), to_linear(bg.b), bg.a};
     context->ClearRenderTargetView(target, clear);
-    const std::size_t prim_bytes = list.prims.size_bytes();
-    if (list.runs.empty() || prim_bytes == 0)
+    if (list.runs.empty())
       return true;
-    if (!write_prims(list))
+    const auto *plan = write_prims(list);
+    if (!plan)
       return false;
 
     context->OMSetRenderTargets(1, &target, nullptr);
@@ -483,14 +491,17 @@ public:
     push.target[0] = float(extent.width);
     push.target[1] = float(extent.height);
     push.encode_srgb = 0.0f;
-    for (const auto &run : list.runs)
+    for (std::size_t i = 0; i < list.runs.size(); ++i)
     {
+      const auto &run = list.runs[i];
+      // Where the run's prims are in the buffer; nowhere for an empty run.
+      const std::uint32_t first = plan->firsts[i];
       // A clipping box's cut, in pixels and inside the framebuffer (G50).
       const float x0 = std::clamp(std::floor(run.clip[0] * push.scale[0]), 0.0f, float(extent.width));
       const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
       const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
       const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-      if (x1 <= x0 || y1 <= y0 || run.count == 0)
+      if (x1 <= x0 || y1 <= y0 || first == prim_store_t::not_drawn)
         continue;
       // A texture of the program's own takes the image atlas's place for its draw (G107). One that
       // is not this device's to read is not drawn.
@@ -509,7 +520,7 @@ public:
       context->Unmap(_push.get(), 0);
       if (shown)
         context->PSSetShaderResources(1, 1, &shown);
-      context->DrawInstanced(6, run.count, 0, run.first);
+      context->DrawInstanced(6, run.count, 0, first);
       // The atlas back at once: the program's texture is then bound nowhere, so the program can
       // draw into it again without Direct3D first taking it out of a slot.
       if (shown)
@@ -592,31 +603,37 @@ private:
     return true;
   }
 
-  // The prims into the instance buffer, which grows by doubling as the Vulkan one does.
-  bool write_prims(const display_list_t &list)
+  // The instance buffer as `list` needs it (G114): the prims of the chunks it does not hold yet
+  // are written into the ranges the store gives them, and the rest are there from the frames
+  // before. The context orders a write after every draw already recorded, as it does for an atlas,
+  // so a range no later list draws from can be written at once, and nothing waits for a frame to
+  // finish. A plan that wants another buffer gets one; the context keeps the last alive for the
+  // draws that read it. Null when the device fails.
+  const prim_store_t::plan_t *write_prims(const display_list_t &list)
   {
-    const std::size_t bytes = list.prims.size_bytes();
-    if (!_prims || _prims_capacity < bytes)
+    const auto &plan = _store.plan(list);
+    if (plan.fresh || !_prims)
     {
       _prims.reset();
-      std::size_t capacity = 64 * 1024;
-      while (capacity < bytes)
-        capacity *= 2;
       D3D11_BUFFER_DESC desc{};
-      desc.ByteWidth = UINT(capacity);
-      desc.Usage = D3D11_USAGE_DYNAMIC;
+      desc.ByteWidth = UINT(std::size_t(plan.capacity) * sizeof(prim_t));
+      desc.Usage = D3D11_USAGE_DEFAULT;
       desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-      desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
       if (FAILED(_d.device->CreateBuffer(&desc, nullptr, _prims.put())))
-        return false;
-      _prims_capacity = capacity;
+      {
+        _store.forget();
+        return nullptr;
+      }
     }
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (FAILED(_d.context->Map(_prims.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-      return false;
-    std::memcpy(mapped.pData, list.prims.data(), bytes);
-    _d.context->Unmap(_prims.get(), 0);
-    return true;
+    for (const auto &write : plan.writes)
+    {
+      // A buffer's box is in bytes, one row and one slice deep.
+      const std::size_t from = std::size_t(write.first) * sizeof(prim_t);
+      const D3D11_BOX box{UINT(from), 0, 0, UINT(from + write.prims.size_bytes()), 1, 1};
+      _d.context->UpdateSubresource(_prims.get(), 0, &box, write.prims.data(), 0, 0);
+    }
+    _sent = plan.sent;
+    return &plan;
   }
 
   device_t &_d;
@@ -628,7 +645,8 @@ private:
   com_t<ID3D11SamplerState> _sampler;
   com_t<ID3D11Buffer> _push;
   com_t<ID3D11Buffer> _prims;
-  std::size_t _prims_capacity = 0;
+  prim_store_t _store;
+  std::size_t _sent = 0;
   texture_t _coverage;
   texture_t _images;
 };
@@ -702,9 +720,22 @@ public:
   {
     return "d3d11: " + _d.name;
   }
+  [[nodiscard]] bool keeps_chunks() const noexcept override
+  {
+    return true;
+  }
+  [[nodiscard]] std::size_t sent() const noexcept override
+  {
+    return _pipeline ? _pipeline->sent() : 0;
+  }
+  [[nodiscard]] std::chrono::nanoseconds presenting() const noexcept override
+  {
+    return _presenting;
+  }
 
   bool render(const display_list_t &list) override
   {
+    _presenting = {};
     const extent_t wanted = clamp_extent(list.framebuffer);
     if (wanted.width <= 0 || wanted.height <= 0 || IsIconic(_hwnd))
     {
@@ -740,7 +771,9 @@ public:
     }
     // Queued for the next refresh. With one frame of latency this blocks only while the previous
     // frame has not been shown yet. Occluded is not a failure: the frame is simply not seen.
+    const auto presenting = std::chrono::steady_clock::now();
     const HRESULT hr = _swapchain->Present(1, 0);
+    _presenting = std::chrono::steady_clock::now() - presenting;
     _d.report_messages();
     if (hr == DXGI_STATUS_OCCLUDED)
       return true;
@@ -784,6 +817,7 @@ private:
 
   device_t _d;
   std::unique_ptr<pipeline_t> _pipeline;
+  std::chrono::nanoseconds _presenting{0};
   HWND _hwnd = nullptr;
   com_t<IDXGISwapChain1> _swapchain;
   com_t<ID3D11RenderTargetView> _target;

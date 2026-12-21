@@ -292,7 +292,9 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * push.scale[1]), 0.0f, float(extent.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * push.scale[0]), 0.0f, float(extent.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * push.scale[1]), 0.0f, float(extent.height));
-        if (x1 <= x0 || y1 <= y0 || run.count == 0)
+        // This renderer keeps no chunks (G114) and so is given none: a run that names one is not
+        // in the prims it was sent.
+        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.chunk != 0)
           continue;
         // A texture of the program's own takes the image atlas's place for its draw (G107). One
         // that is not this device's to read is not drawn. The command buffer retains it, so it

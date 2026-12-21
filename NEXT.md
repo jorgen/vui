@@ -224,7 +224,29 @@ platform code, and its tests run on the null backend.
 - **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
 - Not done is listed at the end of G112.
 
-## 6. Switches
+## 6. What a frame costs (G113, G114): what is left to check
+
+Added on 21 December 2026 from Windows.
+
+- **Linux and macOS:** build, and run `./build/vui_tests -tc="ui frame*,prim store*,*kept chunks*,*sends the chunks*"`.
+  Neither GCC nor Clang has compiled `src/ui_prim_store.cpp`, the changed renderers or the two
+  test files.
+- **Vulkan and GL on Linux**, by hand: `VUI_RENDER_API=vulkan` and `=gl` with `./build/vui_ui_chips`
+  and `./build/vui_ui_widgets`. Pan, zoom, type and resize: a chunk drawn from the wrong range
+  shows as boxes and glyphs of another part of the window. `./build/vui_ui_chips --bench` prints
+  what a frame was sent; panning with everything in view it is some 70 prims of 200,000.
+- **GL's writes.** New prims go to a second buffer and are copied into place by the GPU, for
+  drivers that wait before writing into a buffer being drawn from. Only a Radeon on Windows has
+  run it, where writing straight in cost the same. If the `render` column of the benchmark is
+  large on Mesa or on the Mac, `pipeline_t::write_prims` in `src/ui_gl.cpp` is where to look.
+- **Metal and WebGPU keep no chunks**: they are sent every prim each frame, as before. Both were
+  edited by one condition (a run that names a chunk is skipped) and not built. Moving them to
+  `prim_store_t` is what Direct3D 12 does (`pipeline_t::write_prims` in `src/ui_d3d12.cpp`): one
+  buffer for all frames, a plan a frame, and telling the store when a frame's plan has finished.
+  `frame_stats_t::present` is zero for both, so `render` still includes their wait.
+- Not done is listed at the end of G114.
+
+## 7. Switches
 
 `VUI_RENDER_API=vulkan|gl|d3d11|d3d12|metal|webgpu` picks the renderer for a program that left the
 choice open. `VUI_BACKEND=x11|wayland` picks the Linux backend. `VUI_WAYLAND_TOPLEVEL_DRAG=0`

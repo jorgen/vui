@@ -117,6 +117,8 @@ struct sample_t
   double render_ms = 0;
   std::size_t prims = 0;
   std::size_t views_run = 0;
+  // Prims the renderer was sent, of those drawn (G114).
+  std::size_t sent = 0;
 };
 
 struct stats_t
@@ -127,7 +129,7 @@ struct stats_t
   void add(const ui::frame_stats_t &s)
   {
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
-    sample_t sample{ms(s.interval), ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render), s.prims, s.views_run};
+    sample_t sample{ms(s.interval), ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.prims, s.views_run, s.sent};
     recent.push_back(sample);
     if (recent.size() > 120)
       recent.pop_front();
@@ -690,14 +692,15 @@ struct scene_t
       co_await scope.spawn(for_a_while(scope, phase, [&](int i) { edit(i % 12 == 11 ? std::string_view{} : std::string_view{"x"}, i % 12 == 11); }));
     }
 
-    std::printf("\n%-34s %7s %8s %8s %8s %8s %8s %8s %8s %9s\n", "workload", "frames", "fps", "p95 ms", "views", "layout", "list", "render", "cpu", "prims");
+    std::printf("\n%-34s %7s %8s %8s %8s %8s %8s %8s %8s %9s %9s\n", "workload", "frames", "fps", "p95 ms", "views", "layout", "list", "render", "cpu", "prims", "sent");
     for (const auto &phase : phases)
     {
       std::vector<double> intervals;
-      double views = 0, layout = 0, list = 0, render = 0;
+      double views = 0, layout = 0, list = 0, render = 0, sent = 0;
       std::size_t prims = 0;
       for (const auto &s : phase.samples)
       {
+        sent += double(s.sent);
         intervals.push_back(s.interval_ms);
         views += s.views_ms;
         layout += s.layout_ms;
@@ -707,10 +710,10 @@ struct scene_t
       }
       const double n = std::max<double>(1, double(phase.samples.size()));
       const double median = percentile(intervals, 0.5);
-      std::printf("%-34s %7zu %8.1f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %9zu\n", phase.name, phase.samples.size(), median > 0 ? 1000.0 / median : 0.0, percentile(intervals, 0.95), views / n, layout / n, list / n,
-                  render / n, (views + layout + list + render) / n, prims);
+      std::printf("%-34s %7zu %8.1f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %9zu %9.0f\n", phase.name, phase.samples.size(), median > 0 ? 1000.0 / median : 0.0, percentile(intervals, 0.95), views / n, layout / n, list / n,
+                  render / n, (views + layout + list + render) / n, prims, sent / n);
     }
-    std::printf("(ms are CPU time per frame on the loop thread, averaged; fps from the median interval)\n");
+    std::printf("(ms are CPU time per frame on the loop thread, averaged, render without its wait for the display; fps from the median interval; sent is the prims the renderer was sent a frame, averaged)\n");
     std::fflush(stdout);
     scope.window().close();
     co_return 0;

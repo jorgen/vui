@@ -97,6 +97,8 @@ struct sample_t
   std::size_t prims = 0;
   std::size_t runs = 0;
   std::size_t items = 0;
+  // Prims the renderer was sent, of those drawn (G114).
+  std::size_t sent = 0;
 };
 std::vector<sample_t> *recording = nullptr;
 
@@ -238,11 +240,12 @@ struct tree_t
       sum.list += sample.list;
       sum.render += sample.render;
       sum.views_run += sample.views_run;
+      sum.sent += sample.sent;
     }
     const double n = double(std::max<std::size_t>(samples.size(), 1));
     const sample_t last = samples.empty() ? sample_t{} : samples.back();
-    std::printf("%-44s %10zu %6zu %10.1f %8.2f %8.2f %8.2f %8.2f %8zu %6zu %7zu\n", shown->name, last.components, samples.size(), double(sum.views_run) / n, sum.views / n, sum.layout / n, sum.list / n, sum.render / n,
-                last.prims, last.runs, last.items);
+    std::printf("%-44s %10zu %6zu %10.1f %8.2f %8.2f %8.2f %8.2f %8zu %8.0f %6zu %7zu\n", shown->name, last.components, samples.size(), double(sum.views_run) / n, sum.views / n, sum.layout / n, sum.list / n, sum.render / n,
+                last.prims, double(sum.sent) / n, last.runs, last.items);
     std::fflush(stdout);
     scope.window().close();
   }
@@ -274,7 +277,7 @@ vio::task_t<int> show(vio::event_loop_t &loop, vui::display_t &display, const ca
     if (!recording)
       return;
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
-    recording->push_back({ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render), s.views_run, s.components, s.prims, s.runs, s.items});
+    recording->push_back({ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.views_run, s.components, s.prims, s.runs, s.items, s.sent});
   };
   co_await ui::run(*window, *tree, std::move(config));
   if (!bench)
@@ -298,13 +301,13 @@ int main(int argc, char **argv)
       }
       if (!bench)
         co_return co_await show(loop, *display, cases[0], false, limit);
-      std::printf("%-44s %10s %6s %10s %8s %8s %8s %8s %8s %6s %7s\n", "case", "components", "frames", "views run", "views", "layout", "list", "render", "prims", "runs", "items");
+      std::printf("%-44s %10s %6s %10s %8s %8s %8s %8s %8s %8s %6s %7s\n", "case", "components", "frames", "views run", "views", "layout", "list", "render", "prims", "sent", "runs", "items");
       for (const auto &which : cases)
       {
         if (const int failed = co_await show(loop, *display, which, true, 0ms))
           co_return failed;
       }
-      std::printf("(three seconds each; ms are CPU time per frame on the loop thread, averaged; views run is per frame)\n");
+      std::printf("(three seconds each; ms are CPU time per frame on the loop thread, averaged, render without its wait for the display; views run and sent, the prims the renderer was sent, are per frame)\n");
       co_return 0;
     });
 }
