@@ -26,11 +26,12 @@ Copyright (c) 2026 Jørgen Lind
 // Zoomed in, chips show a die and pins, then a label.
 //
 // The chips are plain data in 400 tiles of 500. Each tile is a component whose props are a zoom
-// step, whether it is in view and a version its chips bump when they change. It is mounted scaled
-// from its step to the actual zoom, which the GPU applies, so panning rebuilds nothing, zooming
-// rebuilds the tiles in view only when it crosses a step, and moving or editing a chip rebuilds its
-// tile alone. A tile out
-// of view draws nothing; one in view holds its own chunk, which panning only moves.
+// step and a version its chips bump when they change. It is mounted lazy, so the toolkit runs its
+// view only while the tile is in view and lets go of what it made once it is well out of it; and
+// scaled from its step to the actual zoom, which the GPU applies. So panning builds the tiles that
+// come into view and nothing else, zooming rebuilds the tiles in view only when it crosses a step,
+// and moving or editing a chip rebuilds its tile alone. A tile in view holds its own chunk, which
+// panning only moves.
 //
 // `vui_ui_chips --bench` drives it through five workloads and prints what each frame cost.
 
@@ -71,6 +72,10 @@ constexpr float pitch_x = 12;
 constexpr float pitch_y = 9;
 constexpr float tile_w = tile_columns * pitch_x;
 constexpr float tile_h = tile_rows * pitch_y;
+// A chip belongs to the tile its middle is in, so one that was moved can hang over its tile's edge
+// by half a chip. A tile's box is that much larger all round: every chip of a tile is inside it.
+constexpr float hang_x = chip_w / 2;
+constexpr float hang_y = chip_h / 2;
 
 constexpr ui::color_t background{0.1f, 0.1f, 0.12f, 1};
 constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
@@ -248,7 +253,6 @@ struct tile_t
   struct props_t
   {
     float zoom = 1;
-    bool visible = false;
     std::uint64_t version = 0;
     std::uint32_t selected = 0; // a chip id, 0 for none (ids start at 1)
     friend bool operator==(const props_t &, const props_t &) = default;
@@ -258,11 +262,16 @@ struct tile_t
   float origin_x = 0;
   float origin_y = 0;
 
+  // Its box at a zoom step: the tile and what may hang over it.
+  [[nodiscard]] static vui::extent_t box(float z)
+  {
+    return {int(std::ceil((tile_w + chip_w) * z)), int(std::ceil((tile_h + chip_h) * z))};
+  }
+
+  // Mounted lazy: this runs only while the tile is in view.
   ui::node_t view() const
   {
     const float z = props.zoom;
-    if (!props.visible)
-      return ui::spacer_t{.grow = 0, .size = {int(std::ceil(tile_w * z)), int(std::ceil(tile_h * z))}};
     const int w = std::max(1, int(std::lround(chip_w * z)));
     const int h = std::max(1, int(std::lround(chip_h * z)));
     std::vector<ui::node_t> nodes;
@@ -270,7 +279,7 @@ struct tile_t
     for (const auto &chip : chips)
     {
       const bool selected = chip.id == props.selected;
-      nodes.push_back(ui::at_t{.x = (chip.x - origin_x) * z, .y = (chip.y - origin_y) * z, .children = chip_parts(chip, z, w, h, selected)});
+      nodes.push_back(ui::at_t{.x = (chip.x - origin_x + hang_x) * z, .y = (chip.y - origin_y + hang_y) * z, .children = chip_parts(chip, z, w, h, selected)});
     }
     return ui::at_t{.children = std::move(nodes)};
   }
@@ -328,7 +337,6 @@ struct scene_t
   float pan_y = 40;
   std::uint32_t selected = 0;
   int selected_tile = -1;
-  vui::extent_t viewport{1, 1};
   bool bench = false;
 
   scene_t()
@@ -360,15 +368,6 @@ struct scene_t
     }
   }
 
-  [[nodiscard]] bool tile_visible(int index) const
-  {
-    const auto &tile = tiles[std::size_t(index)];
-    const float x = pan_x + tile.origin_x * zoom;
-    const float y = pan_y + tile.origin_y * zoom;
-    // A chip moved to the edge of its tile hangs over by one chip.
-    return x + (tile_w + chip_w) * zoom > 0 && y + (tile_h + chip_h) * zoom > 0 && x < float(viewport.width) && y < float(viewport.height);
-  }
-
   // Tiles are laid out at zoom steps a factor of the square root of two apart, and drawn scaled
   // the rest of the way: zooming rebuilds a tile only when it crosses a step.
   static float layout_zoom(float z)
@@ -384,8 +383,9 @@ struct scene_t
     const auto place = [&](std::size_t i)
     {
       const auto &tile = tiles[i];
-      const tile_t::props_t props{level, tile_visible(int(i)), versions[i], int(i) == selected_tile ? selected : 0};
-      placed.push_back(ui::at_t{.x = tile.origin_x * zoom, .y = tile.origin_y * zoom, .children = {ui::mount(tile, props).scaled(zoom / level)}});
+      const tile_t::props_t props{level, versions[i], int(i) == selected_tile ? selected : 0};
+      // Which tiles are in view is the toolkit's to find out: all the scene says is how large one is.
+      placed.push_back(ui::at_t{.x = (tile.origin_x - hang_x) * zoom, .y = (tile.origin_y - hang_y) * zoom, .children = {ui::mount(tile, props).lazy(tile_t::box(level)).scaled(zoom / level)}});
     };
     // The selected chip's tile last: the chip is last in its tile, and drawing its tile after the
     // others puts it over the neighbours it overhangs too. Reordering moves chunks, not chips.
@@ -511,15 +511,12 @@ struct scene_t
 
   ui::behaviour_t behave(ui::scope_t &scope)
   {
-    // The viewport is known once a frame has been laid out.
-    (void)co_await vio::sleep(scope.loop(), 30ms, scope.token());
-    viewport = scope.viewport();
     if (bench)
     {
       (void)co_await scope.spawn(run_bench(scope));
       co_return;
     }
-    auto events = scope.window().subscribe<vui::pointer_move_event_t, vui::pointer_button_event_t, vui::scroll_event_t, vui::key_event_t, vui::text_event_t, vui::resize_event_t>();
+    auto events = scope.window().subscribe<vui::pointer_move_event_t, vui::pointer_button_event_t, vui::scroll_event_t, vui::key_event_t, vui::text_event_t>();
     enum class drag_t
     {
       none,
@@ -531,14 +528,6 @@ struct scene_t
     float grab_y = 0;
     while (auto event = co_await events)
     {
-      if (std::holds_alternative<vui::resize_event_t>(*event))
-      {
-        // The new size is laid out at the next frame; read it after.
-        (void)co_await vio::sleep(scope.loop(), 30ms, scope.token());
-        viewport = scope.viewport();
-        continue;
-      }
-      viewport = scope.viewport();
       if (auto *move = std::get_if<vui::pointer_move_event_t>(&*event))
       {
         const auto p = scope.to_logical(move->position);
@@ -633,18 +622,24 @@ struct scene_t
       step(0);
       (void)co_await vio::sleep(loop, 100ms, scope.token());
       stats.recording = &phase.samples;
+      // A step for every 3 ms that have passed, however often this gets to run. Counting its own
+      // turns, it stepped a different number of times from one run to the next, and two runs did
+      // not pan or zoom by the same amount (G112).
       const auto start = std::chrono::steady_clock::now();
-      for (int i = 1; std::chrono::steady_clock::now() - start < 3s; ++i)
+      int i = 1;
+      for (std::chrono::steady_clock::duration elapsed{}; elapsed < 3s; elapsed = std::chrono::steady_clock::now() - start)
       {
-        step(i);
+        for (const int due = 1 + int(elapsed / 3ms); i <= due; ++i)
+          step(i);
         if (!co_await vio::sleep(loop, 1ms, scope.token()))
           break;
       }
       stats.recording = nullptr;
       co_return 0;
     };
+    // The viewport is known once a frame has been laid out.
     (void)co_await vio::sleep(loop, 300ms, scope.token());
-    viewport = scope.viewport();
+    const auto viewport = scope.viewport();
     const float fit = std::min(float(viewport.width) / (columns * pitch_x), float(viewport.height - 40) / (rows * pitch_y));
 
     // 1. Everything in view, panning: no view runs, every chunk moves.

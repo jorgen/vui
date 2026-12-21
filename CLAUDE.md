@@ -136,6 +136,13 @@ readme.
 - The Vulkan renderers of a process share one instance and device (`made_device` in
   `src/ui_vulkan.cpp`, G111): of two instances on one Wayland connection, NVIDIA's driver
   crashes the survivor when the other is destroyed.
+- Lazy mounts (G112): `ui::mount(child).lazy(size)` is a child whose view runs only while its
+  place is in view. Its view and layout run from `emit` (`runtime_t::show`), not from `build`
+  and `lay_out`, which give it its stated size and nothing else: a step added to the frame
+  before `emit` sees a lazy slot's `output`, `entries` and `mounts` as they were, or empty. The
+  frame's unmounting is over by then, so whatever lets go of a mount there asks for another
+  frame (`wake_frame`). `test/test_ui_lazy.cpp` runs on the null backend; `vui_ui_chips` mounts
+  its tiles this way.
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
   is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;

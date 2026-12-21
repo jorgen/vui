@@ -22,11 +22,13 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -122,6 +124,17 @@ struct slot_t
   // A popup (mount_t::popup): it holds its own chunk too, which is drawn after everything else.
   bool popup = false;
   const pressable_t *dismiss = nullptr;
+  // A lazy mount (mount_t::lazy_size, G112): its view runs and it is laid out from emit, and only
+  // while it is in view or near it, and it always holds its own chunk. `shown` is whether
+  // `output` is what its view made; it is nothing before the child first comes into view and after
+  // it has left. `in_view` is what its view was last told is in view, and `seen` the frame emit
+  // last found it in view or near.
+  bool lazy = false;
+  extent_t lazy_size;
+  void (*set_in_view)(void *, const rect_t &) = nullptr;
+  bool shown = false;
+  rect_t in_view;
+  std::uint64_t seen = 0;
   // The mounts in `output`, found when the view ran.
   std::vector<const mount_t *> mounts;
   // Boxes in this subtree a press can be aimed at; a subtree with none is skipped by hit testing.
@@ -546,25 +559,26 @@ public:
     }
     const auto emitting = clock::now();
     _stats.layout = emitting - laying;
-    _prims.clear();
-    _runs.clear();
-    _textures.clear();
-    _root->holder = true;
-    _popups.clear();
-    emit(*_root, 0, 0, 1);
-    // Popups last, each moved inside the window; one may open another, which lands behind it in
-    // the list and so is drawn over it.
-    for (std::size_t i = 0; i < _popups.size(); ++i)
+    ++_frame;
+    _late_views = {};
+    _late_layout = {};
+    emit_all();
+    if (_text.take_reset())
     {
-      auto &popup = _popups[i];
-      const float w = float(popup.slot->size.width) * popup.s;
-      const float h = float(popup.slot->size.height) * popup.s;
-      popup.x = std::max(0.0f, std::min(popup.x, float(_logical.width) - w));
-      popup.y = std::max(0.0f, std::min(popup.y, float(_logical.height) - h));
-      emit(*popup.slot, popup.x, popup.y, popup.s);
+      // A lazy child laid out on the way (G112) filled the atlas, and it was emptied: everything
+      // once more, as above. The views that ran on the way do not run again.
+      for (auto &[component, slot] : _slots)
+        mark(*slot);
+      _measured.clear();
+      lay_out(*_root, _logical);
+      emit_all();
     }
+    sweep_lazy();
     for (auto *slot : std::exchange(_touched, {}))
       slot->subtree_dirty = false;
+    // What emit ran of views and layout is counted as that.
+    _stats.views += _late_views;
+    _stats.layout += _late_layout;
 
     _items.clear();
     _popup_items.clear();
@@ -596,7 +610,7 @@ public:
     if (_dock)
       dock_laid_out(*_dock, *this);
     take_focus_request();
-    _stats.display_list = clock::now() - emitting;
+    _stats.display_list = clock::now() - emitting - _late_views - _late_layout;
     _stats.prims = _prims.size();
     _stats.runs = _runs.size();
     _stats.items = _items.size();
@@ -1602,29 +1616,36 @@ private:
   // Re-run the views that are dirty, starting at `slot`, and mark what is still mounted. Returns
   // whether anything at or below `slot` changed, which is what marks it subtree_dirty: the mark
   // travels up through the return values and never re-runs a view.
-  bool build(slot_t &slot)
+  // A lazy slot's own view is not run here, and it is not marked for a layout it has not had:
+  // both wait for emit to find it in view (G112). `late` is a build from there.
+  bool build(slot_t &slot, bool late = false)
   {
     slot.reached = true;
     bool changed = false;
-    if (slot.dirty)
+    if (slot.dirty && !slot.lazy)
     {
-      slot.dirty = false;
-      ++_stats.views_run;
-      slot.output = slot.view(slot.component);
-      slot.mounts.clear();
-      find_mounts(slot.output, slot.mounts);
+      run_view(slot);
       changed = true;
     }
     // Only the mounts, found once when the view ran: walking a clean view's whole tree every frame
     // to find them cost as much as a frame of a large scene (G45).
     for (const auto *mount : slot.mounts)
     {
-      if (visit_mount(*mount))
+      if (visit_mount(*mount, late))
         changed = true;
     }
-    if (changed || !slot.laid_out)
+    if (changed || (!slot.laid_out && !slot.lazy))
       mark(slot);
     return slot.subtree_dirty;
+  }
+
+  void run_view(slot_t &slot)
+  {
+    slot.dirty = false;
+    ++_stats.views_run;
+    slot.output = slot.view(slot.component);
+    slot.mounts.clear();
+    find_mounts(slot.output, slot.mounts);
   }
 
   // The mounts in a view's output. A dockable one (G111) is replaced, there in the output, by the
@@ -1646,7 +1667,7 @@ private:
     }
   }
 
-  bool visit_mount(const mount_t &mount)
+  bool visit_mount(const mount_t &mount, bool late = false)
   {
     auto *child = slot_for(mount);
     if (mount.keep && child->keep != mount.keep)
@@ -1654,12 +1675,31 @@ private:
     child->scale = mount.scale > 0 ? mount.scale : 1;
     child->popup = mount.popup;
     child->dismiss = mount.dismiss;
+    // A popup takes no room and is drawn wherever it fits, so there is no place to wait for.
+    const bool lazy = mount.lazy_size.has_value() && !mount.popup;
+    if (lazy != child->lazy)
+    {
+      // Whatever it has was made the other way: it starts over.
+      drop(*child);
+      child->lazy = lazy;
+      child->dirty = true;
+    }
+    if (lazy)
+    {
+      child->lazy_size = *mount.lazy_size;
+      child->set_in_view = mount.set_in_view;
+      _lazy_slots = true;
+    }
     if (mount.props && !mount.props_equal(child->component, mount.props.get()))
     {
       mount.apply_props(child->component, mount.props.get());
       child->dirty = true;
     }
-    return !child->reached && build(*child);
+    // In a build from emit this frame's views have run already: a child that was reached then and
+    // is given other props now runs again here, or it would draw the old ones until something
+    // else asked for a frame. A lazy child is left to emit, which reaches it next.
+    const bool again = late && child->dirty && !child->lazy;
+    return (!child->reached || again) && build(*child, late);
   }
 
   void mark(slot_t &slot)
@@ -1684,13 +1724,18 @@ private:
     slot.subtree_prims = 0;
     int ordinal = 0;
     slot.size = place(slot, slot.output, 0, 0, ordinal, want).size;
+    // A lazy slot is as large as its mount said, whatever its view put in it (G112).
+    if (slot.lazy)
+      slot.size = slot.lazy_size;
     slot.want = want;
     slot.laid_out = true;
     slot.targets = 0;
     for (const auto &entry : slot.entries)
     {
+      // A lazy child counts as one whatever it holds: it is laid out after its parent, from emit,
+      // and what it holds then must not be skipped for a count taken before.
       if (entry.child)
-        slot.targets += entry.child->targets;
+        slot.targets += entry.child->lazy ? std::max<std::size_t>(entry.child->targets, 1) : entry.child->targets;
       else if (entry.box && (entry.box->events.source || entry.box->on_press))
         ++slot.targets;
     }
@@ -1864,8 +1909,19 @@ private:
         slot.subtree_prims += child->subtree_prims;
         return {};
       }
-      // A scaled child is laid out in its own units and takes up its scaled size.
       const float s = child->scale;
+      if (child->lazy)
+      {
+        // Its size was stated, and that is all there is of it until emit finds it in view (G112).
+        // Its prims are in a chunk of its own, always, and never count towards this slot's.
+        entry_t entry;
+        entry.child = child;
+        entry.x = x;
+        entry.y = y;
+        slot.entries.push_back(entry);
+        return {scaled(child->lazy_size, s)};
+      }
+      // A scaled child is laid out in its own units and takes up its scaled size.
       lay_out(*child, s == 1 ? want : extent_t{want.width >= 0 ? int(float(want.width) / s) : -1, want.height >= 0 ? int(float(want.height) / s) : -1});
       entry_t entry;
       entry.child = child;
@@ -2234,8 +2290,9 @@ private:
   bool decide_holder(slot_t &slot)
   {
     const std::size_t threshold = std::max<std::size_t>(_config.chunk_threshold, 1);
-    // A scaled subtree is drawn as runs of its own, since the scale is a run's.
-    const bool now = slot.scale != 1 || slot.popup || (slot.holder ? slot.subtree_prims >= std::max<std::size_t>(threshold / 2, 1) : slot.subtree_prims >= threshold);
+    // A scaled subtree is drawn as runs of its own, since the scale is a run's. A lazy one is made
+    // after the chunk it would otherwise be part of (G112).
+    const bool now = slot.scale != 1 || slot.popup || slot.lazy || (slot.holder ? slot.subtree_prims >= std::max<std::size_t>(threshold / 2, 1) : slot.subtree_prims >= threshold);
     if (now != slot.holder)
     {
       slot.holder = now;
@@ -2308,8 +2365,30 @@ private:
   // everything it draws -- a shadow spreads past its box -- so the window is taken a margin larger.
   [[nodiscard]] bool visible(const slot_t &slot, float x, float y, float s) const noexcept
   {
-    constexpr float margin = 64;
+    constexpr float margin = overhang;
     return x + float(slot.size.width) * s + margin > 0 && y + float(slot.size.height) * s + margin > 0 && x - margin < float(_logical.width) && y - margin < float(_logical.height);
+  }
+
+  // The whole frame: the root's chunks and those below it, then the popups.
+  void emit_all()
+  {
+    _prims.clear();
+    _runs.clear();
+    _textures.clear();
+    _root->holder = true;
+    _popups.clear();
+    emit(*_root, 0, 0, 1);
+    // Popups last, each moved inside the window; one may open another, which lands behind it in
+    // the list and so is drawn over it.
+    for (std::size_t i = 0; i < _popups.size(); ++i)
+    {
+      auto &popup = _popups[i];
+      const float w = float(popup.slot->size.width) * popup.s;
+      const float h = float(popup.slot->size.height) * popup.s;
+      popup.x = std::max(0.0f, std::min(popup.x, float(_logical.width) - w));
+      popup.y = std::max(0.0f, std::min(popup.y, float(_logical.height) - h));
+      emit(*popup.slot, popup.x, popup.y, popup.s);
+    }
   }
 
   // A holder skipped while something below it changed: its chunk, and those of the holders below
@@ -2349,6 +2428,13 @@ private:
           _popups.push_back(popup_t{segment.child, cx, cy, cs});
           continue;
         }
+        // A lazy child is made here, if it is in view and has to be (G112).
+        if (segment.child->lazy)
+        {
+          if (show(*segment.child, cx, cy, cs, cut))
+            emit(*segment.child, cx, cy, cs, cut);
+          continue;
+        }
         // A chunk wholly outside the window, or cut away entirely, is not drawn (G45).
         if (empty(cut) || !visible(*segment.child, cx, cy, cs))
         {
@@ -2371,6 +2457,139 @@ private:
         run.texture = std::uint32_t(_textures.size());
       }
       _runs.push_back(run);
+    }
+  }
+
+  // ---- lazy children (G112). Layout gives one its stated size and nothing else; emit, which is
+  // the first to know where anything is in the window, calls show() for each it reaches.
+
+  // How far outside the window a subtree may draw and still be seen in time: visible()'s margin.
+  static constexpr float overhang = 64;
+
+  static clip_rect_t grown(const clip_rect_t &r, float dx, float dy) noexcept
+  {
+    return {r[0] - dx, r[1] - dy, r[2] + dx, r[3] + dy};
+  }
+
+  // A lazy child drawn at (x, y), `s` times its size and cut to `clip`, all in the window's units.
+  // In view, its view runs if it has to and it is laid out, here, in the frame that brought it
+  // into view. Out of view but within half a view's worth of it, what it has is kept, so that a
+  // child at the edge is not made again each time the view moves a little; farther out it is left
+  // for the sweep that follows emit, as is one emit never reaches. Returns whether there is
+  // anything of it to draw.
+  bool show(slot_t &slot, float x, float y, float s, const clip_rect_t &clip)
+  {
+    using clock = std::chrono::steady_clock;
+    // What it can be seen through: the window, cut to the clipping boxes around it.
+    const clip_rect_t screen = intersect(clip, {0, 0, float(_logical.width), float(_logical.height)});
+    if (empty(screen))
+      return false;
+    const clip_rect_t box{x, y, x + float(slot.lazy_size.width) * s, y + float(slot.lazy_size.height) * s};
+    const clip_rect_t in_view = intersect(box, grown(screen, overhang, overhang));
+    const clip_rect_t around = intersect(box, grown(screen, overhang + (screen[2] - screen[0]) / 2, overhang + (screen[3] - screen[1]) / 2));
+    if (empty(around) || (empty(in_view) && !slot.shown))
+      return false;
+    slot.seen = _frame;
+    // A window rectangle inside the box, in the child's own units, rounded outwards.
+    const auto own = [&](const clip_rect_t &r)
+    {
+      const int left = std::max(0, int(std::floor((r[0] - x) / s)));
+      const int top = std::max(0, int(std::floor((r[1] - y) / s)));
+      const int right = std::min(slot.lazy_size.width, int(std::ceil((r[2] - x) / s)));
+      const int bottom = std::min(slot.lazy_size.height, int(std::ceil((r[3] - y) / s)));
+      return rect_t{left, top, right - left, bottom - top};
+    };
+    if (!empty(in_view))
+    {
+      const auto inside = [](const rect_t &part, const rect_t &of) { return part.x >= of.x && part.y >= of.y && part.x + part.width <= of.x + of.width && part.y + part.height <= of.y + of.height; };
+      if (!slot.shown || slot.dirty || (slot.set_in_view && !inside(own(in_view), slot.in_view)))
+      {
+        const auto started = clock::now();
+        if (slot.set_in_view)
+        {
+          slot.in_view = own(around);
+          slot.set_in_view(slot.component, slot.in_view);
+        }
+        const auto before = mounted_by(slot);
+        run_view(slot);
+        slot.shown = true;
+        for (const auto *mount : slot.mounts)
+          visit_mount(*mount, true);
+        // What it mounted until now and no longer does was reached by this frame's build, before
+        // its view ran: the next frame unmounts it, and has to be asked for.
+        if (!before.empty())
+        {
+          const auto after = mounted_by(slot);
+          if (!std::includes(after.begin(), after.end(), before.begin(), before.end(), std::less<const slot_t *>{}))
+            wake_frame();
+        }
+        mark(slot);
+        _late_views += clock::now() - started;
+      }
+    }
+    // Near but out of view it is laid out all the same when something below it changed: its
+    // entries would otherwise go on naming what a view below it has since replaced.
+    if (slot.subtree_dirty || !slot.laid_out || slot.want != slot.lazy_size)
+    {
+      const auto started = clock::now();
+      lay_out(slot, slot.lazy_size);
+      _late_layout += clock::now() - started;
+    }
+    if (empty(in_view))
+    {
+      // Changed but not drawn: its chunk is flattened again when it next is.
+      if (slot.subtree_dirty)
+        forget_chunks(slot);
+      return false;
+    }
+    return true;
+  }
+
+  // The slots of what a slot's view mounts, ordered, to tell whether a later view still mounts them.
+  [[nodiscard]] std::vector<const slot_t *> mounted_by(const slot_t &slot) const
+  {
+    std::vector<const slot_t *> out;
+    out.reserve(slot.mounts.size());
+    for (const auto *mount : slot.mounts)
+    {
+      if (const auto it = _slots.find(key_of(*mount)); it != _slots.end())
+        out.push_back(it->second.get());
+    }
+    std::sort(out.begin(), out.end(), std::less<const slot_t *>{});
+    return out;
+  }
+
+  // Let go of what a lazy slot's view made. What it mounted is no longer reached, and is unmounted
+  // by the next frame, which this asks for.
+  void drop(slot_t &slot)
+  {
+    if (!slot.mounts.empty())
+      wake_frame();
+    slot.output = {};
+    slot.mounts.clear();
+    slot.entries.clear();
+    slot.chunk = {};
+    slot.targets = 0;
+    slot.subtree_prims = 0;
+    slot.shown = false;
+    slot.laid_out = false;
+    slot.natural_valid = false;
+  }
+
+  // After emit: every lazy slot that emit did not find in view or near this frame, because it is
+  // far out of view or because nothing that holds it was drawn at all, lets go of what it has.
+  void sweep_lazy()
+  {
+    if (!_lazy_slots)
+      return;
+    _lazy_slots = false;
+    for (auto &[key, slot] : _slots)
+    {
+      if (!slot->lazy)
+        continue;
+      _lazy_slots = true;
+      if (slot->shown && slot->seen != _frame)
+        drop(*slot);
     }
   }
 
@@ -2651,6 +2870,12 @@ private:
   std::unordered_map<key_t, std::unique_ptr<slot_t>, key_hash_t> _slots;
   std::vector<std::unique_ptr<slot_t>> _dying;
   std::vector<slot_t *> _touched;
+  // Lazy children (G112): whether any slot is one, the frame count their `seen` is taken from, and
+  // what this frame's emit spent running their views and laying them out.
+  bool _lazy_slots = false;
+  std::uint64_t _frame = 0;
+  std::chrono::nanoseconds _late_views{0};
+  std::chrono::nanoseconds _late_layout{0};
   std::vector<draw_item_t> _items;
   std::vector<prim_t> _prims;
   std::vector<run_t> _runs;

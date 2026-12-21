@@ -2501,3 +2501,151 @@ saving a layout and putting it back, and placing a panel beside another from cod
 floating window that has been split is docked one leaf at a time; a drag begun by touch; a panel
 that shows a texture made in a GL context the program lent (G109) shows nothing in a floating
 window, whose renderer is another; Direct3D and Metal make a device for each floating window.
+
+## G112. A lazy mount: a child whose view runs when it comes into view
+
+The chip scene (G45) finds out for itself which of its tiles are in the window, hands that to
+each tile as a prop, and a tile out of view returns a spacer. The file picker, the text editor,
+the explorer's list and the task manager's each work out which of their rows are in view too,
+from where they are scrolled to and the bounds their box had in the last frame. The runtime
+knows where everything is, and draws nothing that is outside the window, but it finds out in
+`emit`, after every view has run and everything is laid out: all it could save was the copy of
+the prims.
+
+`ui::mount(child).lazy(size)` turns that round. The child's view is not run, and nothing of it is
+laid out or drawn, before the place its parent gave it comes into view. Once that place is well
+out of view again, what its view made is let go of.
+
+**The size is stated.** A parent's layout cannot ask a child that has not run how large it is,
+so the mount says: in the child's own units, so a scaled mount takes up that size scaled. The
+child is that large whatever its view makes, and its view's root is given that size to fill, as
+the root of a window is given the window's (G42). Whether it is in view is asked of that box,
+taken 64 units larger for what draws past it, the margin `visible` already had for shadows. A
+child that draws farther out than that states a larger box.
+
+**Its view runs from `emit`.** `build` leaves a lazy slot's view alone, `lay_out` places it by
+its size, and `emit`, the first to know where anything is in the window, calls `show` for each
+lazy child it reaches. There the view runs if it has to and the child is laid out, in the frame
+that brought it into view and not the one after. Two things make that possible. The size is
+stated, so nothing that was laid out before it moves. And a lazy slot always holds its own chunk,
+as a scaled one does, so the chunk it would have been flattened into, which was flattened before
+it existed, has only a segment for it. A program with no lazy mount pays one test per child
+segment.
+
+**In view is through the clipping boxes too.** What a child is seen through is the window cut
+to every clipping box around it. A row under the lower edge of a list 300 units tall is out of
+view although the window goes on for 600 more; `visible` would have called it in.
+
+**Kept near, let go far.** A child that leaves the view by less than half a view's worth, half
+the size of what it is seen through, keeps what it has, or one at the edge would be made again
+each time the view moved a little. Farther out it is dropped: its output, its entries, its
+chunk. So is one that `emit` never reached, because the chunk of something around it was not
+drawn at all; a sweep after `emit` finds those, by the frame each was last seen in. What is
+kept is then at most what twice the view's width and twice its height hold. What a dropped
+child had mounted is no longer reached, and is unmounted by the next frame, which the drop asks
+for. A child that is kept out of view is still laid out when something below it changed: its
+entries would otherwise go on naming boxes in an output that a view below it has replaced, and
+hit testing walks entries.
+
+**Its own behaviours run for as long as it is mounted**, in view or not: the laziness is the
+view's. That is what the chips' tiles did already. What should stop out of view goes in a child
+that the lazy one's view mounts.
+
+**`in_view`, for a child that makes only part of itself.** A component with a `ui::rect_t
+in_view` member (`ui::has_in_view`) is told, before its view runs, what part of it is in view
+and half a view's worth around that, in its own units. Its view runs again when what is in view
+is no longer inside what it was told. A long list is one such child, as tall as all its rows,
+whose view makes the rows `in_view` touches; scrolling it by less than the room around moves a
+chunk and runs no view. It is a member, as props are, and not a parameter, so that the
+type-erased view stays `node_t (*)(const void *)`.
+
+**A view that runs late, and the props it hands on.** By `emit` the frame's views have run. A
+child that was reached then, with the props it had, and that a lazy parent's late view now gives
+other props, runs again right there; it would otherwise draw the old ones until something else
+asked for a frame. A lazy child among them is left to `emit`, which reaches it next. And what
+the late view no longer mounts was reached by that frame's `build`, after which the frame's
+unmounting is over: the next frame unmounts it, and is asked for.
+
+**Hit testing skips a subtree with nothing a press can be aimed at** (G45) by a count taken at
+layout. A lazy child is laid out after its parent, so it counts as one whatever it holds.
+
+**The atlas.** A late layout can fill the glyph atlas and have it emptied (G39) after the rest
+of the frame was laid out. Everything is then laid out and emitted once more; the views that ran
+on the way do not run again.
+
+**What a frame cost** (`on_stats`) counts the views and layout that `emit` ran as views and
+layout, not as the display list.
+
+**The chips** are the first to use it. A tile's props lose `visible`, its view loses the spacer,
+and the scene loses `tile_visible` and the viewport it kept up to date for it, the resize event
+included. A tile's box is the tile and half a chip all round, since a chip belongs to the tile
+its middle is in: `tile_visible` allowed for that on two sides only, so a chip dragged to hang
+over the left or upper edge of a tile that was just out of view lost the part that should have
+shown. That is by the code: nobody saw it happen.
+
+**What it costs and saves.** `vui_ui_chips --bench`, the build before and this one, three runs
+each: Release, MSVC, Direct3D 11 on an RX 5700 XT, 3840x2160 at 150 %. Views, layout and
+display list together, in ms a frame on the loop thread:
+
+| workload | before | after |
+|---|---|---|
+| all 200,000 in view, panning | 1.97 | 2.00 |
+| zoomed in to labels, panning | 0.95 | 1.00 |
+| zooming, all in view | 14.5 | 7.1 |
+| dragging a chip, all in view | 2.13 | 2.17 |
+| typing into a label, zoomed in | 6.54 | 5.11 |
+
+Layout is where it shows: 7.2 to 1.3 ms a frame while zooming, 2.9 to 1.4 while typing. A
+mounted child is laid out with nothing given to it when its parent measures it (`measure`) and
+again with what it is given when it is placed; a lazy child's size is known, and it is laid out
+once. Whether that is all of it was not looked into. While zooming, 148 of the 180 frames of
+three seconds were shown where 113 were. Zoomed in and panning comes out even. A tile that
+leaves no longer runs its view to become a spacer, and one that comes in is laid out once;
+against that, a tile within 64 units of the window is made now, which the scene's own test did
+not do: eleven tiles in the three seconds where there were nine, going by the views run, at
+most nine in a frame where there were four (117,069 prims for 52,069), and 14 % more prims in a
+frame on average. Letting
+go of a tile, which is destroying what its view made, is counted in the display list's time
+now, where it was the next view's.
+
+The benchmark had to change before it could be compared with. Its workloads stepped once each
+time their coroutine got to run, and how often that was differed from run to run, so that one
+run panned and zoomed farther than the next and had more to do: two runs of one build ran 2,577
+views in the zooming workload and 4,170. A run whose frames took longer to record stepped less,
+which is the likely reason and was not looked into further. They step by the clock now, a step
+for every 3 ms, and three runs of a build agree to within three views run in every workload
+but zooming, and to within 7 % there. The renderer's share is left out above because it varied
+between 2 and 14 ms a frame from run to run with nothing changed. The table in PLAN.md from G45
+was measured before both changes.
+
+Tested (`test/test_ui_lazy.cpp`, null backend): out of view a child is its stated size and its
+view has not run, and no frame shows its place without it once it is in view; well out of view
+what it mounted is unmounted while its own behaviour runs on, and it is made again when it
+comes back; what a child in view stops mounting is unmounted with nothing else asking for a
+frame; just out of view it keeps what it has; a child in a scaled subtree that is not drawn at
+all lets go too; what changed below a child kept out of view is there when it comes back; a
+child is in view by its stated size and not by what its view made, and what is not drawn of it
+cannot be pressed; a press reaches a box in a lazy child with nothing asking for every box; a
+scaled lazy child; props changed while out of view; a lazy child's own child given new props in
+the frame the lazy one runs; a lazy child inside a lazy child; a child that a clipping box cuts
+away inside the window; `in_view`, by what a list is told as it is scrolled; and `mount_t`
+equality. Eight of these were each seen to fail without the piece of the runtime it is there
+for: the late props, the count for hit testing, the sweep, the room a child is kept in, the
+clipping boxes, the layout of a kept child, the stated size, and the frame asked for when a
+late view stops mounting something. The chips' picture was compared with the build before, by
+screenshot at the first view and at zooms of 3.5, 6 and 14: below the bar no pixel differs by
+more than 8 in 255 outside the window's two rounded lower corners, and at most 0.3 % of them
+differ at all.
+
+Not verified: anything on Linux or macOS, where none of this has been compiled; the chips on
+the web; the second layout after a late one empties the atlas, which no test reaches; a
+dockable mount (G111) inside a lazy child. Nobody has panned or zoomed the chips by hand since.
+
+Not done. The file picker, the text editor and the two lists still find their rows themselves:
+nothing but a test uses `in_view` yet. The zoom steps are still the chips' own (`layout_zoom`,
+the `zoom` prop, `.scaled(zoom / level)`), and nothing fades one step into the next. Every
+child that comes into view in a frame is made in that frame, however many: nothing spreads
+them over several. What a subtree draws outside its box is still a guess of 64 units and not
+known: a child cannot say that it draws nothing outside its box, which is what the 64 units
+cost the chips. A widget that cuts a large area into cells, so that a program needs no tile of
+its own.

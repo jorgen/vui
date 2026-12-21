@@ -211,7 +211,20 @@ in a KWin of the tests' own. Nobody has yet dragged a panel by hand on any syste
 - **The web:** nothing was run in a browser. Nothing floats there by design.
 - Not done is listed at the end of G111.
 
-## 5. Switches
+## 5. Lazy mounts (G112): what is left to check
+
+Added on 21 December 2026 from Windows. The runtime's side is `src/ui.cpp` alone, with no
+platform code, and its tests run on the null backend.
+
+- **Linux and macOS:** build, and run `./build/vui_tests -tc="ui lazy*"`. Neither GCC nor Clang
+  has compiled `src/ui.cpp`, `test/test_ui_lazy.cpp` or `examples/ui_chips.cpp` since.
+- **The chips**, by hand: `./build/vui_ui_chips`, and `--zoom 12` to start far in. Pan and zoom,
+  resize the window, and drag a chip across the edge of its tile at the edge of the window: no
+  tile should come into view late, and no part of a chip should be missing.
+- **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
+- Not done is listed at the end of G112.
+
+## 6. Switches
 
 `VUI_RENDER_API=vulkan|gl|d3d11|d3d12|metal|webgpu` picks the renderer for a program that left the
 choice open. `VUI_BACKEND=x11|wayland` picks the Linux backend. `VUI_WAYLAND_TOPLEVEL_DRAG=0`

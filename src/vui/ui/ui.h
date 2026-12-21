@@ -1378,7 +1378,22 @@ struct mount_t
   // the panel under the pointer, four over a dock space, and, in a window that shows no dock
   // space, one for each home that holds nothing.
   std::shared_ptr<const dock_t> dock;
+  // Lazy (G112): set, the child's view is not run, and nothing of it is laid out or drawn, before
+  // the place its parent gave it comes into view, in the frame that brings it there; and what its
+  // view made is let go of once that place is well out of view again, so what it mounted is
+  // unmounted. Its own behaviours run for as long as it is mounted, in view or not. Its parent's
+  // layout cannot ask it for a size, so this is its size, in the child's own units, whatever its
+  // view puts in it. What it draws up to 64 units outside that is still seen in time.
+  std::optional<extent_t> lazy_size;
+  // For a lazy child that has an `in_view` member (ui::has_in_view): how the runtime sets it.
+  void (*set_in_view)(void *component, const rect_t &part) = nullptr;
 
+  // `ui::mount(page).lazy({800, 1100})`
+  [[nodiscard]] mount_t lazy(extent_t size) &&
+  {
+    lazy_size = size;
+    return std::move(*this);
+  }
   // `ui::mount(inspector).dockable({.title = "Inspector"})`
   [[nodiscard]] mount_t dockable(dock_t settings = {}) &&
   {
@@ -1424,7 +1439,8 @@ struct mount_t
   {
     const auto has_them = [](const mount_t &m) { return !m.props || (m.props_equal && m.props_equal(m.component, m.props.get())); };
     const bool docked_alike = a.dock == b.dock || (a.dock && b.dock && *a.dock == *b.dock);
-    return a.component == b.component && a.view == b.view && a.keep == b.keep && a.scale == b.scale && a.popup == b.popup && a.dismiss == b.dismiss && docked_alike && has_them(a) && has_them(b);
+    return a.component == b.component && a.view == b.view && a.keep == b.keep && a.scale == b.scale && a.popup == b.popup && a.dismiss == b.dismiss && a.lazy_size == b.lazy_size && docked_alike && has_them(a) &&
+           has_them(b);
   }
 };
 
@@ -1953,6 +1969,17 @@ concept has_behaviour = requires(C &c, scope_t &scope) {
   { c.behave(scope) } -> std::same_as<behaviour_t>;
 };
 
+// A component that makes only the part of itself that is in view (G112): a `ui::rect_t in_view`
+// member its view reads, for a child mounted lazy. Before its view runs the runtime sets it to a
+// part of the child, in the child's own units: what is in view and half a view's worth around
+// it. The view runs again when what is in view is no longer inside what it was last told, so
+// scrolling by less than that moves what the view made and runs nothing. A long list is one such
+// child, as tall as all its rows, whose view makes the rows `in_view` touches.
+template <typename C>
+concept has_in_view = requires(C &c) {
+  { c.in_view } -> std::same_as<rect_t &>;
+};
+
 // A child component in a view. The child must be a member of the component whose view mounts it,
 // or otherwise outlive it: identity is its address. A view is const, but mounting starts the
 // child's behaviour, which is why the reference is taken as const and used as mutable -- the
@@ -1965,6 +1992,8 @@ template <component C>
   node.view = [](const void *component) -> node_t { return static_cast<const C *>(component)->view(); };
   if constexpr (has_behaviour<C>)
     node.behave = [](void *component, scope_t &scope) -> behaviour_t { return static_cast<C *>(component)->behave(scope); };
+  if constexpr (has_in_view<C>)
+    node.set_in_view = [](void *component, const rect_t &part) { static_cast<C *>(component)->in_view = part; };
   return node;
 }
 

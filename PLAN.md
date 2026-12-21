@@ -273,6 +273,13 @@ layer's `start_local_drag`, which takes the floating window along with the point
 display's own doing on Windows, X11 and macOS, through `xdg_toplevel_drag_v1` on Wayland.
 `examples/ui_dock.cpp` shows four panels around a document.
 
+Lazy mounts (G112): `ui::mount(child).lazy(size)` is a child whose view runs only while the place
+its parent gave it is in view, in the frame that brings it there, and whose output is let go of
+once it is well out of view. The mount states its size, since the parent's layout cannot ask a
+child that has not run. A component with a `ui::rect_t in_view` member is told what part of it
+is in view, and makes that part: a list of any length is one such child. `examples/ui_chips.cpp`
+mounts its tiles this way.
+
 File dialogs (G81): `co_await window.file_dialog(options)` asks the window system (the common item
 dialog, an NSOpenPanel sheet, the desktop portal), and `ui::file_dialog` falls back to
 `ui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
@@ -452,7 +459,10 @@ scrolling regions and plot areas will need.
    descendant sits in painter's order. Only marked holders flatten again; a clean one is reused.
    Every primitive lives in one chunk, so memory is at most twice the primitives.
 4. Assembly copies the chunks into one array and records a `run_t` per segment: a range and the
-   origin it is drawn at. Moving a chunk changes its origin and nothing in it.
+   origin it is drawn at. Moving a chunk changes its origin and nothing in it. A lazy child
+   (G112) is the exception to the order above: steps 1 and 2 skip its view and give it its stated
+   size, and it is here, where its place in the window is first known, that its view runs and it
+   is laid out, if it is in view; one that is far out of view lets go of what it had.
 5. The hit-test list is rebuilt from the entries, with no view run.
 
 So per frame the work that scales with the whole window is a pointer walk, one copy of every
@@ -592,13 +602,14 @@ Open:
 | -- | File dialogs: the system's, awaited, and `file_picker_t` where there is none. **In on Windows and Linux; macOS compiled in CI** (G81) | `test/test_win32.cpp`, `test/test_portal.cpp`, `test/test_ui_file_dialog.cpp` |
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
+| -- | Lazy mounts: a child whose view runs when it comes into view, and `in_view` for one that makes only the part of itself that is (G112). **In on Windows**, on the null backend and in the chips | `vui_ui_chips`; `test/test_ui_lazy.cpp` |
 
 ## Stress test
 
 `examples/ui_chips.cpp` is Qt's 40,000-chip graphics view demo five times over: 200,000 chips in a
 500 x 400 grid, each movable by dragging and editable by typing, with pan, zoom about the pointer and
-more detail as it zooms in. The chips are data in 400 tiles of 500; a tile is a component whose props
-are a zoom step, whether it is in view and a version its chips bump. `--bench` drives five workloads
+more detail as it zooms in. The chips are data in 400 tiles of 500; a tile is a component, mounted
+lazy (G112), whose props are a zoom step and a version its chips bump. `--bench` drives five workloads
 for three seconds each and prints a table. Release, MSVC, Windows 11, RX 5700 XT, 3840x2160 at
 150 %, a 60 Hz display; CPU is the loop thread's time per frame (views + layout + display list +
 recording), averaged:
@@ -617,3 +628,19 @@ workload, the light ones included, which points at the benchmark's pacing (a 1 m
 frame) rather than load; GPU time is not measured. What remains proportional to what is in view: a
 frame with all 200,000 chips copies 16 MB of prims into the display list and again into the frame's
 vertex buffer (about 1.7 and 1.9 ms) -- uploading only the chunks that changed would remove both.
+
+With the tiles lazy (G112), on the same machine on 21 December 2026 with Direct3D 11, three runs
+each of the build before and the build after. Views, layout and display list only, in ms a frame:
+the renderer's share varied between 2 and 14 ms from run to run with nothing changed.
+
+| workload | before | after |
+|---|---|---|
+| all 200,000 in view, panning | 1.97 | 2.00 |
+| zoomed in to labels, panning | 0.95 | 1.00 |
+| zooming, all in view | 14.5 | 7.1 |
+| dragging a chip, all in view | 2.13 | 2.17 |
+| typing into a label, zoomed in | 6.54 | 5.11 |
+
+What is saved is layout, since a child whose size is stated is not laid out to be measured first.
+The workloads step by the clock since G112, where they stepped as often as the benchmark got to
+run, so neither column compares with the table above.
