@@ -28,10 +28,11 @@ Copyright (c) 2026 Jørgen Lind
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <string>
-#include <cstdio>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
