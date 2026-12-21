@@ -216,21 +216,24 @@ in a KWin of the tests' own. Nobody has yet dragged a panel by hand on any syste
 Added on 21 December 2026 from Windows. The runtime's side is `src/ui.cpp` alone, with no
 platform code, and its tests run on the null backend.
 
-- **Linux and macOS:** build, and run `./build/vui_tests -tc="ui lazy*"`. Neither GCC nor Clang
-  has compiled `src/ui.cpp`, `test/test_ui_lazy.cpp` or `examples/ui_chips.cpp` since.
+- **Linux and macOS** build it and pass its tests in CI, with GCC 14 and with Apple Clang.
+  Nobody has looked at it there.
 - **The chips**, by hand: `./build/vui_ui_chips`, and `--zoom 12` to start far in. Pan and zoom,
   resize the window, and drag a chip across the edge of its tile at the edge of the window: no
   tile should come into view late, and no part of a chip should be missing.
-- **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
+- **The web:** the Pages workflow builds and publishes `vui_ui_chips`, and it has been looked
+  at in Chrome on Windows only.
 - Not done is listed at the end of G112.
 
-## 6. What a frame costs (G113 to G118): what is left to check
+## 6. What a frame costs (G113 to G120): what is left to check
 
-Added on 21 December 2026 from Windows.
+Added on 21 December 2026 from Windows. CI has since built all of it with GCC 14 and with Apple
+Clang, and its tests pass on Linux (X11, and Wayland on a headless weston) and on macOS. What
+follows is what CI does not show.
 
-- **Linux and macOS:** build, and run `./build/vui_tests -tc="ui frame*,prim store*,*kept chunks*,*sends the chunks*"`.
-  Neither GCC nor Clang has compiled `src/ui_prim_store.cpp`, the changed renderers or the two
-  test files.
+- **The order of the tests (G119).** CI runs them in the order of their files, which is another
+  order on each platform; in the order of their names, `./build/vui_tests -ob=name`, they have
+  run on Windows only.
 - **Vulkan and GL on Linux**, by hand: `VUI_RENDER_API=vulkan` and `=gl` with `./build/vui_ui_chips`
   and `./build/vui_ui_widgets`. Pan, zoom, type and resize: a chunk drawn from the wrong range
   shows as boxes and glyphs of another part of the window. `./build/vui_ui_chips --bench` prints
@@ -240,33 +243,33 @@ Added on 21 December 2026 from Windows.
   run it, where writing straight in cost the same. If the `render` column of the benchmark is
   large on Mesa or on the Mac, `pipeline_t::write_prims` in `src/ui_gl.cpp` is where to look.
 - **Metal and WebGPU keep no chunks**: they are sent every prim each frame, as before. Both were
-  edited by one condition (a run that names a chunk is skipped) and not built. Moving them to
+  edited by one condition (a run that names a chunk is skipped): Metal's tests pass in CI, and
+  the WebGPU build draws the chips in Chrome. Moving them to
   `prim_store_t` is what Direct3D 12 does (`pipeline_t::write_prims` in `src/ui_d3d12.cpp`): one
   buffer for all frames, a plan a frame, and telling the store when a frame's plan has finished.
   `frame_stats_t::present` is zero for both, so `render` still includes their wait.
-- **The build without a walk (G115)** is all in `src/ui.cpp`, and neither GCC nor Clang has
-  compiled it. `./build/vui_tests -tc="ui frame*,ui dock*,ui lazy*"`: every frame of every test
+- **The build without a walk (G115)** is all in `src/ui.cpp`. Every frame of every test
   checks what the runtime keeps of which component mounts which (`test/test_main.cpp`), and a
-  fault is reported as "the toolkit's record of what is mounted". Then by hand,
+  fault is reported as "the toolkit's record of what is mounted": none in CI. Left is by hand,
   `./build/vui_ui_dock` on X11 and on Wayland: drag a tab out to a window of its own, drop it
   beside and onto another panel, close a floating window that holds a panel from elsewhere. A
   panel keeps what was typed or scrolled in it through each; one that starts afresh was
   unmounted on the way.
-- **Pages and what is drawn on (G116)** are all in `src/ui.cpp` too, and neither GCC nor Clang
-  has compiled them. Two things there are per compiler: `fetch_ahead` is `__builtin_prefetch`
+- **Pages and what is drawn on (G116)** are all in `src/ui.cpp` too. The two things there that
+  are per compiler built and passed in CI, under ASan too: `fetch_ahead` is `__builtin_prefetch`
   for both, and `slot_t` is `alignas(64)`, so it is made with the aligned `new`.
-  `./build/vui_tests -tc="ui frame*"`. Then by hand, `./build/vui_ui_chips`: zoom in until the
+  Left is by hand, `./build/vui_ui_chips`: zoom in until the
   labels show and pan slowly. A chip half in the window, a label that begins left of it and a
   shadow whose box is outside must be drawn up to the window's edge; one that comes in late, or
   all at once, was passed over on a box too small for what it draws on (`add_drawn` in
   `src/ui.cpp`). `./build/vui_ui_widgets`: open each combobox with the window made so small
   that the box it hangs from is partly out of it; the list of choices is a popup and is drawn
   whatever else is passed over.
-- **Kept layouts, and boxes without a list of them (G117)** are all in `src/ui.cpp` too, and
-  neither GCC nor Clang has compiled them. `./build/vui_tests -tc="ui*"`: every frame of every
-  test checks each kept layout, each page left alone, what is under the pointer and where each
-  pressable is against the long way round, and a fault is reported as "the toolkit's record of
-  what is mounted" followed by which of them it was. Then by hand, since input is what changed.
+- **Kept layouts, and boxes without a list of them (G117)** are all in `src/ui.cpp` too. Every
+  frame of every test checks each kept layout, each page left alone, what is under the pointer
+  and where each pressable is against the long way round, and a fault is reported as "the
+  toolkit's record of what is mounted" followed by which of them it was: none in CI. Left is by
+  hand, since input is what changed.
   `./build/vui_ui_widgets`: point at and press every control, open a combobox and press beside
   its list, Tab through the fields, drag the splitter. `./build/vui_ui_list`: scroll to the
   end and press a row there. `./build/vui_ui_dock` on X11 and on Wayland: press a panel's
@@ -275,10 +278,12 @@ Added on 21 December 2026 from Windows.
   zoom, then drag a chip. A press that lands on nothing, or on what was there before something
   moved, is a slot that was passed over (`place_boxes` in `src/ui.cpp`) or a box around what
   can be pressed that is too small (`add_drawn`).
-- **A frame that is not drawn (G118).** `frame_dropped` in `src/backend_wayland.cpp` has not
-  been compiled, and nothing has run it: it lets go of the frame callback that was asked for
-  when a frame was given, since a frame that is not drawn commits nothing and the callback
-  would not come. By hand on Wayland, `./build/vui_ui_chips`: leave it until the line of
+- **A frame that is not drawn (G118).** `frame_dropped` in `src/backend_wayland.cpp` lets go
+  of the frame callback that was asked for when a frame was given, since a frame that is not
+  drawn commits nothing and the callback would not come. CI builds it, and the examples it
+  runs on a headless weston go through the frame loop that calls it, but no test says that a
+  frame was dropped there, and no compositor that shows a window has run it. By hand on
+  Wayland, `./build/vui_ui_chips`: leave it until the line of
   statistics reads "idle", then drag a chip and pan. A window that follows late, or not until
   the pointer leaves and comes back, is waiting for a callback; one that reads a frame rate
   while left alone is drawing frames that show nothing new. Then on each of Wayland, X11 and
@@ -286,9 +291,18 @@ Added on 21 December 2026 from Windows.
   display with another scale. It must never show what was under it or an empty window: a frame
   is drawn for each of these because the window says so (`frame_t::damaged`,
   `expose_event_t`, `resize_event_t`), and a backend that does not say so shows nothing new
-  until something in the window changes. In a browser, the same example on WebGPU: whether a
-  canvas keeps its picture through frames that draw nothing has not been looked at.
-- Not done is listed at the end of G114, of G116, of G117 and of G118.
+  until something in the window changes. In a browser, the same example on WebGPU: Chrome on
+  Windows keeps the canvas's picture through frames that draw nothing, and the line reads
+  "idle" there. No other browser has been looked at.
+- **A frame the renderer passed over (G120).** Each renderer says so by a flag set where it
+  returns. All six build, and none of those returns has been made to happen: the test is a
+  renderer of its own on the null backend.
+- **Metal's live resize.** "metal: frames are drawn through a live resize, and the window ends
+  at its new size" timed out once in macOS CI, at d182ac0, the commit of G118. It passed twice
+  at 5039b7f, every frame drawn both times, so neither run met a frame that Metal passed over:
+  G120 is a way it could have stopped, and was not seen to be the way it did. If it stops
+  again, the failure now says at which stage and after how many frames.
+- Not done is listed at the end of G114, of G116, of G117, of G118, of G119 and of G120.
 
 ## 7. Switches
 
