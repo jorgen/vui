@@ -125,16 +125,24 @@ struct stats_t
 {
   std::deque<sample_t> recent;
   std::vector<sample_t> *recording = nullptr;
+  // The frames drawn since the program started.
+  std::size_t drawn = 0;
 
   void add(const ui::frame_stats_t &s)
   {
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
     sample_t sample{ms(s.interval), ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.prims, s.views_run, s.sent};
+    // The benchmark asks what a frame cost to work out, whether or not it was drawn.
+    if (recording)
+      recording->push_back(sample);
+    // A frame that showed what the one before it did was worked out and not drawn (G118): it is
+    // not a frame anyone saw, and the line of statistics counts what was seen.
+    if (!s.presented)
+      return;
+    ++drawn;
     recent.push_back(sample);
     if (recent.size() > 120)
       recent.pop_front();
-    if (recording)
-      recording->push_back(sample);
   }
 };
 
@@ -289,6 +297,8 @@ struct tile_t
 
 // ---------------------------------------------------------------------------------------------
 // The stats bar: refreshed four times a second, not every frame, or it would keep the frames coming.
+// A new text is a frame too, which it leaves out of its count: with nothing else drawn it comes to
+// say so, its text stays as it is, and no frame is drawn until something changes.
 
 struct stats_bar_t
 {
@@ -309,19 +319,45 @@ struct stats_bar_t
   ui::behaviour_t behave(ui::scope_t &scope)
   {
     auto ticks = ui::every(scope, 250ms);
+    // The frames drawn in each of the last four ticks, a second of them. A tick that gave the bar
+    // another text drew one frame for that, `own`: when no more than that came, none did.
+    std::deque<std::size_t> counts;
+    std::size_t seen = stats.drawn;
+    std::size_t own = 0;
+    std::string cost;
     while (co_await ticks)
     {
-      std::vector<double> intervals;
-      double cpu = 0;
-      std::size_t prims = 0;
-      for (const auto &s : stats.recent)
+      const std::size_t arrived = stats.drawn - seen;
+      seen = stats.drawn;
+      const std::size_t others = arrived > own ? arrived : 0;
+      own = 0;
+      counts.push_back(others);
+      if (counts.size() > 4)
+        counts.pop_front();
+      std::size_t in_a_second = 0;
+      for (const auto count : counts)
+        in_a_second += count;
+      in_a_second = in_a_second * 4 / counts.size();
+      // What a frame cost is said of the frames that came: with none, what was last said stands.
+      if (others > 0)
       {
-        intervals.push_back(s.interval_ms);
-        cpu += s.views_ms + s.layout_ms + s.list_ms + s.render_ms;
-        prims = s.prims;
+        double cpu = 0;
+        std::size_t prims = 0;
+        const std::size_t n = std::min(arrived, stats.recent.size());
+        for (std::size_t i = stats.recent.size() - n; i < stats.recent.size(); ++i)
+        {
+          const auto &s = stats.recent[i];
+          cpu += s.views_ms + s.layout_ms + s.list_ms + s.render_ms;
+          prims = s.prims;
+        }
+        cost = "cpu " + fixed(cpu / double(n), 2) + " ms/frame   " + std::to_string(prims) + " prims";
       }
-      const double median = percentile(intervals, 0.5);
-      text = fixed(median > 0 ? 1000.0 / median : 0, 0) + " fps   cpu " + fixed(stats.recent.empty() ? 0 : cpu / double(stats.recent.size()), 2) + " ms/frame   " + std::to_string(prims) + " prims";
+      auto now = (in_a_second > 0 ? std::to_string(in_a_second) + " fps" : std::string("idle")) + (cost.empty() ? "" : "   " + cost);
+      if (now != text)
+      {
+        text = std::move(now);
+        own = 1;
+      }
     }
   }
 };
@@ -518,41 +554,19 @@ struct scene_t
       (void)co_await scope.spawn(run_bench(scope));
       co_return;
     }
-    auto events = scope.window().subscribe<vui::pointer_move_event_t, vui::pointer_button_event_t, vui::scroll_event_t, vui::key_event_t, vui::text_event_t>();
-    enum class drag_t
-    {
-      none,
-      pan,
-      chip
-    } drag = drag_t::none;
-    vui::point_t last;
-    float grab_x = 0;
-    float grab_y = 0;
+    // Every event heard wakes the scene, which runs its view again: the pointer's moves are heard
+    // only while the button is held, or a pointer crossing the window would run it for nothing.
+    auto events = scope.window().subscribe<vui::pointer_button_event_t, vui::scroll_event_t, vui::key_event_t, vui::text_event_t>();
     while (auto event = co_await events)
     {
-      if (auto *move = std::get_if<vui::pointer_move_event_t>(&*event))
+      if (auto *button = std::get_if<vui::pointer_button_event_t>(&*event))
       {
-        const auto p = scope.to_logical(move->position);
-        if (drag == drag_t::pan)
-        {
-          pan_x += float(p.x - last.x);
-          pan_y += float(p.y - last.y);
-        }
-        else if (drag == drag_t::chip)
-          move_selected((float(p.x) - pan_x) / zoom - grab_x, (float(p.y) - pan_y) / zoom - grab_y);
-        last = p;
-      }
-      else if (auto *button = std::get_if<vui::pointer_button_event_t>(&*event))
-      {
-        if (button->button != vui::button_t::left)
+        if (button->button != vui::button_t::left || !button->pressed)
           continue;
         const auto p = scope.to_logical(button->position);
-        last = p;
-        if (!button->pressed)
-        {
-          drag = drag_t::none;
-          continue;
-        }
+        bool chip_held = false;
+        float grab_x = 0;
+        float grab_y = 0;
         int tile = -1;
         std::size_t index = 0;
         if (hit(p, tile, index))
@@ -573,10 +587,31 @@ struct scene_t
           ++versions[std::size_t(tile)];
           grab_x = (float(p.x) - pan_x) / zoom - chip.x;
           grab_y = (float(p.y) - pan_y) / zoom - chip.y;
-          drag = drag_t::chip;
+          chip_held = true;
         }
-        else
-          drag = drag_t::pan;
+        // A release that is already here, in the queue behind this press, was not heard by a
+        // subscription made now: the button is no longer held, and there is nothing to follow.
+        if (!scope.window().impl()->left_held)
+          continue;
+        auto held = scope.window().subscribe<vui::pointer_move_event_t, vui::pointer_button_event_t>();
+        vui::point_t last = p;
+        while (auto during = co_await held)
+        {
+          if (const auto *move = std::get_if<vui::pointer_move_event_t>(&*during))
+          {
+            const auto to = scope.to_logical(move->position);
+            if (chip_held)
+              move_selected((float(to.x) - pan_x) / zoom - grab_x, (float(to.y) - pan_y) / zoom - grab_y);
+            else
+            {
+              pan_x += float(to.x - last.x);
+              pan_y += float(to.y - last.y);
+            }
+            last = to;
+          }
+          else if (const auto &released = std::get<vui::pointer_button_event_t>(*during); released.button == vui::button_t::left && !released.pressed)
+            break;
+        }
       }
       else if (auto *scroll = std::get_if<vui::scroll_event_t>(&*event))
         zoom_about(scope.to_logical(scroll->position), zoom * std::pow(1.15f, float(scroll->dy)));

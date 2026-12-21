@@ -732,10 +732,12 @@ public:
     return _stats;
   }
   // Whether the display list leaves its prims in their chunks, for a renderer that keeps them
-  // (G114). From the next frame on.
+  // (G114). From the next frame on. Told whenever another renderer is to draw, and that one has
+  // drawn nothing yet (G118).
   void keep_chunks(bool keep) noexcept
   {
     _keep_chunks = keep;
+    _redraw = true;
   }
 
   [[nodiscard]] const run_config_t &config() const noexcept
@@ -959,6 +961,36 @@ public:
   [[nodiscard]] display_list_t display_list() const noexcept
   {
     return {_prims, _runs, _config.background, _logical, _framebuffer, _scale, _text.atlas(), _text.images(), _textures, _chunks};
+  }
+
+  // ---- a frame that shows what the last one drawn shows is not drawn again (G118). What a frame
+  // shows is its runs, each a range of a page's prims, which the page's id stands for (G114), at a
+  // place, and what the whole list is drawn with. Two things are not the toolkit's to know: what
+  // is in a texture of the program's (G107), so a frame that shows one is always drawn, and
+  // whether the window still shows what was drawn, which the window says (redraw()).
+  [[nodiscard]] bool same_picture() const noexcept
+  {
+    if (_redraw || !_textures.empty() || _picture != _drawn_picture)
+      return false;
+    // What is new in an atlas a renderer is told of once, by the frame that put it there: glyphs
+    // and images that nothing in the window shows yet, or pixels changed where they were.
+    const auto unsent = [](const atlas_view_t &atlas) { return atlas.dirty.width > 0 && atlas.dirty.height > 0; };
+    if (unsent(_text.atlas()) || unsent(_text.images()))
+      return false;
+    return drawn_with() == _drawn_with;
+  }
+  // The frame was drawn.
+  void drawn()
+  {
+    _redraw = false;
+    _drawn_picture = _picture;
+    _drawn_with = drawn_with();
+  }
+  // The window may no longer show what was drawn: it was resized, uncovered, shown again.
+  void redraw() noexcept
+  {
+    _redraw = true;
+    wake_frame();
   }
 
   // ---- input. Pointer positions arrive in the window system's units (G9) and are kept in layout
@@ -3713,6 +3745,7 @@ private:
     _runs.clear();
     _textures.clear();
     _chunks.clear();
+    _picture.clear();
     _drawn = 0;
     ++_emits;
     _root->holder = true;
@@ -3834,6 +3867,7 @@ private:
         run_t run{segment.begin, segment.end - segment.begin, x, y, s};
         std::copy(cut.begin(), cut.end(), run.clip);
         _drawn += run.count;
+        _picture.push_back({page.id, run.first, run.count, x, y, s, cut});
         // For a renderer that keeps chunks the prims stay where they are and the run says which
         // page (G114); for any other they are copied into the frame's own array.
         if (_keep_chunks)
@@ -4958,6 +4992,38 @@ private:
   // The program's textures this frame's runs show (G107). Emptied and filled again each frame, so
   // a texture nothing shows any more is let go of at the next one.
   std::vector<native_texture_t> _textures;
+  // What a run shows (G118): which prims, by the id of the page they are in and where in it, and
+  // where it draws them.
+  struct shown_t
+  {
+    std::uint64_t page = 0;
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+    float x = 0;
+    float y = 0;
+    float scale = 1;
+    clip_rect_t clip{};
+    friend bool operator==(const shown_t &, const shown_t &) = default;
+  };
+  // What every run is drawn with: the window's size, in its units and in pixels.
+  struct drawn_with_t
+  {
+    extent_t logical;
+    extent_t framebuffer;
+    float scale = 0;
+    friend bool operator==(const drawn_with_t &, const drawn_with_t &) = default;
+  };
+  [[nodiscard]] drawn_with_t drawn_with() const noexcept
+  {
+    return {_logical, _framebuffer, _scale};
+  }
+  // This frame's runs, and those of the last frame a renderer drew, with what it drew them with.
+  // `_redraw` says that one is not to be gone by: nothing was drawn yet, by this renderer, or the
+  // window lost it.
+  std::vector<shown_t> _picture;
+  std::vector<shown_t> _drawn_picture;
+  drawn_with_t _drawn_with;
+  bool _redraw = true;
   // The scale the bounds were last told at (bounds_event_t).
   float _bounds_scale = 0;
   text_engine_t _text;
@@ -5236,14 +5302,15 @@ vio::task_t<void> key_loop(window_t &window, runtime_t &runtime)
   }
 }
 
-// A resize or an expose needs a new frame although no view changed; an expose redraws the display
-// list as it stands, since the chunks are clean. The end of this subscription is how the frame loop
-// learns the window closed while it was waiting for a change.
+// A resize or an expose needs a new frame although no view changed, and needs it drawn although it
+// shows what the last one did (G118); an expose redraws the display list as it stands, since the
+// chunks are clean. The end of this subscription is how the frame loop learns the window closed
+// while it was waiting for a change.
 vio::task_t<void> repaint_loop(window_t &window, runtime_t &runtime)
 {
   auto events = window.subscribe<resize_event_t, expose_event_t>();
   while (co_await events)
-    runtime.wake_frame();
+    runtime.redraw();
   runtime.wake_frame();
 }
 } // namespace
@@ -5400,7 +5467,12 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
       break;
     runtime.step(*frame);
     const auto rendering = std::chrono::steady_clock::now();
-    if (renderer && !renderer->render(runtime.display_list()))
+    // A frame that shows what the last one drawn shows is not drawn again (G118), unless the
+    // window says that one is lost: the frame says so, and so does the event (repaint_loop), for
+    // a program that takes frames of its own and got that one.
+    const bool draws = renderer && (frame->damaged || !runtime.same_picture());
+    bool drawn = false;
+    if (draws && !renderer->render(runtime.display_list()))
     {
       report_renderer(runtime.config(), "lost: " + renderer->describe());
       // Everything goes first, the device last, so a new device is not made beside a dead one.
@@ -5416,11 +5488,19 @@ vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, 
       else
         report_renderer(runtime.config(), "none: the renderer failed " + std::to_string(replaced) + " times in a row");
     }
-    else if (renderer)
+    else if (draws)
+    {
       replaced = 0;
-    runtime.stats().render = std::chrono::steady_clock::now() - rendering;
-    runtime.stats().sent = !renderer ? 0 : renderer->keeps_chunks() ? renderer->sent() : runtime.stats().prims;
-    runtime.stats().present = renderer ? renderer->presenting() : std::chrono::nanoseconds{};
+      drawn = true;
+      runtime.drawn();
+    }
+    // The window gave a frame and the display gets none for it.
+    if (!drawn)
+      window.drop_frame();
+    runtime.stats().presented = drawn;
+    runtime.stats().render = draws ? std::chrono::steady_clock::now() - rendering : std::chrono::nanoseconds{};
+    runtime.stats().sent = !drawn ? 0 : renderer->keeps_chunks() ? renderer->sent() : runtime.stats().prims;
+    runtime.stats().present = drawn ? renderer->presenting() : std::chrono::nanoseconds{};
     if (runtime.config().on_stats)
       runtime.config().on_stats(runtime.stats());
   }

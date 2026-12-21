@@ -70,6 +70,9 @@ struct frame_seen_t
   std::vector<ui::prim_t> drawn;
   // The same, each where its run puts it in the window.
   std::vector<ui::prim_t> placed;
+  // Whether the glyph atlas, and the image atlas, has something in it that no frame has said yet.
+  bool new_glyphs = false;
+  bool new_images = false;
 };
 using frames_t = std::vector<frame_seen_t>;
 
@@ -101,6 +104,8 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {}, vui
                      frame.runs.assign(list.runs.begin(), list.runs.end());
                      for (const auto &chunk : list.chunks)
                        frame.chunks.emplace_back(chunk.id, chunk.prims.size());
+                     frame.new_glyphs = list.atlas.dirty.width > 0 && list.atlas.dirty.height > 0;
+                     frame.new_images = list.images.dirty.width > 0 && list.images.dirty.height > 0;
                      for (const auto &run : list.runs)
                      {
                        const auto prims = ui::run_prims(list, run);
@@ -260,14 +265,22 @@ struct fake_renderer_t final : ui::detail::renderer_t
 {
   bool keeps = true;
   bool fails = false;
+  // The call of render() that fails, counted from 1, and every one after it; 0 for none.
+  int fails_at = 0;
+  // Counts the frames it drew.
+  int *renders = nullptr;
+  int asked = 0;
   ui::detail::prim_store_t store;
   std::size_t last_sent = 0;
 
   bool render(const ui::display_list_t &list) override
   {
-    if (fails)
+    ++asked;
+    if (fails || (fails_at != 0 && asked >= fails_at))
       return false;
     last_sent = keeps ? store.plan(list).sent : list.prims.size();
+    if (renders)
+      ++*renders;
     return true;
   }
   [[nodiscard]] std::string describe() const override
@@ -3383,5 +3396,474 @@ TEST_CASE("ui frame: a pressable in a lazy child has its box from the frame that
           click(window, {91, 61});
           co_await settle(loop);
           CHECK(root.held.cell.presses == 2);
+        });
+}
+
+// ---- a frame that shows what the last one drawn shows is not drawn again (G118)
+
+namespace
+{
+// A blue box and the six, through steps of which some change nothing that is drawn: 0 and 1 the
+// same, 2 the blue box wider, 3 the same again, 4 the six moved along, and the same from there on.
+struct still_scene_t : stepper_t
+{
+  six_t six;
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = 40, .y = 0, .children = {ui::box_t{.size = {at({10, 10, 30}), 10}, .color = blue}}},
+                  ui::at_t{.x = at({60.0f, 60.0f, 60.0f, 60.0f, 100.0f}), .y = 40, .children = {ui::mount(six)}}});
+  }
+};
+
+// Fakes that count, in `renders`, the frames they drew.
+struct counting_t
+{
+  int renders = 0;
+  fakes_t fakes;
+  explicit counting_t(bool keeps = true)
+    : fakes([this, keeps](int)
+            {
+              auto renderer = std::make_unique<fake_renderer_t>();
+              renderer->keeps = keeps;
+              renderer->renders = &renders;
+              return renderer;
+            })
+  {
+  }
+};
+
+// How many of the frames from `from` on were drawn.
+std::size_t presented(const frames_t &frames, std::size_t from)
+{
+  std::size_t drawn = 0;
+  for (std::size_t i = from; i < frames.size(); ++i)
+    drawn += frames[i].stats.presented ? 1 : 0;
+  return drawn;
+}
+
+// Whether two frames draw the same prims at the same places.
+bool same_drawn(const frame_seen_t &a, const frame_seen_t &b)
+{
+  return same_prims(a.placed, b.placed);
+}
+} // namespace
+
+TEST_CASE("ui frame: a frame that shows what the last one drawn shows is not drawn again")
+{
+  for (const bool keeps : {true, false})
+  {
+    CAPTURE(keeps);
+    counting_t counting(keeps);
+    int &renders = counting.renders;
+    still_scene_t root;
+    frames_t frames;
+    drive(
+      root, frames,
+      [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+      {
+        REQUIRE(!frames.empty());
+        CHECK(frames[0].stats.presented);
+        CHECK(renders == 1);
+        CHECK(presented(frames, 0) == 1);
+
+        // A press that changes nothing that is drawn: the views ran, frames were worked out, and
+        // none of them was drawn.
+        std::size_t before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(root.step == 1);
+        REQUIRE(frames.size() > before);
+        CHECK(renders == 1);
+        for (std::size_t i = before; i < frames.size(); ++i)
+        {
+          CHECK(!frames[i].stats.presented);
+          CHECK(frames[i].stats.render.count() == 0);
+          CHECK(frames[i].stats.present.count() == 0);
+          CHECK(frames[i].stats.sent == 0);
+          CHECK(same_drawn(frames[i], frames[0]));
+        }
+
+        // The blue box is wider: one frame shows something else, and that one is drawn.
+        before = frames.size();
+        co_await press_next(loop, window);
+        CHECK(renders == 2);
+        CHECK(presented(frames, before) == 1);
+        CHECK(!same_drawn(frames.back(), frames[0]));
+
+        // As it was: nothing.
+        before = frames.size();
+        co_await press_next(loop, window);
+        REQUIRE(frames.size() > before);
+        CHECK(renders == 2);
+
+        // The six moved: the prims they were, by the ids they had, drawn somewhere else.
+        before = frames.size();
+        const auto chunks = frames.back().chunks;
+        co_await press_next(loop, window);
+        CHECK(root.step == 4);
+        CHECK(frames.back().chunks == chunks);
+        CHECK(renders == 3);
+        CHECK(presented(frames, before) == 1);
+
+        // The window lost what it showed, which it says with an event: drawn again, as it is.
+        before = frames.size();
+        window.impl()->on_input(vui::expose_event_t{});
+        co_await settle(loop);
+        CHECK(renders == 4);
+        CHECK(presented(frames, before) == 1);
+        CHECK(same_drawn(frames.back(), frames[before - 1]));
+
+        // And with the frame it gives, here for a press that changes nothing.
+        before = frames.size();
+        window.impl()->damaged = true;
+        co_await press_next(loop, window);
+        REQUIRE(frames.size() > before);
+        CHECK(renders == 5);
+        CHECK(frames[before].stats.presented);
+        CHECK(presented(frames, before) == 1);
+        CHECK(same_drawn(frames.back(), frames[before - 1]));
+
+        // The whole window, asked for by the program.
+        before = frames.size();
+        window.request_frame();
+        co_await settle(loop);
+        CHECK(renders == 6);
+        CHECK(presented(frames, before) == 1);
+      },
+      [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+  }
+}
+
+namespace
+{
+// The six in a box that they begin to the left of: from the second step the box cuts what is
+// outside it away, and at the fourth the six are half as large again.
+struct through_t : stepper_t
+{
+  six_t six;
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = 50,
+                           .y = 40,
+                           .children = {ui::box_t{.size = {120, 30},
+                                                  .align_x = ui::align_t::start,
+                                                  .align_y = ui::align_t::start,
+                                                  .clip = step >= 2,
+                                                  .children = {ui::at_t{.x = -20, .y = 0, .children = {ui::mount(six).scaled(at({1.0f, 1.0f, 1.0f, 1.0f, 1.5f}))}}}}}}});
+  }
+};
+
+// The run of the six: the one of six prims.
+const ui::run_t *six_run(const frame_seen_t &frame)
+{
+  for (const auto &run : frame.runs)
+  {
+    if (run.count == 6)
+      return &run;
+  }
+  return nullptr;
+}
+} // namespace
+
+TEST_CASE("ui frame: the same prims at the same place are another picture when they are cut, or at another size")
+{
+  counting_t counting;
+  int &renders = counting.renders;
+  through_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      CHECK(renders == 1);
+      co_await press_next(loop, window);
+      CHECK(renders == 1);
+      const auto first = frames.back();
+      const auto *was = six_run(first);
+      REQUIRE(was);
+
+      // The box cuts them: every prim is the one it was, where it was, and less of them shows.
+      std::size_t before = frames.size();
+      co_await press_next(loop, window);
+      const auto *cut = six_run(frames.back());
+      REQUIRE(cut);
+      CHECK(same_drawn(frames.back(), first));
+      CHECK(cut->x == was->x);
+      CHECK(was->x == 30);
+      CHECK(was->clip[0] == -ui::run_t::clip_none);
+      CHECK(cut->clip[0] == 50);
+      CHECK(renders == 2);
+      CHECK(presented(frames, before) == 1);
+
+      co_await press_next(loop, window);
+      CHECK(renders == 2);
+
+      // Larger, from the corner they had.
+      before = frames.size();
+      const auto second = frames.back();
+      co_await press_next(loop, window);
+      const auto *larger = six_run(frames.back());
+      REQUIRE(larger);
+      CHECK(frames.back().chunks == second.chunks);
+      CHECK(larger->x == cut->x);
+      CHECK(larger->y == cut->y);
+      CHECK(larger->scale == 1.5f);
+      CHECK(std::equal(std::begin(larger->clip), std::end(larger->clip), std::begin(cut->clip)));
+      CHECK(renders == 3);
+      CHECK(presented(frames, before) == 1);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+}
+
+TEST_CASE("ui frame: the boxes it had drawn in a window of another size are drawn again")
+{
+  // Nothing that is as large as the window: the button, and a box.
+  struct root_t : stepper_t
+  {
+    ui::node_t view() const
+    {
+      return ui::at_t{.children = {button(), ui::at_t{.x = 40, .y = 40, .children = {ui::box_t{.size = {10, 10}, .color = blue}}}}};
+    }
+  } root;
+  counting_t counting;
+  int &renders = counting.renders;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      CHECK(renders == 1);
+      // The size the next frame has, with no word of it from the window: what is drawn is where
+      // it was, in a window that is wider.
+      const std::size_t before = frames.size();
+      window.impl()->size = {340, 200};
+      window.impl()->framebuffer = {340, 200};
+      co_await press_next(loop, window);
+      REQUIRE(frames.size() > before);
+      CHECK(root.step == 1);
+      CHECK(frames.back().placed.size() == 2);
+      CHECK(same_drawn(frames.back(), frames[before - 1]));
+      CHECK(renders == 2);
+      CHECK(presented(frames, before) == 1);
+    });
+}
+
+TEST_CASE("ui frame: a frame that shows a texture of the program's is drawn whenever something wakes")
+{
+  struct root_t : stepper_t
+  {
+    pictured_t pictured;
+    ui::native_texture_t texture;
+    root_t()
+    {
+      pictured.texture = &texture;
+    }
+    ui::node_t view() const
+    {
+      // Shown for two steps, then a box in its place.
+      return stage({ui::at_t{.x = 40, .y = 40, .children = {ui::mount(pictured, {.show = step < 2})}}});
+    }
+  } root;
+  // No renderer reads it: the list names it all the same.
+  root.texture.handle = &root;
+  counting_t counting;
+  int &renders = counting.renders;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          // What is in the texture is the program's to change, with nothing here to say that it
+          // did: every frame that shows it is drawn, though each is the list the last one was.
+          std::size_t before = frames.size();
+          int drawn = renders;
+          CHECK(presented(frames, 0) == frames.size());
+          co_await press_next(loop, window);
+          REQUIRE(frames.size() > before);
+          CHECK(same_drawn(frames.back(), frames[before - 1]));
+          CHECK(presented(frames, before) == frames.size() - before);
+          CHECK(renders == drawn + int(frames.size() - before));
+
+          // A box in its place: from the frame that shows that, nothing is drawn for nothing.
+          co_await press_next(loop, window);
+          CHECK(root.step == 2);
+          before = frames.size();
+          drawn = renders;
+          co_await press_next(loop, window);
+          REQUIRE(frames.size() > before);
+          CHECK(renders == drawn);
+        });
+}
+
+namespace
+{
+// An image whose pixels the test changes where they are, and a line of text far below the window.
+struct uploads_t : stepper_t
+{
+  std::shared_ptr<ui::image_data_t> pixels = std::make_shared<ui::image_data_t>();
+  struct words_t
+  {
+    struct props_t
+    {
+      int step = 0;
+      bool operator==(const props_t &) const = default;
+    } props;
+    ui::node_t view() const
+    {
+      // Glyphs no frame before has had, at the third step.
+      return ui::text_t{.text = props.step < 3 ? "abc" : "defg", .size = 12};
+    }
+  } words;
+  uploads_t()
+  {
+    pixels->width = 4;
+    pixels->height = 4;
+    pixels->rgba.assign(4 * 4 * 4, 255);
+  }
+  ui::node_t view() const
+  {
+    return stage({ui::at_t{.x = 40, .y = 40, .children = {ui::image_t{.size = {8, 8}, .data = pixels}}}, ui::at_t{.x = 40, .y = 900, .children = {ui::mount(words, {.step = step})}}});
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: what is new in an atlas is given to the renderer by the frame that put it there, whatever that frame shows")
+{
+  uploads_t root;
+  counting_t counting;
+  int &renders = counting.renders;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      // A press that changes nothing: nothing is new, nothing is drawn.
+      std::size_t before = frames.size();
+      int drawn = renders;
+      co_await press_next(loop, window);
+      REQUIRE(frames.size() > before);
+      CHECK(renders == drawn);
+      for (std::size_t i = before; i < frames.size(); ++i)
+        CHECK(!(frames[i].new_glyphs || frames[i].new_images));
+
+      // Other pixels in the image, where it was: the prims that show it are the ones they were.
+      before = frames.size();
+      root.pixels->rgba.assign(4 * 4 * 4, 40);
+      ++root.pixels->version;
+      co_await press_next(loop, window);
+      std::size_t told = 0;
+      for (std::size_t i = before; i < frames.size(); ++i)
+      {
+        CHECK(same_drawn(frames[i], frames[before - 1]));
+        CHECK(!frames[i].new_glyphs);
+        if (frames[i].new_images)
+        {
+          ++told;
+          CHECK(frames[i].stats.presented);
+        }
+      }
+      CHECK(told == 1);
+      CHECK(renders == drawn + 1);
+
+      // Glyphs for a text that nothing in the window shows.
+      before = frames.size();
+      drawn = renders;
+      co_await press_next(loop, window);
+      told = 0;
+      for (std::size_t i = before; i < frames.size(); ++i)
+      {
+        CHECK(same_drawn(frames[i], frames[before - 1]));
+        CHECK(!frames[i].new_images);
+        if (frames[i].new_glyphs)
+        {
+          ++told;
+          CHECK(frames[i].stats.presented);
+        }
+      }
+      CHECK(told == 1);
+      CHECK(renders == drawn + 1);
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 1; });
+}
+
+TEST_CASE("ui frame: a renderer that takes over is given the frame, though it shows what the one before it had drawn")
+{
+  // The first fails at its second frame; the second draws from then on.
+  std::array<int, 2> renders{};
+  fakes_t fakes([&renders](int index)
+                {
+                  auto renderer = std::make_unique<fake_renderer_t>();
+                  renderer->fails_at = index == 0 ? 2 : 0;
+                  renderer->renders = &renders[std::size_t(std::min(index, 1))];
+                  return renderer;
+                });
+  still_scene_t root;
+  frames_t frames;
+  drive(
+    root, frames,
+    [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+    {
+      CHECK(renders[0] == 1);
+      CHECK(renders[1] == 0);
+      // A frame that is to be drawn only because the window says so with the frame itself, which
+      // the next one does not say again.
+      const std::size_t before = frames.size();
+      window.impl()->damaged = true;
+      co_await press_next(loop, window);
+      CHECK(renders[0] == 1);
+      CHECK(renders[1] == 1);
+      CHECK(!frames[before].stats.presented);
+      CHECK(presented(frames, before) == 1);
+      CHECK(same_drawn(frames.back(), frames[before - 1]));
+    },
+    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+}
+
+namespace
+{
+// A lazy child that shows what it is given, in a window it is in view of. Its view runs when the
+// list is made, after the views: what the frame shows is known only then.
+struct lazy_shows_t : stepper_t
+{
+  struct held_t
+  {
+    struct props_t
+    {
+      bool green = false;
+      bool operator==(const props_t &) const = default;
+    } props;
+    mutable int views = 0;
+    ui::node_t view() const
+    {
+      ++views;
+      return ui::box_t{.size = {40, 10}, .color = props.green ? green : blue};
+    }
+  } held;
+  ui::node_t view() const
+  {
+    // Blue for two steps, then green.
+    return stage({ui::at_t{.x = 50, .y = 60, .children = {ui::mount(held, {.green = step >= 2}).lazy({40, 10})}}});
+  }
+};
+} // namespace
+
+TEST_CASE("ui frame: what a lazy child comes to show is drawn")
+{
+  counting_t counting;
+  int &renders = counting.renders;
+  lazy_shows_t root;
+  frames_t frames;
+  drive(root, frames,
+        [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
+        {
+          const int settled = renders;
+          CHECK(root.held.views == 1);
+          co_await press_next(loop, window);
+          CHECK(renders == settled);
+          const auto was = frames.back();
+          const std::size_t before = frames.size();
+          co_await press_next(loop, window);
+          CHECK(root.held.views == 2);
+          CHECK(!same_drawn(frames.back(), was));
+          CHECK(renders == settled + 1);
+          CHECK(presented(frames, before) == 1);
         });
 }

@@ -487,6 +487,12 @@ scrolling regions and plot areas will need.
    no list of every box unless something asks for one (`on_layout`, Tab, views that name what
    they take from a drag): what is under the pointer is found by going down from the root,
    through the pages and the children that can hold the point.
+6. The frame is drawn if it shows something else than the last one drawn (G118): other runs, or
+   the same in a window of another size or scale. One that shows the same is not given to the
+   renderer and nothing is handed to the display, unless the window says its picture is lost
+   (uncovered, resized, shown again), a renderer has just taken over, an atlas has something
+   the renderer was not sent, or a `texture_t` is shown, whose pixels are the program's to
+   change. So a wake that changes nothing costs the view that woke and a comparison of runs.
 
 So per frame the work that scales with the whole window is a run per page in view; `view()`,
 the search for the views to run, layout, flattening, what is sent to the GPU and the boxes
@@ -630,7 +636,7 @@ Open:
 | -- | Cells for yat: `canvas_t` and the `pixels` prim, bold and italic faces, decorations, font fallback, raw keys and mouse. **In on Windows** (G74-G78) | `vui_ui_cells`; `test/test_ui_canvas.cpp`, `test/test_ui_widgets.cpp` |
 | -- | Stress test: Qt's chip demo five times over, 200,000 movable, editable chips (`vui_ui_chips`). **Holds at 60 fps on Windows** (G45) | `vui_ui_chips --bench` |
 | -- | Lazy mounts: a child whose view runs when it comes into view, and `in_view` for one that makes only the part of itself that is (G112). **In on Windows**, on the null backend and in the chips | `vui_ui_chips`; `test/test_ui_lazy.cpp` |
-| -- | What a frame costs: a moved box runs no view (G113), chunks are kept on the GPU, a frame sending only those that changed (G114), a frame looks at the components that changed, not at every one (G115), a chunk is kept in pages, with what draws on nothing in the window passed over (G116), and a slot keeps its layout while its children come out the size they were, with no list of every box made (G117). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
+| -- | What a frame costs: a moved box runs no view (G113), chunks are kept on the GPU, a frame sending only those that changed (G114), a frame looks at the components that changed, not at every one (G115), a chunk is kept in pages, with what draws on nothing in the window passed over (G116), a slot keeps its layout while its children come out the size they were, with no list of every box made (G117), and a frame that shows what the last one drawn shows is not drawn again (G118). **In on Windows**: Direct3D 11 and 12, Vulkan, GL | `vui_ui_chips --bench`, `vui_ui_tree --bench`; `test/test_ui_frame.cpp`, `test/test_ui_chunks.cpp` |
 
 ## Stress test
 

@@ -224,7 +224,7 @@ platform code, and its tests run on the null backend.
 - **The web:** `vui_ui_chips` is one of the web examples and was not rebuilt.
 - Not done is listed at the end of G112.
 
-## 6. What a frame costs (G113 to G117): what is left to check
+## 6. What a frame costs (G113 to G118): what is left to check
 
 Added on 21 December 2026 from Windows.
 
@@ -275,7 +275,20 @@ Added on 21 December 2026 from Windows.
   zoom, then drag a chip. A press that lands on nothing, or on what was there before something
   moved, is a slot that was passed over (`place_boxes` in `src/ui.cpp`) or a box around what
   can be pressed that is too small (`add_drawn`).
-- Not done is listed at the end of G114, of G116 and of G117.
+- **A frame that is not drawn (G118).** `frame_dropped` in `src/backend_wayland.cpp` has not
+  been compiled, and nothing has run it: it lets go of the frame callback that was asked for
+  when a frame was given, since a frame that is not drawn commits nothing and the callback
+  would not come. By hand on Wayland, `./build/vui_ui_chips`: leave it until the line of
+  statistics reads "idle", then drag a chip and pan. A window that follows late, or not until
+  the pointer leaves and comes back, is waiting for a callback; one that reads a frame rate
+  while left alone is drawing frames that show nothing new. Then on each of Wayland, X11 and
+  macOS: cover the window and uncover it, resize it, minimize and restore it, move it to a
+  display with another scale. It must never show what was under it or an empty window: a frame
+  is drawn for each of these because the window says so (`frame_t::damaged`,
+  `expose_event_t`, `resize_event_t`), and a backend that does not say so shows nothing new
+  until something in the window changes. In a browser, the same example on WebGPU: whether a
+  canvas keeps its picture through frames that draw nothing has not been looked at.
+- Not done is listed at the end of G114, of G116, of G117 and of G118.
 
 ## 7. Switches
 

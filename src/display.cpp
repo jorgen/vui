@@ -978,4 +978,10 @@ void window_t::request_frame()
   if (*this)
     _impl->on_damage();
 }
+
+void window_t::drop_frame()
+{
+  if (*this)
+    _impl->backend->frame_dropped();
+}
 } // namespace vui

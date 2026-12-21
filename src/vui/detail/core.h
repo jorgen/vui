@@ -356,6 +356,10 @@ public:
   virtual void frame_delivered()
   {
   }
+  // The frame last delivered is not drawn: nothing is handed to the display for it.
+  virtual void frame_dropped()
+  {
+  }
   [[nodiscard]] virtual native_window_t native() const = 0;
   // Hand a drag to the window system, while the left button is held (G70). False where this
   // backend cannot; true means a drag_end_event_t will follow.

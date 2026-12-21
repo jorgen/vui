@@ -3240,3 +3240,145 @@ Not verified: Linux and macOS, where this has not been compiled; any renderer bu
 by eye, though none was changed; and input by hand, in the examples. The tests press, point
 and type through the window's own input, on the null backend, and the examples were looked at
 as drawn, not used.
+
+## G118. A frame that shows what the last one drawn shows is not drawn again
+
+A wake was a frame, and every frame was rendered and handed to the display. So whatever woke
+the loop cost a render and a present, whether or not it changed anything: a timer, a pointer's
+move, a behaviour that came back from an await. `vui_ui_chips` left alone drew four frames a
+second, which were its own line of statistics asking four times a second what the rate was,
+and sixty a second while the pointer crossed its window with no button held, since the scene
+listened to every move of the pointer to follow a drag. The loop was event driven and the
+window was not: what it showed of that was a frame rate with nothing going on.
+
+Now:
+
+- **What a frame shows** is the runs of its display list, each as the page it draws from, the
+  range of prims in it, where it is drawn, its scale and its clip (`runtime_t::shown_t`, which
+  `emit` fills beside the runs). A page's id stands for its prims: a page that is flattened to
+  other prims gets another id, which is what a renderer that keeps chunks goes by too (G114).
+  Two frames with the same runs, in a window of the same size and scale (`drawn_with_t`), show
+  the same.
+- **A frame that shows what the last one drawn shows is not drawn** (`runtime_t::same_picture`,
+  asked by `run_root`). Its views ran, it was laid out and its list was made, and
+  `run_config_t::on_display_list` and `on_stats` are called for it as for any frame. The
+  renderer is not called, and nothing is handed to the display.
+- **Three things a list does not say**, for which a frame is drawn whatever it shows. The
+  window may no longer show what was drawn: it was uncovered, resized or shown again. The
+  frame says so (`frame_t::damaged`), and so does the event (`expose_event_t`,
+  `resize_event_t`, heard by `repaint_loop`, which calls `runtime_t::redraw`), for a program
+  that takes frames of its own and was given that one. A renderer has just taken over
+  (`keep_chunks`): the first one, or the one chosen when the last was lost. And a `texture_t`
+  is shown: what is in a program's texture is the program's to change with nothing said to the
+  toolkit (G107), so a frame that shows one is drawn whenever something wakes, as every frame
+  was.
+- **What is new in an atlas** is in the list of the frame that put it there and in no other
+  (`atlas_view_t::dirty`): the glyphs of text laid out in a chunk that is out of the window,
+  the pixels of an image changed where they were. A frame with either is drawn though it shows
+  what the last one did. Left for later, the frame that does show them would draw from an
+  atlas the renderer was never sent.
+- **A frame that is not drawn is still a frame.** It was taken from the window, which paces by
+  the frames it gives, so the next comes a refresh later. On Wayland the window asks the
+  compositor for a callback as it gives a frame, and the callback comes once the surface is
+  committed, which drawing the frame would have done. `window_t::drop_frame` says the frame
+  taken is not drawn (`window_backend_t::frame_dropped`); the Wayland backend lets go of the
+  callback, and the next frame is the clock's to give. No other backend waits for the display
+  to have shown a frame, and they do nothing.
+- `frame_stats_t::presented` says whether a frame was drawn. `render`, `present` and `sent` are
+  zero for one that was not.
+
+The example was two of the reasons, and is changed with it:
+
+- **The line of statistics** counts the frames drawn in the last second and reads "idle" when
+  there were none. A frame that only its own change of text caused is not counted. What a
+  frame cost is said of the frames that came, and stands while none do. It still wakes four
+  times a second, and each wake is a frame that is worked out and found to show nothing new.
+- **The scene** hears the pointer's moves from a press to its release, through a subscription
+  it makes at the press, and nothing of the pointer in between.
+
+`vui_ui_chips`, Release, Direct3D 11, RX 5700 XT, its window driven by posted messages, five
+seconds a part and the first second of each left out. Frames worked out and frames drawn, a
+second: the example as it was on a toolkit that draws every frame, and this commit:
+
+| | before | after |
+|---|---|---|
+| left alone | 4.0, 4.0 | 4.0, 0.0 |
+| the pointer crossing, no button held | 60.1, 60.1 | 4.0, 0.0 |
+| dragging a chip | 60.0, 60.0 | 59.9, 59.9 |
+| panning | 60.1, 60.1 | 60.0, 60.0 |
+| left alone after that | 4.0, 4.0 | 4.0, 0.2 |
+
+The 0.2 is one frame: the line going to "idle" as the last second empties.
+
+`vui_ui_chips --bench`, the commit before and this one run in turn, the mean of two, each
+window moved off the screen. CPU is views, layout, display list and render without the wait,
+ms a frame, before and after:
+
+| workload | CPU |
+|---|---|
+| all 200,000 in view, panning | 0.70, 0.60 |
+| zoomed in to labels, panning | 1.16, 1.10 |
+| zooming, all in view | 7.09, 7.18 |
+| dragging a chip, all in view | 0.80, 0.89 |
+| typing into a label, zoomed in | 6.07, 5.60 |
+
+The machine was running other work, and the second round was slower than the first for both,
+so these say no more than that nothing got dearer by an amount they can show. The display
+list is 0.02 to 0.03 ms more a frame while a chip is dragged, in both rounds, with all 400
+tiles in view and a run for each. The last row changed in kind. A label shows the last eight
+characters typed and the benchmark types one character over and over, so from the ninth on a
+tile is made again to the prims it had: of the 180 frames of its three seconds 8 were drawn,
+and render went from 0.03 ms a frame to 0.00. The benchmark records every frame worked out,
+drawn or not.
+
+What it costs: a run is kept as 48 bytes for the frame and 48 for the last one drawn, and the
+two are compared once a frame.
+
+What it does not do:
+
+- **A wake still works a frame out.** The view of what woke runs, and the frame's layout and
+  list are gone through for it, which G115 to G117 made small, and a frame is taken from the
+  window. A behaviour that comes back from an await marks its component whatever it then does:
+  only the toolkit's own adapters can wait without that (`detail::quiet_t`, G43), and a
+  program has no way to say that it changed nothing.
+- **A program that shows a `texture_t`** is drawn at every wake, as before.
+- **The same picture by other pages** is taken for another: a page made again with the prims it
+  had, under a new id, as when a box starts to clip. What is compared is the list, not the
+  pixels.
+- A window that is wholly covered by another is drawn when it changes, as before: no backend
+  says that it is covered.
+
+Tested, in `test/test_ui_frame.cpp` on the null backend, with a renderer that counts what it is
+given. A press that changes nothing is a frame that is worked out and not drawn, with no
+render, no present and nothing sent in what it says it cost; one that makes a box wider is
+drawn, the next, which leaves it so, is not, and one that moves six prims, each as it was under
+the id it had, is. An expose event alone is a frame drawn, a frame the window marks as damaged
+is drawn with nothing changed, and so is one asked for with `request_frame`. The same prims at
+the same place are drawn again when the box around them starts to cut them, and when they are
+scaled. Boxes placed by the root in a window that comes to another size are drawn again with
+every prim as it was. A frame that shows a texture of the program's is drawn at each wake. An
+image whose pixels change where they are, and text that changes in a chunk far below the
+window, are each a frame drawn that shows what the one before did, and the renderer is given
+the new glyphs and the new pixels by it. A renderer that takes over from one that failed is
+given the frame, though it shows what the other had drawn. And what a lazy child comes to show
+is drawn: its view runs as the list is made (G112), after the views, and the frame is compared
+after that.
+
+Each fails with its part broken, 16 ways: every frame drawn; the window's word that its picture
+is lost not heard, by the event or by the frame; a renderer that takes over not counted as
+one; a texture not looked for; the runs not compared, or compared without the page, without
+the place, or without the scale; what is unsent in the glyph atlas, or in the image atlas, not
+looked for; the window's size not compared; the last frame's runs, its sizes, or that it was
+drawn, not kept; and `presented` saying what it should not. Two parts of the comparison have no
+test that fails without them, a run's clip and its range of prims: each changed alone would
+need a page that is cut otherwise or drawn in part with its id as it was, and every way found
+to change one makes the page again under another id. `window_t::drop_frame` has no test
+either: the null backend and Windows pace by a clock.
+
+The whole suite, 313 cases, runs as before, with frames that are not drawn among those
+its tests wait for.
+
+Not verified: Linux and macOS, where this has not been compiled, `frame_dropped` in the
+Wayland backend least of all; any renderer but Direct3D 11, though none was changed; whether a
+WebGPU canvas keeps its picture through frames that draw nothing; and the examples by hand.
+The figures above are from messages posted to the window, not from a hand on the mouse.

@@ -290,6 +290,7 @@ public:
   void set_cursor(cursor_t cursor) override;
   void frame_wanted() override;
   void frame_delivered() override;
+  void frame_dropped() override;
   bool start_drag(drag_data_t data, drop_action_t allowed) override;
   std::optional<bool> start_local_drag(std::shared_ptr<const drag_data_t> data, window_impl_t *carry, point_t grab) override;
   void drop_answer_changed() override;
@@ -2220,6 +2221,16 @@ void wayland_window_t::frame_delivered()
     return;
   _frame_callback = wl_surface_frame(surface);
   wl_callback_add_listener(_frame_callback, &frame_listener, this);
+}
+
+// The callback asked for when the frame was delivered comes once the surface is committed, which
+// drawing the frame would have done. Nothing will: the next frame is the clock's to give.
+void wayland_window_t::frame_dropped()
+{
+  if (!_frame_callback)
+    return;
+  wl_callback_destroy(_frame_callback);
+  _frame_callback = nullptr;
 }
 
 // Without xdg-foreign the portal cannot be told which window the dialog is for, so it is not

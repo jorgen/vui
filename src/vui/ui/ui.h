@@ -1148,7 +1148,8 @@ struct texture_region_t
 // anything else drawn. Where the renderer is not the texture's own, nothing is drawn.
 //
 // The texture is read when a frame is drawn, so drawing into it and then waking the component (a
-// behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node. To
+// behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node: a
+// frame that shows a texture is drawn even when nothing else in it changed (G118). To
 // draw it at the size it is shown, give its box a pressable_t: laid_out() times scope_t::scale()
 // is the box's size in pixels, and bounds_event_t says when that changed.
 struct texture_t
@@ -2741,6 +2742,10 @@ struct frame_stats_t
   // The prims the renderer was sent for this frame: all of them, or with a renderer that keeps
   // chunks between frames only those it did not hold (G114). 0 with no renderer.
   std::size_t sent = 0;
+  // Whether the frame was drawn and handed to the display. One that would show what the last one
+  // drawn shows is not (G118): it was worked out, and `render`, `present` and `sent` are 0. A
+  // frame that shows a texture_t is always drawn. False with no renderer.
+  bool presented = false;
 };
 
 struct run_config_t
@@ -2792,7 +2797,8 @@ struct run_config_t
   // replacement. It is replaced at most three times with no frame drawn between, then drawing stops
   // (G88). A shared `vulkan_device` that was lost is the program's to make again.
   std::function<void(std::string_view)> on_renderer;
-  // Called after every frame with what it cost.
+  // Called after every frame with what it cost, whether or not it was drawn
+  // (frame_stats_t::presented).
   std::function<void(const frame_stats_t &)> on_stats;
 };
 

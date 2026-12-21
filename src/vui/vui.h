@@ -350,6 +350,10 @@ public:
   // backend. On Wayland it shows with the window's next frame.
   void set_opacity(float opacity);
   void request_frame();
+  // Say that the frame last taken from frame() is not drawn: nothing is handed to the display for
+  // it. Where the next frame waits for the display to have shown this one (Wayland), it would
+  // otherwise wait for a picture that never comes.
+  void drop_frame();
 
   [[nodiscard]] extent_t size() const noexcept
   {

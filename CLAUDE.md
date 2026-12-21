@@ -215,6 +215,17 @@ readme.
   prim that goes missing at the window's edge, and no test of the widget will show it. Popups
   and lazy children are not a matter of what is drawn and have fields of their own in
   `drawn_t`. `slot_t` begins with the fields a parent reads of a child; keep them there.
+- A frame that shows what the last one drawn shows is not drawn (G118): the renderer is not
+  called and nothing is handed to the display, though the views ran and `on_display_list` and
+  `on_stats` are called. What a frame shows is its runs (`runtime_t::shown_t`: the page's id,
+  the range, the origin, the scale, the clip) and the window's size and scale, and
+  `same_picture()` compares them with those of the last frame drawn. Whatever changes what a
+  renderer draws without changing a run has to be said there, as an atlas with something unsent
+  and a `texture_t` are, or the window goes on showing the old picture until something else
+  changes, and only a test that counts renders will show it (`counting_t` in
+  `test/test_ui_frame.cpp`). `frame_stats_t::presented` says whether a frame was drawn. A
+  backend whose next frame waits for the display to have shown the last has to implement
+  `window_backend_t::frame_dropped`, as Wayland does.
 - A slot keeps its layout while the children on the way to a change come out the size they were,
   and no frame lists every box (G117). What has to be kept in step: `entry_t::target` says a
   box takes presses, and `add_drawn` puts it in `drawn_t::press`, the box that hit testing goes
