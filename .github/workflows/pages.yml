@@ -1,7 +1,8 @@
 name: Pages
 
-# The web demos (WEB_PLAN.md): vui built with Emscripten and drawn through WebGPU, published on
-# GitHub Pages from every push to master. Separate from CI, like the native demos.
+# The site (G121): the documentation, built from docs/ by docs/build.py, and the web demos
+# (WEB_PLAN.md), vui built with Emscripten and drawn through WebGPU. Published on GitHub Pages from
+# every push to master. Separate from CI, like the native demos.
 on:
   push:
     branches: [master]
@@ -33,6 +34,16 @@ jobs:
           key: 3rdparty-web-${{ hashFiles('cmake/3rdPartyPackages.cmake', 'cmake/cmdep.lock', 'CMakeLists.txt') }}
           restore-keys: 3rdparty-web-
 
+      # First, since it takes seconds and fails when a page quotes code that is no longer there.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the documentation
+        run: |
+          pip install -r docs/requirements.txt
+          python docs/build.py site/docs
+
       - name: Install emsdk
         run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git
@@ -48,7 +59,6 @@ jobs:
 
       - name: Collect the site
         run: |
-          mkdir site
           cp build-web/index.html site/
           cp build-web/vui_*.html build-web/vui_*.js build-web/vui_*.wasm site/
           ls -la site

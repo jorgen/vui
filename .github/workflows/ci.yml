@@ -10,6 +10,23 @@ env:
   CMDEP_DIR: 3rdparty
 
 jobs:
+  # The documentation (G121), built as the Pages workflow builds it: a page that quotes a
+  # declaration that has since changed, or links to a heading that is gone, fails here.
+  docs:
+    runs-on: ubuntu-24.04
+    name: docs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the documentation
+        run: |
+          pip install -r docs/requirements.txt
+          python docs/build.py
+
   linux:
     runs-on: ubuntu-24.04
     container:

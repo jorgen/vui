@@ -18,6 +18,14 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1e1b3a"></a>
 </p>
 
+<p align="center">
+  <a href="https://jorgen.github.io/vui/docs/"><strong>Documentation</strong></a> &nbsp;&middot;&nbsp;
+  <a href="https://jorgen.github.io/vui/docs/start.html">Get started</a> &nbsp;&middot;&nbsp;
+  <a href="https://jorgen.github.io/vui/docs/examples/">Examples</a> &nbsp;&middot;&nbsp;
+  <a href="https://jorgen.github.io/vui/docs/reference/">Reference</a> &nbsp;&middot;&nbsp;
+  <a href="https://jorgen.github.io/vui/">Live demos</a>
+</p>
+
 ---
 
 Most GUI toolkits own the program: they run their own loop, and everything else (the network, the
@@ -47,6 +55,19 @@ no second loop to hand work across and nothing to lock.
 <p align="center">
   <img alt="vui_ui_text: line edits, a notes pane and a scrolling log" src="docs/text.png" width="62%">
 </p>
+
+## Documentation
+
+**[jorgen.github.io/vui/docs](https://jorgen.github.io/vui/docs/)**
+
+| | |
+| --- | --- |
+| [Get started](https://jorgen.github.io/vui/docs/start.html) | Build vui, open a window and show a component in it. |
+| [How vui works](https://jorgen.github.io/vui/docs/model.html) | The few ideas the rest is built from, on one page. |
+| [Examples](https://jorgen.github.io/vui/docs/examples/) | The programs in `examples/`, each taken apart. |
+| [Reference](https://jorgen.github.io/vui/docs/reference/) | The types and functions, by what you use them for. |
+
+The pages are the Markdown under [`docs/`](docs/index.md), so they can be read here as well.
 
 ## Try the demos
 
@@ -164,6 +185,9 @@ A component's `behave()` is an ordinary coroutine on the loop. It can `co_await`
 lookup or an HTTPS request in the middle of handling a click, and the view rebuilds when it
 changes state.
 
+[Get started](https://jorgen.github.io/vui/docs/start.html) builds a program like this one,
+`examples/ui_hello.cpp`, and takes it apart.
+
 ## Building
 
 vui uses CMake 3.30+, a C++23 compiler (MSVC 2022, GCC 14 or Clang 18) and
@@ -215,6 +239,7 @@ cmake --build --preset dist-windows
 | `vui_hello` | a GL window that reads keys, clicks and resizes from four coroutines |
 | `vui_input_echo` | prints every input event a window receives |
 | `vui_windows_and_network` | windows opening and closing while the same loop does network I/O |
+| `vui_ui_hello` | the smallest program with a component in it, the one the documentation starts from |
 | `vui_ui_counter` | counters, a clock and four live plots |
 | `vui_ui_list` | a list of rows that grows and shrinks |
 | `vui_ui_feed` | a UI fed from a socket |
@@ -227,7 +252,9 @@ cmake --build --preset dist-windows
 | `vui_task_manager` | the advanced one: live CPU, per-core and memory charts, a sortable, filterable process table and an activity log, fed by a sampling thread on Windows, Linux and macOS |
 | `vui_vulkan_clear`, `vui_d3d12_clear`, `vui_metal_clear` | bring your own renderer |
 
-Every example takes an optional frame or time limit, and CI uses it to run them unattended.
+Every example but `vui_ui_hello`, which has nothing the documentation does not need, takes an
+optional frame or time limit, and CI uses it to run them unattended. Most have a page of their own
+in the [documentation](https://jorgen.github.io/vui/docs/examples/).
 
 ## Testing
 

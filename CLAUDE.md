@@ -33,6 +33,28 @@ WGSL in `src/shaders/ui_wgsl.h` comes from the same `vui_shaders` target as the 
 demos (static runtime, GUI subsystem) and zips them in `build-dist/`; `docs/demos.txt` is the zip's
 readme.
 
+## Documentation
+
+`docs/` is the documentation (G121): Markdown that reads on GitHub, built into the site at
+`jorgen.github.io/vui/docs/` by the Pages workflow.
+
+```bash
+pip install -r docs/requirements.txt
+python docs/build.py            # into build/docs; exits 1 and names what is wrong
+python -m http.server -d build/docs
+```
+
+- `docs/nav.txt` lists the pages in order: a section at the margin, its pages indented, and
+  after a page's name the words the menu shows if they are not its title. A page in no section
+  fails the build.
+- A code block after `<!-- from: src/vui/ui/ui.h -->` is a quote, and every line of it has to be
+  in that file, in that order. So changing a declaration or an example that a page quotes fails
+  the build (and CI's `docs` job) until the page is changed too. Quote; do not retype.
+- `<!-- class: name -->` in a page gives its `<body>` a class (`hero` for the overview, `gallery`
+  for the list of examples). The look is `docs/_site/template.html` and `docs/_site/style.css`.
+- `examples/ui_hello.cpp` is the program the start pages quote whole. Keep it to what they show.
+- The screenshots are in `docs/img/`; the ones at the top of `docs/` are the README's.
+
 ## Tests
 
 - Windows and macOS: `./build/vui_tests`. On Windows, `ctest` also runs the examples with frame

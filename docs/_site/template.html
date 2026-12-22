@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{page_title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="{{root}}_site/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}_site/style.css">
+</head>
+<body class="{{body_class}}">
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="{{root}}index.html"><img src="{{root}}_site/mark.svg" alt="" width="26" height="26"><span>vui</span><em>docs</em></a>
+    <nav class="top-links">
+      {{top_links}}
+      <a href="{{root}}../index.html">Live demos</a>
+      <a href="https://github.com/jorgen/vui">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="page">
+  <aside class="side">
+    <details class="menu" open>
+      <summary>Contents</summary>
+      <nav>
+{{nav}}
+      </nav>
+    </details>
+  </aside>
+  <main>
+    <article>
+{{content}}
+    </article>
+    <footer class="foot">
+      <div class="pager">
+        {{prev}}
+        {{next}}
+      </div>
+      <p class="meta"><a href="{{source_url}}">Edit this page on GitHub</a></p>
+    </footer>
+  </main>
+  <aside class="toc">
+{{toc}}
+  </aside>
+</div>
+<script>
+  // The menu is open on a wide page and shut on a narrow one, where it would push the text down.
+  if (window.matchMedia('(max-width: 900px)').matches) document.querySelector('details.menu').removeAttribute('open');
+</script>
+</body>
+</html>

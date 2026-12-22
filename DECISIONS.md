@@ -3461,3 +3461,51 @@ not. It fails with the loop taking every frame given for drawn.
 Not verified: the paths themselves. Each renderer was changed by a flag set where it returns,
 and none of the conditions was made to happen: no test takes a drawable away from Metal, puts
 a swap chain out of date, or covers a Direct3D window.
+
+## G121. The documentation is Markdown in `docs/`, built into a site by a script that checks it
+
+vui had a README, this file and the comments in its headers. Nothing took a reader from "what
+is this" to a program of their own, and nothing listed what the toolkit has by what it is for.
+
+Now there are three kinds of page under `docs/`, 28 in all: a start (an overview, a first
+program, and the model on one page), an example page for each of twelve programs in
+`examples/`, and a reference of eleven pages grouped by task, not by header. They are published
+at `jorgen.github.io/vui/docs/` by the Pages workflow, beside the web demos, and the README
+links to them.
+
+- **The pages are written by hand.** A reference generated from the headers lists what is
+  there in the order it is declared, which is what the headers already do. These say what a
+  thing is for, show its declaration, and then how it is used.
+- **What a page quotes is checked.** A code block that follows `<!-- from: path -->` is a
+  quote: every line of it has to be in that file, in that order, or the build fails.
+  Whitespace, `[[nodiscard]]`, `noexcept`, a leading `inline` and a trailing `;` or `{` are
+  not compared, and a line of `...` stands for what is left out. So a declaration in the
+  reference and the code on an example page are the source's own lines, and a change to a
+  header that a page quotes fails the build until the page follows.
+- **`docs/build.py` is the generator**, 300 lines on Python-Markdown and Pygments, both pinned
+  in `docs/requirements.txt`. It also fails when `docs/nav.txt` names a page that is missing,
+  when a page is in no section of it, and when a link goes to a page or a heading that is not
+  there. MkDocs or Sphinx would have brought a theme to fight and no check of the quotes;
+  pandoc is 2.9 here and 3.1 on the runner.
+- **The sources read on GitHub as they are.** Links between pages are relative links to `.md`
+  files, which the build turns into `.html`; a link that leaves `docs/` becomes one to the
+  file on GitHub.
+- **`examples/ui_hello.cpp`** is new: the smallest program with a component in it, which the
+  start pages quote whole. It takes no frame limit, so it is built everywhere and run by no
+  test.
+- **CI builds the pages too** (the `docs` job), so a quote that has gone stale fails the
+  commit that made it so, and not only the site.
+
+Checked. The build reports no problem on the 28 pages. With one quoted line altered it names
+the page, the line and the file; with a link to a heading that does not exist it names both.
+`vui_ui_hello` builds and runs on Windows. The CMake in "Get started" was configured and built
+as a project of its own against the repository. Every type that the five public headers
+declare outside `detail`, and every free function, is named in the reference, but for types
+private to a class and for `prim_kind_t` and `run_prims` of the display list: measured once
+with a script, which is not part of the build.
+
+Not verified: that the prose is right. Each statement was written from the headers and the
+examples, and nothing checks it but a reader. Member functions were not counted. The
+screenshots in `docs/img/` were taken by hand on Windows and will age. `examples/hello_window`
+has no picture: a window presented through GL came out white in every capture tried on this
+machine, and whether that is the capture or the window was not found out.

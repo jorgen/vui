@@ -1,0 +1,36 @@
+# The pages of the documentation, in order. A section at the margin, its pages indented.
+# docs/build.py reads this. A page is listed by its first heading, or by the words after its name.
+
+Start
+  index.md Overview
+  start.md
+  model.md
+
+Examples
+  examples/index.md All examples
+  examples/hello.md
+  examples/window.md
+  examples/list.md
+  examples/widgets.md
+  examples/text.md
+  examples/feed.md
+  examples/counter.md
+  examples/cells.md
+  examples/chips.md
+  examples/dock.md
+  examples/dragdrop.md
+  examples/texture.md
+
+Reference
+  reference/index.md Overview
+  reference/display.md
+  reference/window.md
+  reference/events.md
+  reference/graphics.md
+  reference/components.md
+  reference/nodes.md
+  reference/input.md
+  reference/mounts.md
+  reference/widgets.md
+  reference/drag-and-drop.md
+  reference/run.md
