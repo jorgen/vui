@@ -2,7 +2,7 @@
 // target (G86). Compiled by: slangc from ui.slang, -target wgsl
 #pragma once
 
-namespace vui::ui::detail::shaders
+namespace vui::detail::shaders
 {
 inline constexpr char ui_wgsl[] = R"wgsl(struct Push_std430_0
 {
@@ -652,4 +652,4 @@ fn vertexMain(prim : vertexInput_0, @builtin(vertex_index) vertex : u32) -> Vary
     return out;
 }
 )wgsl";
-} // namespace vui::ui::detail::shaders
+} // namespace vui::detail::shaders

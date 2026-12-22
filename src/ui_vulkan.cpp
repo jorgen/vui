@@ -60,7 +60,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 #include "vui/context.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -1289,7 +1289,7 @@ public:
     {
       if (!borrow_device(_d, *shared, true, why))
         return false;
-      auto surface = vulkan::create_surface(window, _d.instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(_d.get_instance));
+      auto surface = vulkan_create_surface(window, _d.instance, reinterpret_cast<vulkan_get_instance_proc_addr_t>(_d.get_instance));
       if (!surface)
       {
         why = "vkCreate*SurfaceKHR failed: " + surface.error().msg;
@@ -1376,7 +1376,7 @@ private:
     auto made = made_device().lock();
     if (!made || made->spent)
       return false;
-    auto surface = vulkan::create_surface(window, made->instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(made->get_instance));
+    auto surface = vulkan_create_surface(window, made->instance, reinterpret_cast<vulkan_get_instance_proc_addr_t>(made->get_instance));
     if (!surface)
       return false;
     const auto raw = reinterpret_cast<VkSurfaceKHR>(*surface);
@@ -1396,11 +1396,11 @@ private:
   // A device of this file's own, picked for this window, and from now on every other window's.
   bool make(window_t &window, std::string &why)
   {
-    const auto extensions = vulkan::required_instance_extensions(window.native().platform);
+    const auto extensions = vulkan_required_instance_extensions(window.native().platform);
     auto made = std::make_shared<device_t>();
     if (!create_instance(*made, extensions, why))
       return false;
-    auto surface = vulkan::create_surface(window, made->instance, reinterpret_cast<vulkan::get_instance_proc_addr_t>(made->get_instance));
+    auto surface = vulkan_create_surface(window, made->instance, reinterpret_cast<vulkan_get_instance_proc_addr_t>(made->get_instance));
     if (!surface)
     {
       why = "vkCreate*SurfaceKHR failed: " + surface.error().msg;
@@ -1883,9 +1883,9 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     d.vkFreeMemory(d.device, image_memory, nullptr);
   return result;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -1939,4 +1939,4 @@ native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format)
   out.encoded = !samples_linear(VkFormat(format));
   return out;
 }
-} // namespace vui::ui
+} // namespace vui

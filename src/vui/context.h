@@ -108,33 +108,24 @@ private:
   std::unique_ptr<detail::gl_impl_t> _impl;
 };
 
-namespace vulkan
-{
-using get_instance_proc_addr_t = void (*(*)(void *instance, const char *name))();
+using vulkan_get_instance_proc_addr_t = void (*(*)(void *instance, const char *name))();
 
-[[nodiscard]] std::vector<const char *> required_instance_extensions(const display_t &display);
-[[nodiscard]] std::vector<const char *> required_instance_extensions(platform_t platform);
-std::expected<std::uint64_t, vio::error_t> create_surface(window_t &window, void *instance, get_instance_proc_addr_t get_instance_proc_addr, const void *allocator = nullptr);
-std::expected<std::array<std::uint8_t, 16>, vio::error_t> device_uuid(void *instance, void *physical_device, get_instance_proc_addr_t get_instance_proc_addr);
-} // namespace vulkan
+[[nodiscard]] std::vector<const char *> vulkan_required_instance_extensions(const display_t &display);
+[[nodiscard]] std::vector<const char *> vulkan_required_instance_extensions(platform_t platform);
+std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &window, void *instance, vulkan_get_instance_proc_addr_t get_instance_proc_addr, const void *allocator = nullptr);
+std::expected<std::array<std::uint8_t, 16>, vio::error_t> vulkan_device_uuid(void *instance, void *physical_device, vulkan_get_instance_proc_addr_t get_instance_proc_addr);
 
-namespace metal
-{
-std::expected<void *, vio::error_t> create_layer(window_t &window);
-}
+std::expected<void *, vio::error_t> metal_create_layer(window_t &window);
 
-namespace d3d12
-{
-struct swap_chain_config_t
+struct d3d12_swap_chain_config_t
 {
   unsigned buffer_count = 2;
   unsigned format = 28;
   bool allow_tearing = false;
 };
 
-std::expected<void *, vio::error_t> create_swap_chain(window_t &window, void *command_queue, const swap_chain_config_t &config = {});
-std::expected<void, vio::error_t> resize_swap_chain(void *swap_chain, extent_t framebuffer);
-} // namespace d3d12
+std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, void *command_queue, const d3d12_swap_chain_config_t &config = {});
+std::expected<void, vio::error_t> d3d12_resize_swap_chain(void *swap_chain, extent_t framebuffer);
 
 std::expected<std::array<std::uint8_t, 8>, vio::error_t> adapter_luid(window_t &window);
 } // namespace vui

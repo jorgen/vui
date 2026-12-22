@@ -48,18 +48,17 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
-using ui::detail::prim_store_t;
+using vui::detail::prim_store_t;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
-constexpr ui::color_t black{0, 0, 0, 1};
-constexpr ui::color_t white{1, 1, 1, 1};
-constexpr ui::color_t grey{0.5f, 0.5f, 0.5f, 1};
-constexpr ui::color_t yellow{1, 1, 0, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t black{0, 0, 0, 1};
+constexpr vui::color_t white{1, 1, 1, 1};
+constexpr vui::color_t grey{0.5f, 0.5f, 0.5f, 1};
+constexpr vui::color_t yellow{1, 1, 0, 1};
 
 // An id no chunk in this process has had: the same id is the same prims, always.
 std::uint64_t new_id()
@@ -69,9 +68,9 @@ std::uint64_t new_id()
 }
 
 // `count` prims that say which they are: the `tag` they were made with, and their place.
-std::vector<ui::prim_t> tagged(std::size_t count, float tag)
+std::vector<vui::prim_t> tagged(std::size_t count, float tag)
 {
-  std::vector<ui::prim_t> prims(count);
+  std::vector<vui::prim_t> prims(count);
   for (std::size_t i = 0; i < count; ++i)
   {
     prims[i].x = tag;
@@ -83,23 +82,23 @@ std::vector<ui::prim_t> tagged(std::size_t count, float tag)
 // A display list that draws from chunks, with the storage behind it.
 struct listed_t
 {
-  std::vector<ui::prim_t> own;
-  std::deque<std::vector<ui::prim_t>> storage;
-  std::vector<ui::prim_chunk_t> chunks;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> own;
+  std::deque<std::vector<vui::prim_t>> storage;
+  std::vector<vui::prim_chunk_t> chunks;
+  std::vector<vui::run_t> runs;
   vui::extent_t size{160, 120};
 
   // Names a chunk, and gives what a run says to draw from it.
-  std::uint32_t add(std::uint64_t id, std::vector<ui::prim_t> prims)
+  std::uint32_t add(std::uint64_t id, std::vector<vui::prim_t> prims)
   {
     storage.push_back(std::move(prims));
     chunks.push_back({id, storage.back()});
     return std::uint32_t(chunks.size());
   }
   // A run of the whole of a chunk, or of the list's own prims for chunk 0.
-  ui::run_t &draw(std::uint32_t chunk, float x = 0, float y = 0)
+  vui::run_t &draw(std::uint32_t chunk, float x = 0, float y = 0)
   {
-    ui::run_t run;
+    vui::run_t run;
     run.count = std::uint32_t(chunk == 0 ? own.size() : chunks[chunk - 1].prims.size());
     run.x = x;
     run.y = y;
@@ -107,9 +106,9 @@ struct listed_t
     runs.push_back(run);
     return runs.back();
   }
-  [[nodiscard]] ui::display_list_t list() const
+  [[nodiscard]] vui::display_list_t list() const
   {
-    ui::display_list_t out;
+    vui::display_list_t out;
     out.prims = own;
     out.chunks = chunks;
     out.runs = runs;
@@ -128,7 +127,7 @@ struct listed_t
     const auto from = list();
     for (auto run : runs)
     {
-      const auto prims = ui::run_prims(from, run);
+      const auto prims = vui::run_prims(from, run);
       run.first = std::uint32_t(out.own.size());
       run.chunk = 0;
       out.own.insert(out.own.end(), prims.begin(), prims.end());
@@ -138,7 +137,7 @@ struct listed_t
   }
 };
 
-bool same(const ui::prim_t &a, const ui::prim_t &b)
+bool same(const vui::prim_t &a, const vui::prim_t &b)
 {
   return a.x == b.x && a.y == b.y;
 }
@@ -319,7 +318,7 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
   struct live_t
   {
     std::uint64_t id = 0;
-    std::vector<ui::prim_t> prims;
+    std::vector<vui::prim_t> prims;
   };
   std::vector<live_t> live;
   float tag = 1;
@@ -335,7 +334,7 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
     std::uint32_t count = 0;
   };
   prim_store_t store;
-  std::vector<ui::prim_t> buffer;
+  std::vector<vui::prim_t> buffer;
   std::vector<range_t> drawn;
   std::uint64_t completed = 0;
   std::size_t freshes = 0;
@@ -381,7 +380,7 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
     const auto &plan = store.plan(list, completed);
     if (plan.fresh)
     {
-      buffer.assign(plan.capacity, ui::prim_t{});
+      buffer.assign(plan.capacity, vui::prim_t{});
       drawn.clear();
       ++freshes;
     }
@@ -400,7 +399,7 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
     REQUIRE(plan.firsts.size() == list.runs.size());
     for (std::size_t i = 0; i < list.runs.size(); ++i)
     {
-      const auto wanted = ui::run_prims(list, list.runs[i]);
+      const auto wanted = vui::run_prims(list, list.runs[i]);
       REQUIRE(plan.firsts[i] != prim_store_t::not_drawn);
       REQUIRE(std::size_t(plan.firsts[i]) + wanted.size() <= buffer.size());
       bool found = true;
@@ -423,8 +422,8 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
 
 namespace
 {
-using image_t = ui::detail::offscreen_image_t;
-using draw_t = std::function<std::optional<image_t>(std::span<const ui::display_list_t>, std::string &)>;
+using image_t = vui::detail::offscreen_image_t;
+using draw_t = std::function<std::optional<image_t>(std::span<const vui::display_list_t>, std::string &)>;
 using rgba_t = std::array<int, 4>;
 
 rgba_t pixel(const image_t &image, int x, int y)
@@ -434,9 +433,9 @@ rgba_t pixel(const image_t &image, int x, int y)
 }
 
 // `count` boxes four units square, eight to a row, six units apart.
-std::vector<ui::prim_t> boxes(std::size_t count, ui::color_t color)
+std::vector<vui::prim_t> boxes(std::size_t count, vui::color_t color)
 {
-  std::vector<ui::prim_t> prims(count);
+  std::vector<vui::prim_t> prims(count);
   for (std::size_t i = 0; i < count; ++i)
   {
     prims[i].x = float(i % 8) * 6;
@@ -456,7 +455,7 @@ std::vector<listed_t> frames()
   const auto b = new_id();
   const auto d = new_id();
   // 3,000 dots, sixty to a row: more than the buffer the smaller frames made.
-  std::vector<ui::prim_t> dots(3000);
+  std::vector<vui::prim_t> dots(3000);
   for (std::size_t i = 0; i < dots.size(); ++i)
   {
     dots[i].x = float(i % 60);
@@ -509,7 +508,7 @@ std::vector<listed_t> frames()
 void check_renderer(const char *name, const draw_t &draw)
 {
   const auto all = frames();
-  std::vector<ui::display_list_t> lists;
+  std::vector<vui::display_list_t> lists;
   for (std::size_t i = 0; i < all.size(); ++i)
   {
     lists.push_back(all[i].list());
@@ -522,7 +521,7 @@ void check_renderer(const char *name, const draw_t &draw)
     }
     const auto whole = all[i].whole();
     const auto alone = whole.list();
-    const auto sent = draw(std::span<const ui::display_list_t>(&alone, 1), why);
+    const auto sent = draw(std::span<const vui::display_list_t>(&alone, 1), why);
     REQUIRE(sent.has_value());
     REQUIRE(kept->rgba.size() == sent->rgba.size());
     std::size_t different = 0;
@@ -551,19 +550,19 @@ void check_renderer(const char *name, const draw_t &draw)
   }
 }
 
-std::optional<image_t> draw_with_gl(std::span<const ui::display_list_t> lists, std::string &why)
+std::optional<image_t> draw_with_gl(std::span<const vui::display_list_t> lists, std::string &why)
 {
   vio::event_loop_t loop;
   std::optional<image_t> image;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, std::span<const ui::display_list_t> lists, std::optional<image_t> &image, std::string &why) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, std::span<const vui::display_list_t> lists, std::optional<image_t> &image, std::string &why) -> vio::task_t<void>
                {
                  auto display = vui::display_t::open(loop);
                  if (display)
                  {
                    auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
                    if (window)
-                     image = ui::detail::render_offscreen_gl(*window, lists, why);
+                     image = vui::detail::render_offscreen_gl(*window, lists, why);
                    else
                      why = window.error().msg;
                  }
@@ -578,7 +577,7 @@ std::optional<image_t> draw_with_gl(std::span<const ui::display_list_t> lists, s
 
 TEST_CASE("vulkan: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Vulkan", [](std::span<const ui::display_list_t> lists, std::string &why) { return ui::detail::render_offscreen_vulkan(lists, why); });
+  check_renderer("Vulkan", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_vulkan(lists, why); });
 }
 
 TEST_CASE("gl: frames drawn from kept chunks are the frames drawn with every prim sent")
@@ -589,12 +588,12 @@ TEST_CASE("gl: frames drawn from kept chunks are the frames drawn with every pri
 #if defined(_WIN32)
 TEST_CASE("d3d11: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Direct3D 11", [](std::span<const ui::display_list_t> lists, std::string &why) { return ui::detail::render_offscreen_d3d11(lists, why); });
+  check_renderer("Direct3D 11", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_d3d11(lists, why); });
 }
 
 TEST_CASE("d3d12: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Direct3D 12", [](std::span<const ui::display_list_t> lists, std::string &why) { return ui::detail::render_offscreen_d3d12(lists, why); });
+  check_renderer("Direct3D 12", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_d3d12(lists, why); });
 }
 #endif
 
@@ -605,17 +604,17 @@ namespace
 // 200 boxes that never change: a chunk of its own.
 struct still_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> rows;
+    std::vector<vui::node_t> rows;
     for (int row = 0; row < 10; ++row)
     {
-      std::vector<ui::node_t> cells;
+      std::vector<vui::node_t> cells;
       for (int i = 0; i < 20; ++i)
-        cells.push_back(ui::box_t{.size = {6, 6}, .color = (row + i) % 2 ? red : blue});
-      rows.push_back(ui::row_t{.gap = 2, .children = std::move(cells)});
+        cells.push_back(vui::box_t{.size = {6, 6}, .color = (row + i) % 2 ? red : blue});
+      rows.push_back(vui::row_t{.gap = 2, .children = std::move(cells)});
     }
-    return ui::column_t{.gap = 2, .children = std::move(rows)};
+    return vui::column_t{.gap = 2, .children = std::move(rows)};
   }
 };
 
@@ -625,12 +624,12 @@ struct blinking_t
   still_t still;
   int ticks = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 4, .children = {ui::box_t{.size = {40, 10}, .color = ticks % 2 ? green : yellow}, ui::mount(still)}};
+    return vui::column_t{.gap = 4, .children = {vui::box_t{.size = {40, 10}, .color = ticks % 2 ? green : yellow}, vui::mount(still)}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     while (co_await vio::sleep(scope.loop(), 4ms, scope.token()))
       ++ticks;
@@ -644,12 +643,12 @@ struct sends_t
   std::vector<std::pair<std::size_t, std::size_t>> frames;
 };
 
-void check_window(ui::render_api_t api, std::string_view named)
+void check_window(vui::render_api_t api, std::string_view named)
 {
   vio::event_loop_t loop;
   sends_t seen;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, sends_t &seen, ui::render_api_t api) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, sends_t &seen, vui::render_api_t api) -> vio::task_t<void>
                {
                  auto display = vui::display_t::open(loop);
                  REQUIRE(display.has_value());
@@ -657,11 +656,11 @@ void check_window(ui::render_api_t api, std::string_view named)
                    auto window = vui::window_t::create(*display, {.size = {320, 240}});
                    REQUIRE(window.has_value());
                    blinking_t root;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.api = api;
                    config.on_renderer = [&seen](std::string_view what) { seen.renderer = what; };
-                   config.on_stats = [&seen](const ui::frame_stats_t &stats) { seen.frames.emplace_back(stats.prims, stats.sent); };
-                   auto running = ui::run(*window, root, std::move(config));
+                   config.on_stats = [&seen](const vui::frame_stats_t &stats) { seen.frames.emplace_back(stats.prims, stats.sent); };
+                   auto running = vui::run(*window, root, std::move(config));
                    for (int i = 0; i < 300 && seen.frames.size() < 12 && !seen.renderer.starts_with("none"); ++i)
                      (void)co_await vio::sleep(loop, 10ms);
                    window->close();
@@ -692,22 +691,22 @@ void check_window(ui::render_api_t api, std::string_view named)
 
 TEST_CASE("vulkan: a window's frame sends the chunks that changed, not the ones it only draws again")
 {
-  check_window(ui::render_api_t::vulkan, "vulkan");
+  check_window(vui::render_api_t::vulkan, "vulkan");
 }
 
 TEST_CASE("gl: a window's frame sends the chunks that changed, not the ones it only draws again")
 {
-  check_window(ui::render_api_t::gl, "gl");
+  check_window(vui::render_api_t::gl, "gl");
 }
 
 #if defined(_WIN32)
 TEST_CASE("d3d11: a window's frame sends the chunks that changed, not the ones it only draws again")
 {
-  check_window(ui::render_api_t::d3d11, "d3d11");
+  check_window(vui::render_api_t::d3d11, "d3d11");
 }
 
 TEST_CASE("d3d12: a window's frame sends the chunks that changed, not the ones it only draws again")
 {
-  check_window(ui::render_api_t::d3d12, "d3d12");
+  check_window(vui::render_api_t::d3d12, "d3d12");
 }
 #endif

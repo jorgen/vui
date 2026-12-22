@@ -45,27 +45,26 @@ Copyright (c) 2026 Jørgen Lind
 #if defined(VUI_TEST_FONTS)
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-ui::font_t load(const char *relative)
+vui::font_t load(const char *relative)
 {
-  auto font = ui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/" + relative);
+  auto font = vui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/" + relative);
   // The message is asked for even when the check holds (doctest -s), and there is no error then.
   REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
   return *font;
 }
 
-ui::font_t roboto()
+vui::font_t roboto()
 {
   return load("perf/fonts/Roboto-Regular.ttf");
 }
 
 // A right triangle filling the lower left half of its square.
-std::shared_ptr<const ui::path_t> triangle()
+std::shared_ptr<const vui::path_t> triangle()
 {
-  auto path = std::make_shared<ui::path_t>();
+  auto path = std::make_shared<vui::path_t>();
   path->move_to(0, 0).line_to(1, 1).line_to(0, 1).close();
   return path;
 }
@@ -73,15 +72,15 @@ std::shared_ptr<const ui::path_t> triangle()
 // What one frame's display list held, atlas included, since the spans die with the frame.
 struct snapshot_t
 {
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   std::vector<std::uint8_t> atlas;
-  ui::atlas_view_t view;
+  vui::atlas_view_t view;
   vui::extent_t logical;
   vui::extent_t framebuffer;
   float scale = 1;
 
-  void take(const ui::display_list_t &list)
+  void take(const vui::display_list_t &list)
   {
     prims.assign(list.prims.begin(), list.prims.end());
     runs.assign(list.runs.begin(), list.runs.end());
@@ -92,9 +91,9 @@ struct snapshot_t
     scale = list.scale;
   }
 
-  [[nodiscard]] ui::display_list_t list(ui::color_t background) const
+  [[nodiscard]] vui::display_list_t list(vui::color_t background) const
   {
-    ui::display_list_t out;
+    vui::display_list_t out;
     out.prims = prims;
     out.runs = runs;
     out.background = background;
@@ -106,9 +105,9 @@ struct snapshot_t
     return out;
   }
 
-  [[nodiscard]] std::vector<ui::prim_t> of(ui::prim_kind_t kind) const
+  [[nodiscard]] std::vector<vui::prim_t> of(vui::prim_kind_t kind) const
   {
-    std::vector<ui::prim_t> out;
+    std::vector<vui::prim_t> out;
     for (const auto &prim : prims)
     {
       if (prim.kind == kind)
@@ -118,7 +117,7 @@ struct snapshot_t
   }
 
   // Summed coverage under a prim's atlas rectangle.
-  [[nodiscard]] long coverage(const ui::prim_t &prim) const
+  [[nodiscard]] long coverage(const vui::prim_t &prim) const
   {
     long sum = 0;
     for (int y = 0; y < int(prim.height); ++y)
@@ -132,15 +131,15 @@ struct snapshot_t
 
 struct label_t
 {
-  ui::font_t font;
-  std::shared_ptr<const ui::path_t> icon = triangle();
+  vui::font_t font;
+  std::shared_ptr<const vui::path_t> icon = triangle();
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.children = {
-                          ui::text_t{.text = "Hello", .size = 20, .color = {0, 0, 0, 1}, .font = font},
-                          ui::row_t{.children = {ui::icon_t{.path = icon, .size = 16, .color = {0, 0, 0, 1}}, ui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}}}},
-                        }};
+    return vui::column_t{.children = {
+                           vui::text_t{.text = "Hello", .size = 20, .color = {0, 0, 0, 1}, .font = font},
+                           vui::row_t{.children = {vui::icon_t{.path = icon, .size = 16, .color = {0, 0, 0, 1}}, vui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}}}},
+                         }};
   }
 };
 
@@ -160,9 +159,9 @@ void run_label(snapshot_t &one, snapshot_t &two)
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
                    label_t label{roboto()};
                    snapshot_t latest;
-                   ui::run_config_t config;
-                   config.on_display_list = [&latest](const ui::display_list_t &list) { latest.take(list); };
-                   auto running = ui::run(*window, label, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&latest](const vui::display_list_t &list) { latest.take(list); };
+                   auto running = vui::run(*window, label, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    one = latest;
                    window->impl()->on_resize({200, 100}, {400, 200}, 2.0f);
@@ -178,11 +177,11 @@ void run_label(snapshot_t &one, snapshot_t &two)
 
 TEST_CASE("ui text: HarfBuzz shapes Devanagari and Arabic, not just Latin")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   // KA followed by the vowel sign I, which is written before the consonant it follows: shaped, the
   // sign comes first and KA second, the reverse of the code points.
   const auto devanagari = load("test/subset/data/fonts/NotoSansDevanagari-Regular.ttf");
-  const auto ka = ui::detail::text_engine_t::nominal_glyph(devanagari, U'क');
+  const auto ka = vui::detail::text_engine_t::nominal_glyph(devanagari, U'क');
   REQUIRE(ka != 0);
   const auto glyphs = engine.shape(devanagari, 32, "\xE0\xA4\x95\xE0\xA4\xBF");
   REQUIRE(glyphs.size() == 2);
@@ -193,7 +192,7 @@ TEST_CASE("ui text: HarfBuzz shapes Devanagari and Arabic, not just Latin")
   // Two BEHs join: the first takes its initial form and the second its final form, neither the
   // isolated glyph the cmap names, and in visual order the final one comes first.
   const auto amiri = load("perf/fonts/Amiri-Regular.ttf");
-  const auto beh = ui::detail::text_engine_t::nominal_glyph(amiri, U'ب');
+  const auto beh = vui::detail::text_engine_t::nominal_glyph(amiri, U'ب');
   REQUIRE(beh != 0);
   const auto joined = engine.shape(amiri, 32, "\xD8\xA8\xD8\xA8");
   REQUIRE(joined.size() == 2);
@@ -210,16 +209,16 @@ TEST_CASE("ui text: a label lays out the same at 1x and 2x and is rasterized at 
   REQUIRE(one.scale == 1);
   REQUIRE(two.scale == 2);
 
-  const auto glyphs_one = one.of(ui::prim_kind_t::coverage);
-  const auto glyphs_two = two.of(ui::prim_kind_t::coverage);
+  const auto glyphs_one = one.of(vui::prim_kind_t::coverage);
+  const auto glyphs_two = two.of(vui::prim_kind_t::coverage);
   // H, e, l, l, o and the icon.
   REQUIRE(glyphs_one.size() == 6);
   REQUIRE(glyphs_two.size() == 6);
 
   // Layout is in logical units, so the box after the icon sits where it did; the text above it is
   // within a unit of the same height at both scales.
-  const auto boxes_one = one.of(ui::prim_kind_t::shape);
-  const auto boxes_two = two.of(ui::prim_kind_t::shape);
+  const auto boxes_one = one.of(vui::prim_kind_t::shape);
+  const auto boxes_two = two.of(vui::prim_kind_t::shape);
   REQUIRE(boxes_one.size() == 1);
   REQUIRE(boxes_two.size() == 1);
   CHECK(boxes_one[0].x == 16);
@@ -251,20 +250,20 @@ TEST_CASE("ui text: a row aligned on baselines puts every text's baseline on one
 {
   struct line_t
   {
-    ui::font_t font;
+    vui::font_t font;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      constexpr ui::color_t black{0, 0, 0, 1};
-      return ui::row_t{.gap = 4,
-                       .align = ui::align_t::baseline,
-                       .children = {
-                         ui::text_t{.text = "H", .size = 12, .color = black, .font = font},
-                         ui::text_t{.text = "H", .size = 30, .color = black, .font = font},
-                         ui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}},
-                         // Inside a padded box, which passes its child's baseline on.
-                         ui::box_t{.color = {0, 0, 1, 1}, .padding = {3, 5}, .children = {ui::text_t{.text = "H", .size = 17, .color = black, .font = font}}},
-                       }};
+      constexpr vui::color_t black{0, 0, 0, 1};
+      return vui::row_t{.gap = 4,
+                        .align = vui::align_t::baseline,
+                        .children = {
+                          vui::text_t{.text = "H", .size = 12, .color = black, .font = font},
+                          vui::text_t{.text = "H", .size = 30, .color = black, .font = font},
+                          vui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}},
+                          // Inside a padded box, which passes its child's baseline on.
+                          vui::box_t{.color = {0, 0, 1, 1}, .padding = {3, 5}, .children = {vui::text_t{.text = "H", .size = 17, .color = black, .font = font}}},
+                        }};
     }
   };
   // At 1.5 every baseline is a fraction of a unit below its text's top, and the fractions differ.
@@ -281,9 +280,9 @@ TEST_CASE("ui text: a row aligned on baselines puts every text's baseline on one
                  {
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
                    line_t line{roboto()};
-                   ui::run_config_t config;
-                   config.on_display_list = [&seen](const ui::display_list_t &list) { seen.take(list); };
-                   auto running = ui::run(*window, line, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&seen](const vui::display_list_t &list) { seen.take(list); };
+                   auto running = vui::run(*window, line, std::move(config));
                    window->impl()->on_resize({200, 100}, {300, 150}, 1.5f);
                    (void)co_await vio::sleep(loop, 40ms);
                    window->close();
@@ -292,17 +291,17 @@ TEST_CASE("ui text: a row aligned on baselines puts every text's baseline on one
                  loop.stop();
                }(loop, seen));
   REQUIRE(seen.scale == 1.5f);
-  const auto glyphs = seen.of(ui::prim_kind_t::coverage);
+  const auto glyphs = seen.of(vui::prim_kind_t::coverage);
   REQUIRE(glyphs.size() == 3);
   // An H stands on the baseline, so the bottom row of its bitmap is the baseline's pixel row: the
   // anchor rounded as the shader rounds it, plus the bitmap's offset and height.
-  const auto bottom = [](const ui::prim_t &glyph) { return int(std::floor(glyph.y * 1.5f + 0.5f)) + int(glyph.radii[3]) + int(glyph.height); };
+  const auto bottom = [](const vui::prim_t &glyph) { return int(std::floor(glyph.y * 1.5f + 0.5f)) + int(glyph.radii[3]) + int(glyph.height); };
   CHECK(bottom(glyphs[0]) == bottom(glyphs[1]));
   CHECK(bottom(glyphs[2]) == bottom(glyphs[1]));
   // Different sizes: the anchors really did move by different fractions.
   CHECK(glyphs[0].y != glyphs[1].y);
   // The box has no baseline and stands on it, within the half pixel its own edge is antialiased on.
-  const auto shapes = seen.of(ui::prim_kind_t::shape);
+  const auto shapes = seen.of(vui::prim_kind_t::shape);
   REQUIRE(shapes.size() == 2);
   CHECK(std::abs((shapes[0].y + 10) * 1.5f - float(bottom(glyphs[1]))) <= 0.5f);
 }
@@ -311,13 +310,13 @@ TEST_CASE("ui text: a tight label is centred on its box by its ink, not by its l
 {
   struct buttons_t
   {
-    ui::font_t font;
+    vui::font_t font;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      constexpr ui::color_t black{0, 0, 0, 1};
-      const auto button = [&](bool tight) { return ui::box_t{.size = {60, 60}, .color = {1, 0, 0, 1}, .children = {ui::text_t{.text = ".", .size = 28, .color = black, .font = font, .tight = tight}}}; };
-      return ui::row_t{.children = {button(false), button(true)}};
+      constexpr vui::color_t black{0, 0, 0, 1};
+      const auto button = [&](bool tight) { return vui::box_t{.size = {60, 60}, .color = {1, 0, 0, 1}, .children = {vui::text_t{.text = ".", .size = 28, .color = black, .font = font, .tight = tight}}}; };
+      return vui::row_t{.children = {button(false), button(true)}};
     }
   };
   snapshot_t seen;
@@ -333,9 +332,9 @@ TEST_CASE("ui text: a tight label is centred on its box by its ink, not by its l
                  {
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
                    buttons_t buttons{roboto()};
-                   ui::run_config_t config;
-                   config.on_display_list = [&seen](const ui::display_list_t &list) { seen.take(list); };
-                   auto running = ui::run(*window, buttons, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&seen](const vui::display_list_t &list) { seen.take(list); };
+                   auto running = vui::run(*window, buttons, std::move(config));
                    window->impl()->on_resize({200, 100}, {300, 150}, 1.5f);
                    (void)co_await vio::sleep(loop, 40ms);
                    window->close();
@@ -344,11 +343,11 @@ TEST_CASE("ui text: a tight label is centred on its box by its ink, not by its l
                  loop.stop();
                }(loop, seen));
   REQUIRE(seen.scale == 1.5f);
-  const auto glyphs = seen.of(ui::prim_kind_t::coverage);
+  const auto glyphs = seen.of(vui::prim_kind_t::coverage);
   REQUIRE(glyphs.size() == 2);
   // The ink's centre in pixels, as the shader places it, against the box's centre: 30 units down.
-  const auto ink_middle = [](const ui::prim_t &glyph) { return std::floor(glyph.y * 1.5f + 0.5f) + glyph.radii[3] + glyph.height / 2; };
-  const auto ink_centre = [](const ui::prim_t &glyph, float box_x) { return std::floor(glyph.x * 1.5f + 0.5f) + glyph.radii[2] + glyph.width / 2 - box_x * 1.5f; };
+  const auto ink_middle = [](const vui::prim_t &glyph) { return std::floor(glyph.y * 1.5f + 0.5f) + glyph.radii[3] + glyph.height / 2; };
+  const auto ink_centre = [](const vui::prim_t &glyph, float box_x) { return std::floor(glyph.x * 1.5f + 0.5f) + glyph.radii[2] + glyph.width / 2 - box_x * 1.5f; };
   const float box_middle = 30 * 1.5f;
   // By its line, a full stop sits far below the middle: it is on the baseline. (A "+" is low by
   // how far the font's maths axis is below the middle of its line, which depends on the font: a
@@ -361,9 +360,9 @@ TEST_CASE("ui text: a tight label is centred on its box by its ink, not by its l
 
 TEST_CASE("ui text: a full atlas is emptied and says so once")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   bool reset = false;
   std::uint64_t generation = 0;
   for (int size = 200; size < 2000 && !reset; size += 40)
@@ -381,14 +380,14 @@ TEST_CASE("ui text: a full atlas is emptied and says so once")
 
 TEST_CASE("ui text: on a grid every code point is one advance, whatever the font says")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
   const auto metrics = font.metrics(20);
   CHECK(metrics.advance > 5);
   CHECK(metrics.ascent > 10);
   CHECK(metrics.descent > 2);
 
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   // "i" is narrow in Roboto; on a grid of 10 it still steps by 10, and "\u00e9" is one cell.
   const auto laid = engine.add_text({.text = "ii\u00e9i", .size = 20, .font = font, .advance = 10}, {}, 0, 0, prims);
   CHECK(laid.size.width == 40);
@@ -408,7 +407,7 @@ TEST_CASE("vulkan: text and an icon reach the screen")
   snapshot_t two;
   run_label(one, two);
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(two.list({1, 1, 1, 1}), why);
+  auto image = vui::detail::render_offscreen_vulkan(two.list({1, 1, 1, 1}), why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -418,7 +417,7 @@ TEST_CASE("vulkan: text and an icon reach the screen")
   auto red_at = [&](int x, int y) { return int(image->rgba[(std::size_t(y) * image->extent.width + x) * 4]); };
 
   // The text: dark pixels inside its line, none to the right of it.
-  const auto glyphs = two.of(ui::prim_kind_t::coverage);
+  const auto glyphs = two.of(vui::prim_kind_t::coverage);
   REQUIRE(glyphs.size() == 6);
   const int top = int(glyphs[5].y * 2);
   int dark = 0;
@@ -445,21 +444,21 @@ namespace
 // "Hi", and a box that adds a W to it.
 struct growing_t
 {
-  ui::font_t font;
+  vui::font_t font;
   std::string text = "Hi";
-  ui::input_source_t more;
+  vui::input_source_t more;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.children = {
-                          ui::text_t{.text = text, .size = 20, .color = {0, 0, 0, 1}, .font = font},
-                          ui::box_t{.size = {20, 20}, .color = {1, 0, 0, 1}, .events = more},
-                        }};
+    return vui::column_t{.children = {
+                           vui::text_t{.text = text, .size = 20, .color = {0, 0, 0, 1}, .font = font},
+                           vui::box_t{.size = {20, 20}, .color = {1, 0, 0, 1}, .events = more},
+                         }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(more);
+    auto presses = vui::subscribe<vui::press_event_t>(more);
     while (co_await presses)
       text += "W";
   }
@@ -481,14 +480,14 @@ TEST_CASE("vulkan: a glyph added later reaches the screen through the atlas's di
                  {
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
                    growing_t growing{roboto()};
-                   ui::run_config_t config;
-                   config.on_display_list = [&frames](const ui::display_list_t &list) { frames.emplace_back().take(list); };
-                   auto running = ui::run(*window, growing, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&frames](const vui::display_list_t &list) { frames.emplace_back().take(list); };
+                   auto running = vui::run(*window, growing, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    const vui::point_t box{10, 35};
                    window->impl()->on_input(vui::pointer_move_event_t{box});
-                   window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, box});
-                   window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, box});
+                   window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, box});
+                   window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, box});
                    (void)co_await vio::sleep(loop, 40ms);
                    window->close();
                    co_await std::move(running);
@@ -497,7 +496,7 @@ TEST_CASE("vulkan: a glyph added later reaches the screen through the atlas's di
                }(loop, frames));
   REQUIRE(frames.size() >= 2);
   const auto &last = frames.back();
-  const auto glyphs = last.of(ui::prim_kind_t::coverage);
+  const auto glyphs = last.of(vui::prim_kind_t::coverage);
   REQUIRE(glyphs.size() == 3);
   // The W was added to the atlas it shares with the frames before, not to a new one: only the
   // dirty rectangle carries it to the GPU.
@@ -513,11 +512,11 @@ TEST_CASE("vulkan: a glyph added later reaches the screen through the atlas's di
   }
   CHECK(unaligned);
 
-  std::vector<ui::display_list_t> lists;
+  std::vector<vui::display_list_t> lists;
   for (const auto &frame : frames)
     lists.push_back(frame.list({1, 1, 1, 1}));
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(lists, why);
+  auto image = vui::detail::render_offscreen_vulkan(lists, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);

@@ -3,7 +3,7 @@
 A component is a struct with a `view()`. This page covers what a component is made of, how one
 shows another, and how long each lives.
 
-`#include <vui/ui/ui.h>`, namespace `vui::ui`
+`#include <vui/ui/ui.h>`, namespace `vui`
 
 ## What a component is
 
@@ -28,9 +28,9 @@ struct greeting_t
 {
   std::string name = "world";
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::text_t{.text = "hello, " + name, .size = 18};
+    return vui::text_t{.text = "hello, " + name, .size = 18};
   }
 };
 ```
@@ -47,13 +47,13 @@ side effects: the toolkit calls it when the component changed, and may call it a
 class behaviour_t
 ```
 
-A coroutine that returns `ui::behaviour_t` and takes a `ui::scope_t &`. The toolkit starts it
+A coroutine that returns `vui::behaviour_t` and takes a `vui::scope_t &`. The toolkit starts it
 when the component is mounted. It waits for events and changes members:
 
 ```cpp
-ui::behaviour_t behave(ui::scope_t &)
+vui::behaviour_t behave(vui::scope_t &)
 {
-  auto presses = ui::subscribe<ui::press_event_t>(button);
+  auto presses = vui::subscribe<vui::press_event_t>(button);
   while (co_await presses)
     ++count;
 }
@@ -68,7 +68,7 @@ local variables are destroyed as usual, so clean up with destructors.
 
 ## Mounting children
 
-### `ui::mount`
+### `vui::mount`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -84,9 +84,9 @@ struct page_t
   greeting_t greeting;
   counter_t counter;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 12, .children = {ui::mount(greeting), ui::mount(counter)}};
+    return vui::column_t{.gap = 12, .children = {vui::mount(greeting), vui::mount(counter)}};
   }
 };
 ```
@@ -158,14 +158,14 @@ member and emits from its behaviour:
 ```cpp
 struct stepper_t
 {
-  ui::event_source_t<int> stepped;       // the parent subscribes to this
-  ui::input_source_t up, down;
+  vui::event_source_t<int> stepped;       // the parent subscribes to this
+  vui::input_source_t up, down;
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(up, down);
+    auto presses = vui::subscribe<vui::press_event_t>(up, down);
     while (auto press = co_await presses)
-      ui::emit(stepped, press->source == &up ? 1 : -1, scope);
+      vui::emit(stepped, press->source == &up ? 1 : -1, scope);
   }
   // ...
 };
@@ -174,7 +174,7 @@ struct stepper_t
 The parent subscribes as it does to anything else:
 
 ```cpp
-auto steps = ui::subscribe<int>(stepper.stepped);
+auto steps = vui::subscribe<int>(stepper.stepped);
 while (auto step = co_await steps)
   value += *step;
 ```
@@ -229,11 +229,11 @@ life, so it keeps its state and its behaviours however the list around it change
 keys to invent.
 
 ```cpp
-ui::list_t<row_t> rows;
+vui::list_t<row_t> rows;
 
-ui::node_t view() const
+vui::node_t view() const
 {
-  return ui::column_t{.gap = 6, .children = rows.mount_all()};
+  return vui::column_t{.gap = 6, .children = rows.mount_all()};
 }
 ```
 
@@ -243,7 +243,7 @@ ui::node_t view() const
 | `erase`, `erase_at`, `clear` | Remove items. An item's behaviours end, and it is freed once they have stopped, a frame or so later. |
 | `move` | Move an item to another place. No view runs but the parent's. |
 | `index_of` | An item's index, or `size()` if it is not in the list. |
-| `mount`, `mount_all` | One item or every item, for a view. Use these and not `ui::mount(item)`: they keep an erased item alive until its behaviours have stopped. |
+| `mount`, `mount_all` | One item or every item, for a view. Use these and not `vui::mount(item)`: they keep an erased item alive until its behaviours have stopped. |
 
 The list also iterates: `for (auto &row : rows)`. [The list example](../examples/list.md) uses
 all of it.
@@ -306,24 +306,24 @@ accident.
 A component with two things to wait for spawns a second behaviour:
 
 ```cpp
-ui::behaviour_t behave(ui::scope_t &scope)
+vui::behaviour_t behave(vui::scope_t &scope)
 {
   scope.spawn(watch_clock(scope));
 
-  auto presses = ui::subscribe<ui::press_event_t>(button);
+  auto presses = vui::subscribe<vui::press_event_t>(button);
   while (co_await presses)
     ++count;
 }
 
-ui::behaviour_t watch_clock(ui::scope_t &scope)
+vui::behaviour_t watch_clock(vui::scope_t &scope)
 {
-  auto ticks = ui::every(scope, std::chrono::seconds(1));
+  auto ticks = vui::every(scope, std::chrono::seconds(1));
   while (co_await ticks)
     ++seconds;
 }
 ```
 
-[`ui::merge`](input.md#uimerge) is the other way: one behaviour that waits for either.
+[`vui::merge`](input.md#vuimerge) is the other way: one behaviour that waits for either.
 
 ### Jobs: `job_t` and `spawned_t`
 
@@ -336,13 +336,13 @@ template <typename T>
 class spawned_t
 ```
 
-A job is a behaviour with a result. Write it as a coroutine that returns `ui::job_t<T>`. `spawn`
+A job is a behaviour with a result. Write it as a coroutine that returns `vui::job_t<T>`. `spawn`
 returns a `spawned_t<T>`, and awaiting that yields `std::optional<T>`: the result, or
 `std::nullopt` if the scope was cancelled first.
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-static ui::job_t<int> crunch(ui::scope_t &scope, row_t &row)
+static vui::job_t<int> crunch(vui::scope_t &scope, row_t &row)
 {
   int total = 0;
   for (int step = 1; step <= 3; ++step)
@@ -368,7 +368,7 @@ without unmounting anything. It is cancelled with its parent, or on its own by `
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-ui::scope_t sub(scope);
+vui::scope_t sub(scope);
 auto result = sub.spawn(crunch(sub, *this));
 auto value = co_await result;
 co_await sub.join();
@@ -379,7 +379,7 @@ Always `co_await sub.join()` before the child scope goes out of scope. What runs
 
 ## Rebuilding from outside
 
-### `ui::invalidate`
+### `vui::invalidate`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp

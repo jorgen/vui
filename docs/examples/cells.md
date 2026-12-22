@@ -33,13 +33,13 @@ of pixels at the window's scale. Cells sized this way meet edge to edge with no 
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-std::shared_ptr<const ui::paint_t> paint(const grid_t &grid, const ui::font_t &font, const ui::font_t::cell_metrics_t &cell)
+std::shared_ptr<const vui::paint_t> paint(const grid_t &grid, const vui::font_t &font, const vui::font_t::cell_metrics_t &cell)
 {
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   paint->reserve(grid.cells.size() * 2);
   std::uint16_t faces[4];
   for (int i = 0; i < 4; ++i)
-    faces[i] = paint->font(font.styled(ui::font_style_t(i)), font_size);
+    faces[i] = paint->font(font.styled(vui::font_style_t(i)), font_size);
 ```
 
 A `paint_t` is a list of things to draw. The function first registers the four faces of the
@@ -66,9 +66,9 @@ Backgrounds go first so that a glyph's tail is never covered by the row below.
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-ui::node_t view() const
+vui::node_t view() const
 {
-  auto cursor = std::make_shared<ui::paint_t>();
+  auto cursor = std::make_shared<vui::paint_t>();
   if (cursor_on)
     cursor->rect(cell.width * 21, cell.height * 17, cell.width, cell.height, {0.85f, 0.86f, 0.88f, 0.85f});
 ```
@@ -81,26 +81,26 @@ second, and each blink rebuilds only that.
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-.children = {ui::box_t{.color = {0, 0, 0, 0}, .children = {ui::canvas_t{size, cells}, ui::canvas_t{size, cursor}}}}},
+.children = {vui::box_t{.color = {0, 0, 0, 0}, .children = {vui::canvas_t{size, cells}, vui::canvas_t{size, cursor}}}}},
 ```
 
 ## Raw input
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-ui::input_source_t input{ui::raw_input};
+vui::input_source_t input{vui::raw_input};
 ```
 
 A terminal wants every key, Tab included, and every mouse button. An input source made with
-`ui::raw_input` gets them:
+`vui::raw_input` gets them:
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-auto blink = ui::every(scope, 530ms);
-auto keys = ui::subscribe<ui::typing_event_t>(input);
-auto mice = ui::subscribe<ui::mouse_event_t>(input);
-auto wheels = ui::subscribe<ui::wheel_event_t>(input);
-auto events = ui::merge(scope, blink, keys, mice, wheels);
+auto blink = vui::every(scope, 530ms);
+auto keys = vui::subscribe<vui::typing_event_t>(input);
+auto mice = vui::subscribe<vui::mouse_event_t>(input);
+auto wheels = vui::subscribe<vui::wheel_event_t>(input);
+auto events = vui::merge(scope, blink, keys, mice, wheels);
 ```
 
 The example prints each event on its status line.

@@ -46,7 +46,7 @@ changed, the tile's view does not run.
 
 <!-- from: examples/ui_chips.cpp -->
 ```cpp
-placed.push_back(ui::at_t{.x = (tile.origin_x - hang_x) * zoom, .y = (tile.origin_y - hang_y) * zoom, .children = {ui::mount(tile, props).lazy(tile_t::box(level)).scaled(zoom / level)}});
+placed.push_back(vui::at_t{.x = (tile.origin_x - hang_x) * zoom, .y = (tile.origin_y - hang_y) * zoom, .children = {vui::mount(tile, props).lazy(tile_t::box(level)).scaled(zoom / level)}});
 ```
 
 This one line carries the design.
@@ -87,7 +87,7 @@ then pins and a die, then a label, then small print.
 <!-- from: examples/ui_chips.cpp -->
 ```cpp
 if (z >= 2.5f)
-  die.children.push_back(ui::text_t{.text = shown(chip), .size = 1.35f * z, .color = ink});
+  die.children.push_back(vui::text_t{.text = shown(chip), .size = 1.35f * z, .color = ink});
 ```
 
 This is why text disappears as you zoom out. The view decides, by an ordinary `if`.

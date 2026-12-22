@@ -20,7 +20,7 @@ Copyright (c) 2026 Jørgen Lind
   THE SOFTWARE.
 */
 
-// G81: the file dialog the toolkit draws, and ui::file_dialog falling back to it.
+// G81: the file dialog the toolkit draws, and vui::file_dialog falling back to it.
 
 #include <doctest/doctest.h>
 
@@ -42,7 +42,6 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 namespace fs = std::filesystem;
 
 namespace
@@ -90,17 +89,17 @@ struct tree_t
 struct picker_root_t
 {
   vui::file_dialog_t options;
-  ui::file_picker_t picker;
+  vui::file_picker_t picker;
   std::optional<std::vector<std::string>> answer;
   int answers = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.color = {0, 0, 0, 0}, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(picker, options)}};
+    return vui::box_t{.color = {0, 0, 0, 0}, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(picker, options)}};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto chosen = ui::subscribe<ui::file_chosen_event_t>(picker.chosen);
+    auto chosen = vui::subscribe<vui::file_chosen_event_t>(picker.chosen);
     while (auto event = co_await chosen)
     {
       answer = event->paths;
@@ -111,8 +110,8 @@ struct picker_root_t
 
 struct seen_t
 {
-  ui::rect_t rect;
-  const ui::input_source_t *source = nullptr;
+  vui::rect_t rect;
+  const vui::input_source_t *source = nullptr;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &, const std::vector<seen_t> &)>;
@@ -129,13 +128,13 @@ void drive(picker_root_t &root, act_t act)
     REQUIRE(display.has_value());
     {
       auto window = vui::window_t::create(*display, {.size = {640, 420}});
-      ui::run_config_t config;
-      config.on_layout = [&seen](std::span<const ui::draw_item_t> items) {
+      vui::run_config_t config;
+      config.on_layout = [&seen](std::span<const vui::draw_item_t> items) {
         seen.clear();
         for (const auto &item : items)
           seen.push_back({item.rect, item.box->events.source});
       };
-      auto running = ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 60ms);
       co_await act(loop, *window, seen);
       window->close();
@@ -150,7 +149,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
   (void)co_await vio::sleep(loop, 40ms);
 }
 
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
+vui::rect_t rect_of(const std::vector<seen_t> &seen, const vui::input_source_t *source)
 {
   for (const auto &s : seen)
   {
@@ -160,13 +159,13 @@ ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *so
   return {};
 }
 
-vui::point_t centre(const ui::rect_t &r)
+vui::point_t centre(const vui::rect_t &r)
 {
   return {r.x + r.width / 2.0, r.y + r.height / 2.0};
 }
 
 // The middle of row `row` of the picker's list.
-vui::point_t row_point(const std::vector<seen_t> &seen, const ui::file_picker_t &picker, int row)
+vui::point_t row_point(const std::vector<seen_t> &seen, const vui::file_picker_t &picker, int row)
 {
   const auto list = rect_of(seen, &picker.list());
   return {list.x + 40.0, list.y + 1.0 + row * row_height + row_height / 2.0};
@@ -175,8 +174,8 @@ vui::point_t row_point(const std::vector<seen_t> &seen, const ui::file_picker_t 
 void click(vui::window_t &window, vui::point_t at, vui::modifier_t modifiers = vui::modifier_t::none)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at, modifiers});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at, modifiers});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at, modifiers});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at, modifiers});
 }
 
 void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::modifier_t::none)
@@ -185,7 +184,7 @@ void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::m
   window.impl()->on_input(vui::key_event_t{k, 0, modifiers, false});
 }
 
-std::vector<std::string> names(const ui::file_picker_t &picker)
+std::vector<std::string> names(const vui::file_picker_t &picker)
 {
   std::vector<std::string> out;
   for (const auto &entry : picker.entries())
@@ -322,7 +321,7 @@ TEST_CASE("ui file picker: a folder dialog lists only folders and answers with t
   });
 }
 
-TEST_CASE("ui::file_dialog draws its own where the window system has none, and closing the parent cancels it")
+TEST_CASE("vui::file_dialog draws its own where the window system has none, and closing the parent cancels it")
 {
   vio::event_loop_t loop;
   std::optional<std::expected<std::vector<std::string>, vio::error_t>> answer;
@@ -336,7 +335,7 @@ TEST_CASE("ui::file_dialog draws its own where the window system has none, and c
     {
       auto parent = vui::window_t::create(*display);
       REQUIRE(parent.has_value());
-      auto asking = ui::file_dialog(*parent, {.mode = vui::file_dialog_mode_t::open});
+      auto asking = vui::file_dialog(*parent, {.mode = vui::file_dialog_mode_t::open});
       (void)co_await vio::sleep(loop, 60ms);
       windows_while_open = display->impl()->windows;
       parent->close();

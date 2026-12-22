@@ -216,7 +216,7 @@ void window_impl_t::on_input(const window_event_t &event)
   else if (const auto *button = std::get_if<pointer_button_event_t>(&event))
   {
     pointer = button->position;
-    if (button->button == button_t::left)
+    if (button->button == pointer_button_t::left)
       left_held = button->pressed;
   }
   else if (const auto *focus = std::get_if<focus_event_t>(&event); focus && focus->focused)
@@ -513,7 +513,7 @@ bool display_impl_t::local_drag_input(window_impl_t &window, const window_event_
   }
   // A left press while the drag is on means its release never came (the pointer was taken from
   // the window it was held on): the drag is over, and the press is what it would have been.
-  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == button_t::left && button->pressed)
+  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == pointer_button_t::left && button->pressed)
   {
     local_drag_ended(false);
     return false;
@@ -525,7 +525,7 @@ bool display_impl_t::local_drag_input(window_impl_t &window, const window_event_
     local_drag_moved(move->position, move->modifiers);
     return true;
   }
-  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == button_t::left && !button->pressed)
+  if (const auto *button = std::get_if<pointer_button_event_t>(&event); button && button->button == pointer_button_t::left && !button->pressed)
   {
     _local_drag->modifiers = button->modifiers;
     // The end of the drag first, then the release it came with, as a drag the window system

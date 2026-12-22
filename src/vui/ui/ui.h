@@ -58,10 +58,7 @@ namespace vui
 {
 // vui/context.h. Only run_config_t::gl_context names it here.
 class gl_context_t;
-} // namespace vui
 
-namespace vui::ui
-{
 class scope_t;
 class input_source_t;
 class behaviour_t;
@@ -187,7 +184,7 @@ struct drag_event_t
   point_t position;
   modifier_t modifiers = modifier_t::none;
   int clicks = 1;
-  // On the `end` of a press that ui::start_drag turned into a drag and drop: what the target did
+  // On the `end` of a press that vui::start_drag turned into a drag and drop: what the target did
   // with it, one action, `none` when nothing took it. A `move` of files the target has done; a
   // `move` of text is the source's to finish by deleting what it dragged (G91).
   drop_action_t dropped = drop_action_t::none;
@@ -229,7 +226,7 @@ struct bounds_event_t
 };
 
 // What a text input reads: keys and typed text in one queue, in the order they came. A key and the
-// text it typed are separate events, and ui::merge over a key subscription and a text one takes
+// text it typed are separate events, and vui::merge over a key subscription and a text one takes
 // turns between them rather than keeping that order, so a text input subscribes to this (G50).
 struct typing_event_t
 {
@@ -264,10 +261,10 @@ struct navigate_event_t
 // to mouse events on, and that input source then has the pointer: the button's release goes to it
 // wherever the pointer is, and so does every move while a button it took is down. With no button
 // down, a move goes to the subscriber under the pointer. `held` is the buttons down after the
-// event, a bit per button_t (`1 << int(button_t::middle)`); on a move `button` is the first of
-// them, or `other` when none is. This comes besides what the buttons do otherwise -- a left press
-// still presses, drags and focuses, a right press still opens a context menu -- so an input source
-// takes what it wants. Positions are window layout units.
+// event, a bit per pointer_button_t (`1 << int(pointer_button_t::middle)`); on a move `button` is
+// the first of them, or `other` when none is. This comes besides what the buttons do otherwise -- a
+// left press still presses, drags and focuses, a right press still opens a context menu -- so an
+// input source takes what it wants. Positions are window layout units.
 enum class mouse_phase_t : std::uint8_t
 {
   press,
@@ -279,34 +276,10 @@ struct mouse_event_t
 {
   const input_source_t *source = nullptr;
   mouse_phase_t phase = mouse_phase_t::press;
-  button_t button = button_t::left;
+  pointer_button_t button = pointer_button_t::left;
   point_t position;
   modifier_t modifiers = modifier_t::none;
   std::uint8_t held = 0;
-};
-
-// Something dragged over an input source (G70): files from another program, or what ui::start_drag
-// began in this window. It goes to the topmost input source under the pointer that something
-// subscribes to drops on: `enter` when the drag comes onto it, `over` as it moves there, and then
-// `leave`, or `drop` when it is let go there and the input source has accepted it. The input source
-// answers with accept_drop(), which holds until the next `enter`; `none` refuses. Positions are
-// window layout units.
-struct drop_event_t
-{
-  const input_source_t *source = nullptr;
-  drop_phase_t phase = drop_phase_t::enter;
-  point_t position;
-  modifier_t modifiers = modifier_t::none;
-  // What the dragging side allows.
-  drop_action_t allowed = drop_action_t::none;
-  // What is dragged; where the window system shows it only on the drop, empty until then.
-  std::shared_ptr<const drag_data_t> data;
-  // The drag began in this window.
-  bool from_here = false;
-  // On `drop`: the one action it does, which the dragging side is told (G95). It comes from the
-  // answer given before the drop, so it is the action to do even where the input source would now
-  // answer otherwise -- a key let go with the button, say. `none` on the other phases.
-  drop_action_t action = drop_action_t::none;
 };
 
 namespace detail
@@ -331,7 +304,7 @@ public:
   std::vector<source_t<E> *> sources;
   std::deque<E> queue;
   waiter_list_t waiters;
-  // A merge waiting on this queue among others (ui::merge). It is woken, at most once, by an event
+  // A merge waiting on this queue among others (vui::merge). It is woken, at most once, by an event
   // that no direct awaiter took, and takes the event from the queue itself.
   waiter_t *watcher = nullptr;
 };
@@ -342,7 +315,7 @@ class source_t
 public:
   source_t() = default;
   // A source is identity, and identity cannot be copied. Moving one is allowed only while nothing
-  // subscribes to it -- a component is moved into ui::run before any behaviour has started -- and
+  // subscribes to it -- a component is moved into vui::run before any behaviour has started -- and
   // the result is a fresh source.
   source_t(const source_t &) = delete;
   source_t &operator=(const source_t &) = delete;
@@ -471,22 +444,22 @@ private:
 };
 } // namespace detail
 
-// `ui::input_source_t button{ui::focusable}`: one that takes keyboard focus.
+// `vui::input_source_t button{vui::focusable}`: one that takes keyboard focus.
 struct focusable_t
 {
 };
 inline constexpr focusable_t focusable{};
 
-// `ui::input_source_t field{ui::text_input}`: a focusable one that takes typed text, to which Space
-// is text rather than a press.
+// `vui::input_source_t field{vui::text_input}`: a focusable one that takes typed text, to which
+// Space is text rather than a press.
 struct text_input_t
 {
 };
 inline constexpr text_input_t text_input{};
 
-// `ui::input_source_t terminal{ui::raw_input}`: a text input that keeps every key (G78). Tab and
+// `vui::input_source_t terminal{vui::raw_input}`: a text input that keeps every key (G78). Tab and
 // Shift+Tab reach it and do not move focus, so the keyboard cannot take focus away from it; only a
-// press elsewhere or ui::request_focus can.
+// press elsewhere or vui::request_focus can.
 struct raw_input_t
 {
 };
@@ -498,7 +471,7 @@ inline constexpr raw_input_t raw_input{};
 //
 // A focusable one also takes keyboard focus (G46): a press on it, or Tab and Shift+Tab through the
 // focusable boxes in the order they are drawn. The focused one is sent every key, as a source of
-// key_event_t -- `ui::subscribe<key_event_t>(field)` -- and Space presses it, so whatever a press
+// key_event_t -- `vui::subscribe<key_event_t>(field)` -- and Space presses it, so whatever a press
 // does the keyboard does too. A text input is also sent keys and the window's typed text together,
 // in order, as typing_event_t (G50); a raw input keeps Tab as well (G78).
 class input_source_t : public detail::source_t<press_event_t>,
@@ -741,8 +714,8 @@ template <typename E, typename Range>
 }
 
 // A component's own events, for data flowing up: a member the parent subscribes to,
-// `ui::subscribe<toggle_event_t>(remember.changed)`, and the component's behaviour emits on with
-// ui::emit. Identity is its address, as for an input source.
+// `vui::subscribe<toggle_event_t>(remember.changed)`, and the component's behaviour emits on with
+// vui::emit. Identity is its address, as for an input source.
 template <typename E>
 using event_source_t = detail::source_t<E>;
 
@@ -1290,7 +1263,7 @@ struct canvas_t
   std::shared_ptr<const paint_t> paint;
 };
 
-// Empty space that grows: `row_t{.children = {label, ui::spacer_t{}, button}}` puts the button at
+// Empty space that grows: `row_t{.children = {label, vui::spacer_t{}, button}}` puts the button at
 // the far end of a row that was given more room than it needs.
 struct spacer_t
 {
@@ -1361,7 +1334,7 @@ struct dock_t
 {
   // On the panel's tab, and the title of the window it floats in.
   std::string title;
-  // `ui::mount(log).dockable({.title = "Log", .style = {.tab_shown = blue, .line_width = 2}})`
+  // `vui::mount(log).dockable({.title = "Log", .style = {.tab_shown = blue, .line_width = 2}})`
   dock_style_t style;
   // Not a panel but somewhere to dock them (mount_t::dock_space): the child stays where it is
   // mounted, with no tab, and gives the panels dropped on its sides room beside it.
@@ -1378,7 +1351,7 @@ struct mount_t
   behaviour_t (*behave)(void *component, scope_t &scope) = nullptr;
   // Shares ownership of a list_t item, so an erased item lives until its behaviours have ended.
   std::shared_ptr<void> keep;
-  // Props (ui::mount(child, props)): compared with the child's own each frame and, when unequal,
+  // Props (vui::mount(child, props)): compared with the child's own each frame and, when unequal,
   // copied into it, which rebuilds it.
   std::shared_ptr<const void> props;
   bool (*props_equal)(const void *component, const void *props) = nullptr;
@@ -1408,22 +1381,22 @@ struct mount_t
   // layout cannot ask it for a size, so this is its size, in the child's own units, whatever its
   // view puts in it. What it draws up to 64 units outside that is still seen in time.
   std::optional<extent_t> lazy_size;
-  // For a lazy child that has an `in_view` member (ui::has_in_view): how the runtime sets it.
+  // For a lazy child that has an `in_view` member (vui::has_in_view): how the runtime sets it.
   void (*set_in_view)(void *component, const rect_t &part) = nullptr;
 
-  // `ui::mount(page).lazy({800, 1100})`
+  // `vui::mount(page).lazy({800, 1100})`
   [[nodiscard]] mount_t lazy(extent_t size) &&
   {
     lazy_size = size;
     return std::move(*this);
   }
-  // `ui::mount(inspector).dockable({.title = "Inspector"})`
+  // `vui::mount(inspector).dockable({.title = "Inspector"})`
   [[nodiscard]] mount_t dockable(dock_t settings = {}) &&
   {
     dock = std::make_shared<const dock_t>(std::move(settings));
     return std::move(*this);
   }
-  // `ui::mount(document).dock_space()`: the child is what panels are docked around, as a document
+  // `vui::mount(document).dock_space()`: the child is what panels are docked around, as a document
   // is in an editor (G111). It stays where it is mounted and has no tab. A panel dragged over it
   // is shown a square for each of its sides, and one dropped there stands on that side of it, as
   // large as the panel was, with a divider to drag; the child has what is left, and what a
@@ -1436,13 +1409,13 @@ struct mount_t
     dock = std::make_shared<const dock_t>(std::move(settings));
     return std::move(*this);
   }
-  // `ui::mount(child).scaled(2)`
+  // `vui::mount(child).scaled(2)`
   [[nodiscard]] mount_t scaled(float factor) &&
   {
     scale = factor;
     return std::move(*this);
   }
-  // `ui::mount(menu).on_top(close)`
+  // `vui::mount(menu).on_top(close)`
   [[nodiscard]] mount_t on_top(const input_source_t *dismiss_ = nullptr) &&
   {
     popup = true;
@@ -1731,7 +1704,7 @@ private:
 template <typename T>
 class spawned_t;
 
-// A behaviour with a result: `ui::job_t<int> fetch(ui::scope_t &scope)`. Spawned like any other,
+// A behaviour with a result: `vui::job_t<int> fetch(vui::scope_t &scope)`. Spawned like any other,
 // it gives back a spawned_t<T> to await the result with.
 template <typename T>
 class job_t
@@ -1992,7 +1965,7 @@ concept has_behaviour = requires(C &c, scope_t &scope) {
   { c.behave(scope) } -> std::same_as<behaviour_t>;
 };
 
-// A component that makes only the part of itself that is in view (G112): a `ui::rect_t in_view`
+// A component that makes only the part of itself that is in view (G112): a `vui::rect_t in_view`
 // member its view reads, for a child mounted lazy. Before its view runs the runtime sets it to a
 // part of the child, in the child's own units: what is in view and half a view's worth around
 // it. The view runs again when what is in view is no longer inside what it was last told, so
@@ -2071,7 +2044,7 @@ inline bool start_drag(scope_t &scope, std::vector<std::string> paths, drop_acti
   return start_drag(scope, drag_data_t{std::move(paths), {}}, allowed);
 }
 
-// Where a dockable child is (G111): ui::docked.
+// Where a dockable child is (G111): vui::docked.
 enum class docked_t : std::uint8_t
 {
   // Not a panel: not mounted, or not mounted with mount_t::dockable.
@@ -2092,7 +2065,7 @@ void redock(runtime_t &runtime, void *component, node_t (*view)(const void *));
 } // namespace detail
 
 // Where a child mounted with dockable() is now, asked from a behaviour of the program's: any
-// component's scope will do, the panels of one ui::run are known to all of it.
+// component's scope will do, the panels of one vui::run are known to all of it.
 template <component C>
 [[nodiscard]] docked_t docked(scope_t &scope, const C &child) noexcept
 {
@@ -2280,11 +2253,11 @@ public:
     return const_iterator(_items.end());
   }
 
-  // An item in a view. Use this rather than ui::mount(item): it shares the item's ownership, so an
+  // An item in a view. Use this rather than vui::mount(item): it shares the item's ownership, so an
   // item erased while its behaviours still run is not freed under them.
   [[nodiscard]] mount_t mount(std::size_t index) const
   {
-    auto node = ui::mount(*_items[index]);
+    auto node = vui::mount(*_items[index]);
     node.keep = _items[index];
     return node;
   }
@@ -2292,7 +2265,7 @@ public:
     requires has_props<T>
   [[nodiscard]] mount_t mount(std::size_t index, P &&props) const
   {
-    auto node = ui::mount(*_items[index], typename T::props_t(std::forward<P>(props)));
+    auto node = vui::mount(*_items[index], typename T::props_t(std::forward<P>(props)));
     node.keep = _items[index];
     return node;
   }
@@ -2434,13 +2407,13 @@ template <typename... Es>
   return merged_t<Es...>(scope, subscriptions...);
 }
 
-// One tick of ui::every: how many periods have passed.
+// One tick of vui::every: how many periods have passed.
 struct tick_t
 {
   std::uint64_t count = 0;
 };
 
-// One line of ui::lines, without its line ending. The last event of a stream has `closed` set and
+// One line of vui::lines, without its line ending. The last event of a stream has `closed` set and
 // carries whatever followed the last line ending, which may be nothing.
 struct line_t
 {
@@ -2781,7 +2754,7 @@ struct run_config_t
   // cull tests off, the viewport the window's, and its own program, vertex array, buffers and
   // textures bound. So the program sets its own state each time it draws, as on a lent Direct3D 11
   // device, and makes the context current first if it has another. The context stays where it is,
-  // and lives until the task ui::run returned has finished.
+  // and lives until the task vui::run returned has finished.
   gl_context_t *gl_context = nullptr;
   // Commands per chunk before a subtree holds its own (G29). Tests lower it.
   std::size_t chunk_threshold = 128;
@@ -2797,7 +2770,7 @@ struct run_config_t
   // renderer that keeps chunks the prims are in display_list_t::chunks (G114): run_prims() finds a
   // run's either way.
   std::function<void(const display_list_t &)> on_display_list;
-  // Drags begun with ui::start_drag go to the window system where it can take them (G72). Off, the
+  // Drags begun with vui::start_drag go to the window system where it can take them (G72). Off, the
   // runtime carries them inside the window: for a test that drives the window through its input
   // queue, where the system's drag would follow the real pointer and drop wherever it is.
   bool system_drag = true;
@@ -2837,4 +2810,4 @@ template <component C>
 {
   return detail::run_owned<std::remove_cvref_t<C>>(window, std::move(root), std::move(config));
 }
-} // namespace vui::ui
+} // namespace vui

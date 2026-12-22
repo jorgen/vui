@@ -11,7 +11,7 @@ namespace
 // A frame is always stepped from inside a test, on its thread, so a fault fails that test.
 const bool walk_checked = []
 {
-  vui::ui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
+  vui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
   return true;
 }();
 } // namespace

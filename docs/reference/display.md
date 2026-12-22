@@ -86,7 +86,7 @@ struct display_config_t
 | --- | --- |
 | `backend` | Force a window system: `"x11"`, `"wayland"` or `"null"`. Empty picks the platform's own. The environment variable `VUI_BACKEND` does the same for a program that left this empty. |
 | `frame_interval_ns` | The time between frames. 0 lets vui choose: the display's refresh rate where it can find it. |
-| `input_queue_limit` | How many events one subscription may hold before it drops new ones. See [`subscription_t::dropped`](window.md#subscription_t). |
+| `input_queue_limit` | How many events one subscription may hold before it drops new ones. See [`window_subscription_t::dropped`](window.md#window_subscription_t). |
 
 The `"null"` backend opens no window. Views, layout, input and behaviours all run without one,
 which is how vui's own tests run.

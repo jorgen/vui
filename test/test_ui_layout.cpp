@@ -40,23 +40,22 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
 
 // What the last frame laid out: the hit-test rects and the prims in window coordinates.
 struct capture_t
 {
-  std::vector<ui::rect_t> rects;
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::rect_t> rects;
+  std::vector<vui::prim_t> prims;
 
-  [[nodiscard]] std::vector<ui::prim_t> of(ui::prim_kind_t kind) const
+  [[nodiscard]] std::vector<vui::prim_t> of(vui::prim_kind_t kind) const
   {
-    std::vector<ui::prim_t> out;
+    std::vector<vui::prim_t> out;
     for (const auto &prim : prims)
     {
       if (prim.kind == kind)
@@ -82,14 +81,14 @@ void capture(C &root, capture_t &out, std::optional<vui::point_t> press = std::n
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {300, 200}});
-                   ui::run_config_t config;
-                   config.on_layout = [&out](std::span<const ui::draw_item_t> items)
+                   vui::run_config_t config;
+                   config.on_layout = [&out](std::span<const vui::draw_item_t> items)
                    {
                      out.rects.clear();
                      for (const auto &item : items)
                        out.rects.push_back(item.rect);
                    };
-                   config.on_display_list = [&out](const ui::display_list_t &list)
+                   config.on_display_list = [&out](const vui::display_list_t &list)
                    {
                      out.prims.clear();
                      for (const auto &run : list.runs)
@@ -98,13 +97,13 @@ void capture(C &root, capture_t &out, std::optional<vui::point_t> press = std::n
                          out.prims.push_back(list.prims[i]);
                      }
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    if (press)
                    {
                      window->impl()->on_input(vui::pointer_move_event_t{*press});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, *press});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, *press});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, *press});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, *press});
                      (void)co_await vio::sleep(loop, 40ms);
                    }
                    window->close();
@@ -114,7 +113,7 @@ void capture(C &root, capture_t &out, std::optional<vui::point_t> press = std::n
                }(loop, root, out, press));
 }
 
-std::array<int, 4> pixel(const ui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -135,28 +134,29 @@ TEST_CASE("ui layout: a box holds its children inside its padding, aligned, and 
 {
   struct boxes_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {
-                            // Smaller than its child and its padding: it grows, and the child sits at the padding.
-                            ui::box_t{.size = {10, 10}, .color = red, .padding = {8, 4}, .children = {ui::box_t{.size = {30, 12}, .color = green}}},
-                            // Larger: the child is centred, which is the default.
-                            ui::box_t{.size = {100, 40}, .color = red, .children = {ui::box_t{.size = {30, 12}, .color = green}}},
-                            // Start across, end down, inside the padding.
-                            ui::box_t{.size = {100, 40}, .color = red, .padding = {2, 3, 4, 5}, .align_x = ui::align_t::start, .align_y = ui::align_t::end, .children = {ui::box_t{.size = {30, 12}, .color = green}}},
-                          }};
+      return vui::column_t{.children = {
+                             // Smaller than its child and its padding: it grows, and the child sits
+                             // at the padding.
+                             vui::box_t{.size = {10, 10}, .color = red, .padding = {8, 4}, .children = {vui::box_t{.size = {30, 12}, .color = green}}},
+                             // Larger: the child is centred, which is the default.
+                             vui::box_t{.size = {100, 40}, .color = red, .children = {vui::box_t{.size = {30, 12}, .color = green}}},
+                             // Start across, end down, inside the padding.
+                             vui::box_t{.size = {100, 40}, .color = red, .padding = {2, 3, 4, 5}, .align_x = vui::align_t::start, .align_y = vui::align_t::end, .children = {vui::box_t{.size = {30, 12}, .color = green}}},
+                           }};
     }
   } root;
   capture_t seen;
   capture(root, seen);
   REQUIRE(seen.rects.size() == 6);
   // The box first, its child after it: painter's order, and the child is what a press finds.
-  CHECK(seen.rects[0] == ui::rect_t{0, 0, 46, 20});
-  CHECK(seen.rects[1] == ui::rect_t{8, 4, 30, 12});
-  CHECK(seen.rects[2] == ui::rect_t{0, 20, 100, 40});
-  CHECK(seen.rects[3] == ui::rect_t{35, 20 + 14, 30, 12});
-  CHECK(seen.rects[4] == ui::rect_t{0, 60, 100, 40});
-  CHECK(seen.rects[5] == ui::rect_t{2, 60 + 40 - 5 - 12, 30, 12});
+  CHECK(seen.rects[0] == vui::rect_t{0, 0, 46, 20});
+  CHECK(seen.rects[1] == vui::rect_t{8, 4, 30, 12});
+  CHECK(seen.rects[2] == vui::rect_t{0, 20, 100, 40});
+  CHECK(seen.rects[3] == vui::rect_t{35, 20 + 14, 30, 12});
+  CHECK(seen.rects[4] == vui::rect_t{0, 60, 100, 40});
+  CHECK(seen.rects[5] == vui::rect_t{2, 60 + 40 - 5 - 12, 30, 12});
   // The prim is drawn at the size the box grew to.
   REQUIRE(seen.prims.size() == 6);
   CHECK(seen.prims[0].width == 46);
@@ -167,31 +167,31 @@ TEST_CASE("ui layout: rows and columns place their children across, inside their
 {
   struct lines_t
   {
-    ui::align_t align;
+    vui::align_t align;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{
+      return vui::column_t{
         .gap = 10,
         .children = {
-          ui::row_t{.gap = 2, .align = align, .padding = {1, 2, 3, 4}, .children = {ui::box_t{.size = {10, 10}, .color = red}, ui::box_t{.size = {10, 30}, .color = green}, ui::box_t{.size = {10, 20}, .color = blue}}},
-          ui::column_t{.align = align, .children = {ui::box_t{.size = {10, 5}, .color = red}, ui::box_t{.size = {30, 5}, .color = green}}},
+          vui::row_t{.gap = 2, .align = align, .padding = {1, 2, 3, 4}, .children = {vui::box_t{.size = {10, 10}, .color = red}, vui::box_t{.size = {10, 30}, .color = green}, vui::box_t{.size = {10, 20}, .color = blue}}},
+          vui::column_t{.align = align, .children = {vui::box_t{.size = {10, 5}, .color = red}, vui::box_t{.size = {30, 5}, .color = green}}},
         }};
     }
   };
 
   // The row is 1 + 10 + 2 + 10 + 2 + 10 + 3 wide and 2 + 30 + 4 tall; the column starts 10 below.
-  lines_t centred{ui::align_t::center};
+  lines_t centred{vui::align_t::center};
   capture_t seen;
   capture(centred, seen);
   REQUIRE(seen.rects.size() == 5);
-  CHECK(seen.rects[0] == ui::rect_t{1, 2 + 10, 10, 10});
-  CHECK(seen.rects[1] == ui::rect_t{13, 2, 10, 30});
-  CHECK(seen.rects[2] == ui::rect_t{25, 2 + 5, 10, 20});
-  CHECK(seen.rects[3] == ui::rect_t{10, 46, 10, 5});
-  CHECK(seen.rects[4] == ui::rect_t{0, 51, 30, 5});
+  CHECK(seen.rects[0] == vui::rect_t{1, 2 + 10, 10, 10});
+  CHECK(seen.rects[1] == vui::rect_t{13, 2, 10, 30});
+  CHECK(seen.rects[2] == vui::rect_t{25, 2 + 5, 10, 20});
+  CHECK(seen.rects[3] == vui::rect_t{10, 46, 10, 5});
+  CHECK(seen.rects[4] == vui::rect_t{0, 51, 30, 5});
 
-  lines_t ended{ui::align_t::end};
+  lines_t ended{vui::align_t::end};
   capture(ended, seen);
   REQUIRE(seen.rects.size() == 5);
   CHECK(seen.rects[0].y == 2 + 20);
@@ -205,34 +205,34 @@ TEST_CASE("ui layout: a grid splits its width into equal cells, and a short last
 {
   struct grid_view_t
   {
-    ui::align_t align;
+    vui::align_t align;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::grid_t{.columns = 3,
-                        .gap_x = 2,
-                        .gap_y = 4,
-                        .align = align,
-                        .children = {ui::box_t{.size = {10, 10}, .color = red}, ui::box_t{.size = {10, 10}, .color = green}, ui::box_t{.size = {10, 10}, .color = blue}, ui::box_t{.size = {10, 20}, .color = red}}};
+      return vui::grid_t{.columns = 3,
+                         .gap_x = 2,
+                         .gap_y = 4,
+                         .align = align,
+                         .children = {vui::box_t{.size = {10, 10}, .color = red}, vui::box_t{.size = {10, 10}, .color = green}, vui::box_t{.size = {10, 10}, .color = blue}, vui::box_t{.size = {10, 20}, .color = red}}};
     }
   };
 
   // The root is given the 300 wide window: (300 - 2 * 2) / 3 = 98 wide cells. The second row is as
   // tall as its one child.
-  grid_view_t stretched{ui::align_t::stretch};
+  grid_view_t stretched{vui::align_t::stretch};
   capture_t seen;
   capture(stretched, seen);
   REQUIRE(seen.rects.size() == 4);
-  CHECK(seen.rects[0] == ui::rect_t{0, 0, 98, 10});
-  CHECK(seen.rects[1] == ui::rect_t{100, 0, 98, 10});
-  CHECK(seen.rects[2] == ui::rect_t{200, 0, 98, 10});
-  CHECK(seen.rects[3] == ui::rect_t{0, 14, 98, 20});
+  CHECK(seen.rects[0] == vui::rect_t{0, 0, 98, 10});
+  CHECK(seen.rects[1] == vui::rect_t{100, 0, 98, 10});
+  CHECK(seen.rects[2] == vui::rect_t{200, 0, 98, 10});
+  CHECK(seen.rects[3] == vui::rect_t{0, 14, 98, 20});
 
-  grid_view_t centred{ui::align_t::center};
+  grid_view_t centred{vui::align_t::center};
   capture(centred, seen);
   REQUIRE(seen.rects.size() == 4);
-  CHECK(seen.rects[1] == ui::rect_t{100 + 44, 0, 10, 10});
-  CHECK(seen.rects[3] == ui::rect_t{44, 14, 10, 20});
+  CHECK(seen.rects[1] == vui::rect_t{100 + 44, 0, 10, 10});
+  CHECK(seen.rects[3] == vui::rect_t{44, 14, 10, 20});
 }
 
 TEST_CASE("ui layout: pressing what is drawn on a button presses the button")
@@ -240,17 +240,17 @@ TEST_CASE("ui layout: pressing what is drawn on a button presses the button")
   struct button_t
   {
     int count = 0;
-    ui::input_source_t press;
+    vui::input_source_t press;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // The label has no events of its own, so a press on it is the button's.
-      return ui::box_t{.size = {80, 40}, .color = red, .events = press, .children = {ui::box_t{.size = {40, 10}, .color = green}}};
+      return vui::box_t{.size = {80, 40}, .color = red, .events = press, .children = {vui::box_t{.size = {40, 10}, .color = green}}};
     }
 
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto presses = ui::subscribe<ui::press_event_t>(press);
+      auto presses = vui::subscribe<vui::press_event_t>(press);
       while (co_await presses)
         ++count;
     }
@@ -264,12 +264,12 @@ TEST_CASE("ui layout: at_t keeps a fractional offset for drawing and rounds it f
 {
   struct placed_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.children = {
-                         ui::at_t{.x = 10.25f, .y = 5.5f, .children = {ui::box_t{.size = {10, 10}, .color = red}}},
-                         ui::box_t{.size = {4, 4}, .color = green},
-                       }};
+      return vui::row_t{.children = {
+                          vui::at_t{.x = 10.25f, .y = 5.5f, .children = {vui::box_t{.size = {10, 10}, .color = red}}},
+                          vui::box_t{.size = {4, 4}, .color = green},
+                        }};
     }
   } root;
   capture_t seen;
@@ -278,7 +278,7 @@ TEST_CASE("ui layout: at_t keeps a fractional offset for drawing and rounds it f
   CHECK(seen.prims[0].x == 10.25f);
   CHECK(seen.prims[0].y == 5.5f);
   REQUIRE(seen.rects.size() == 2);
-  CHECK(seen.rects[0] == ui::rect_t{10, 6, 10, 10});
+  CHECK(seen.rects[0] == vui::rect_t{10, 6, 10, 10});
   // Its size reaches to the far edge of the child: ceil(10.25 + 10).
   CHECK(seen.rects[1].x == 21);
 }
@@ -287,31 +287,31 @@ TEST_CASE("ui plot: a polyline is its areas, then its segments, then its markers
 {
   struct plot_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::polyline_t{.size = {20, 10}, .points = {{0, 10}, {10, 0}, {5, 5}, {20, 8}}, .width = 2, .color = red, .fill = {0, 0, 1, 0.5f}, .marker = 3};
+      return vui::polyline_t{.size = {20, 10}, .points = {{0, 10}, {10, 0}, {5, 5}, {20, 8}}, .width = 2, .color = red, .fill = {0, 0, 1, 0.5f}, .marker = 3};
     }
   };
   struct page_t
   {
     plot_t plot;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.gap = 5, .padding = {0, 7, 0, 0}, .children = {ui::box_t{.size = {20, 20}, .color = green}, ui::mount(plot)}};
+      return vui::row_t{.gap = 5, .padding = {0, 7, 0, 0}, .children = {vui::box_t{.size = {20, 20}, .color = green}, vui::mount(plot)}};
     }
   } root;
   capture_t seen;
   capture(root, seen);
-  const auto areas = seen.of(ui::prim_kind_t::area);
-  const auto segments = seen.of(ui::prim_kind_t::segment);
+  const auto areas = seen.of(vui::prim_kind_t::area);
+  const auto segments = seen.of(vui::prim_kind_t::segment);
   // Three segments; the one that runs back from x = 10 to x = 5 has no area.
   REQUIRE(areas.size() == 2);
   REQUIRE(segments.size() == 3);
   REQUIRE(seen.prims.size() == 1 + 2 + 3 + 4);
   // Painter's order: the box, the areas, the segments, the markers.
-  CHECK(seen.prims[1].kind == ui::prim_kind_t::area);
-  CHECK(seen.prims[3].kind == ui::prim_kind_t::segment);
-  CHECK(seen.prims[6].kind == ui::prim_kind_t::shape);
+  CHECK(seen.prims[1].kind == vui::prim_kind_t::area);
+  CHECK(seen.prims[3].kind == vui::prim_kind_t::segment);
+  CHECK(seen.prims[6].kind == vui::prim_kind_t::shape);
 
   // Placed 25 across and 7 down, both ends moved: a mounted child's prims are moved into the chunk
   // that holds them.
@@ -336,12 +336,12 @@ TEST_CASE("vulkan: a polyline's line and fill reach the screen, and neighbouring
 {
   // A 100x100 target at scale 2: a V from (5, 10) down to (25.25, 40) and up to (45, 10), filled
   // to y = 45 in translucent blue, with a red line 2 units wide.
-  std::vector<ui::prim_t> prims;
-  const std::array<ui::vec2_t, 3> points{{{5, 10}, {25.25f, 40}, {45, 10}}};
+  std::vector<vui::prim_t> prims;
+  const std::array<vui::vec2_t, 3> points{{{5, 10}, {25.25f, 40}, {45, 10}}};
   for (std::size_t i = 1; i < points.size(); ++i)
   {
-    ui::prim_t area;
-    area.kind = ui::prim_kind_t::area;
+    vui::prim_t area;
+    area.kind = vui::prim_kind_t::area;
     area.x = points[i - 1].x;
     area.y = points[i - 1].y;
     area.radii[0] = points[i].x;
@@ -352,8 +352,8 @@ TEST_CASE("vulkan: a polyline's line and fill reach the screen, and neighbouring
   }
   for (std::size_t i = 1; i < points.size(); ++i)
   {
-    ui::prim_t segment;
-    segment.kind = ui::prim_kind_t::segment;
+    vui::prim_t segment;
+    segment.kind = vui::prim_kind_t::segment;
     segment.x = points[i - 1].x;
     segment.y = points[i - 1].y;
     segment.radii[0] = points[i].x;
@@ -362,8 +362,8 @@ TEST_CASE("vulkan: a polyline's line and fill reach the screen, and neighbouring
     segment.fill = red;
     prims.push_back(segment);
   }
-  const std::vector<ui::run_t> runs{{0, std::uint32_t(prims.size()), 0, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, std::uint32_t(prims.size()), 0, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -372,7 +372,7 @@ TEST_CASE("vulkan: a polyline's line and fill reach the screen, and neighbouring
   list.scale = 2;
 
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -409,13 +409,13 @@ TEST_CASE("vulkan: many thin areas at a fractional scale and origin cover every 
 {
   // What a scrolling plot produces: a few hundred areas a little over a pixel wide each, in a run
   // whose origin is not on a pixel, at 1.5x.
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   float x = 0.37f;
   for (int i = 0; i < 300; ++i)
   {
     const float next = x + 0.761f + 0.013f * float(i % 7);
-    ui::prim_t area;
-    area.kind = ui::prim_kind_t::area;
+    vui::prim_t area;
+    area.kind = vui::prim_kind_t::area;
     area.x = x;
     area.y = 10 + float(i % 5);
     area.radii[0] = next;
@@ -425,8 +425,8 @@ TEST_CASE("vulkan: many thin areas at a fractional scale and origin cover every 
     prims.push_back(area);
     x = next;
   }
-  const std::vector<ui::run_t> runs{{0, std::uint32_t(prims.size()), 13.3f, 7.7f}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, std::uint32_t(prims.size()), 13.3f, 7.7f}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -434,7 +434,7 @@ TEST_CASE("vulkan: many thin areas at a fractional scale and origin cover every 
   list.framebuffer = {600, 150};
   list.scale = 1.5f;
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -457,15 +457,15 @@ namespace
 // Every display list a run produced, copied with the atlas, so it can be rendered afterwards.
 struct frame_copy_t
 {
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   std::vector<std::uint8_t> atlas;
-  ui::atlas_view_t view;
+  vui::atlas_view_t view;
   vui::extent_t logical;
   vui::extent_t framebuffer;
   float scale = 1;
 
-  explicit frame_copy_t(const ui::display_list_t &list)
+  explicit frame_copy_t(const vui::display_list_t &list)
     : prims(list.prims.begin(), list.prims.end())
     , runs(list.runs.begin(), list.runs.end())
     , atlas(list.atlas.pixels.begin(), list.atlas.pixels.end())
@@ -475,9 +475,9 @@ struct frame_copy_t
     , scale(list.scale)
   {
   }
-  [[nodiscard]] ui::display_list_t list() const
+  [[nodiscard]] vui::display_list_t list() const
   {
-    ui::display_list_t out;
+    vui::display_list_t out;
     out.prims = prims;
     out.runs = runs;
     out.background = {1, 1, 1, 1};
@@ -507,15 +507,15 @@ std::vector<frame_copy_t> frames_of(C &root, std::optional<vui::point_t> poke = 
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
-                   ui::run_config_t config;
-                   config.on_display_list = [&frames](const ui::display_list_t &list) { frames.emplace_back(list); };
-                   auto running = ui::run(*window, root, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&frames](const vui::display_list_t &list) { frames.emplace_back(list); };
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    if (poke)
                    {
                      window->impl()->on_input(vui::pointer_move_event_t{*poke});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, *poke});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, *poke});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, *poke});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, *poke});
                      (void)co_await vio::sleep(loop, 40ms);
                    }
                    window->close();
@@ -532,18 +532,18 @@ TEST_CASE("vulkan: a translucent polyline is drawn once at every joint, mitred")
   // A zigzag with a sharp turn, a gentle one and a doubling-back (which falls back to round).
   struct zigzag_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::polyline_t{.size = {200, 100}, .points = {{20, 80}, {60, 20}, {100, 80}, {140, 70}, {180, 75}, {150, 75}}, .width = 12, .color = {1, 0, 0, 0.5f}};
+      return vui::polyline_t{.size = {200, 100}, .points = {{20, 80}, {60, 20}, {100, 80}, {140, 70}, {180, 75}, {150, 75}}, .width = 12, .color = {1, 0, 0, 0.5f}};
     }
   } root;
   auto frames = frames_of(root);
   REQUIRE(!frames.empty());
   const auto list = frames.back().list();
-  std::vector<ui::prim_t> segments;
+  std::vector<vui::prim_t> segments;
   for (const auto &prim : list.prims)
   {
-    if (prim.kind == ui::prim_kind_t::segment)
+    if (prim.kind == vui::prim_kind_t::segment)
       segments.push_back(prim);
   }
   // The sharp turn is mitred, and both segments carry the same plane; the doubling-back is round.
@@ -555,7 +555,7 @@ TEST_CASE("vulkan: a translucent polyline is drawn once at every joint, mitred")
   CHECK(segments[4].radii[3] == 0);
 
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -586,10 +586,10 @@ TEST_CASE("ui plot: a million points are decimated to four a pixel column, keepi
 {
   struct dense_t
   {
-    std::vector<ui::vec2_t> points;
-    ui::node_t view() const
+    std::vector<vui::vec2_t> points;
+    vui::node_t view() const
     {
-      return ui::polyline_t{.size = {200, 100}, .points = points, .width = 1, .color = {0, 0, 0, 1}};
+      return vui::polyline_t{.size = {200, 100}, .points = points, .width = 1, .color = {0, 0, 0, 1}};
     }
   } root;
   root.points.reserve(1'000'000);
@@ -607,7 +607,7 @@ TEST_CASE("ui plot: a million points are decimated to four a pixel column, keepi
   float highest = -1e9f;
   for (const auto &prim : frames.back().prims)
   {
-    if (prim.kind != ui::prim_kind_t::segment)
+    if (prim.kind != vui::prim_kind_t::segment)
       continue;
     ++segments;
     lowest = std::min({lowest, prim.y, prim.radii[1]});
@@ -623,17 +623,17 @@ namespace
 {
 struct heat_t
 {
-  std::shared_ptr<ui::heatmap_data_t> data = std::make_shared<ui::heatmap_data_t>(ui::heatmap_data_t{4, 2, {0, 0.25f, 0.5f, 1, 1, 0.5f, 0.25f, 0}, 0});
-  ui::input_source_t poke;
+  std::shared_ptr<vui::heatmap_data_t> data = std::make_shared<vui::heatmap_data_t>(vui::heatmap_data_t{4, 2, {0, 0.25f, 0.5f, 1, 1, 0.5f, 0.25f, 0}, 0});
+  vui::input_source_t poke;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.children = {ui::heatmap_t{.size = {80, 40}, .data = data}, ui::box_t{.size = {10, 10}, .color = {0, 0, 0, 1}, .events = poke}}};
+    return vui::row_t{.children = {vui::heatmap_t{.size = {80, 40}, .data = data}, vui::box_t{.size = {10, 10}, .color = {0, 0, 0, 1}, .events = poke}}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(poke);
+    auto presses = vui::subscribe<vui::press_event_t>(poke);
     while (co_await presses)
     {
       data->values[0] = 1;
@@ -650,15 +650,15 @@ TEST_CASE("vulkan: a heatmap's cells are coloured through viridis, and a changed
   REQUIRE(frames.size() >= 2);
   // The update went through the atlas's dirty rectangle, not a new atlas.
   CHECK(frames.front().view.generation == frames.back().view.generation);
-  std::vector<ui::display_list_t> lists{frames.front().list(), frames.back().list()};
+  std::vector<vui::display_list_t> lists{frames.front().list(), frames.back().list()};
   std::string why;
-  auto before = ui::detail::render_offscreen_vulkan(std::span(lists).first(1), why);
+  auto before = vui::detail::render_offscreen_vulkan(std::span(lists).first(1), why);
   if (!before)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
     return;
   }
-  auto after = ui::detail::render_offscreen_vulkan(lists, why);
+  auto after = vui::detail::render_offscreen_vulkan(lists, why);
   REQUIRE(after.has_value());
   // Cells are 20x20: the first is 0 (viridis' dark purple, about 68, 1, 84), the fourth 1 (yellow,
   // about 253, 231, 37).

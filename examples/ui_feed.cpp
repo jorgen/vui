@@ -40,51 +40,50 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/operation/tcp_server.h>
 #include <vio/run.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t panel{0.16f, 0.16f, 0.19f, 1};
-constexpr ui::color_t accent{0.3f, 0.5f, 0.9f, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t panel{0.16f, 0.16f, 0.19f, 1};
+constexpr vui::color_t accent{0.3f, 0.5f, 0.9f, 1};
 
 struct feed_t
 {
   vio::tcp_reader_t *reader = nullptr;
-  ui::input_source_t clear;
+  vui::input_source_t clear;
   std::deque<std::string> log;
   std::uint64_t seconds = 0;
   int received = 0;
   bool closed = false;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> entries;
+    std::vector<vui::node_t> entries;
     for (const auto &line : log)
-      entries.push_back(ui::text_t{.text = line, .size = 14, .color = ink});
-    return ui::column_t{
+      entries.push_back(vui::text_t{.text = line, .size = 14, .color = ink});
+    return vui::column_t{
       .gap = 12,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .padding = 16,
       .children = {
-        ui::row_t{
+        vui::row_t{
           .gap = 12,
-          .align = ui::align_t::center,
-          .children = {ui::text_t{.text = "vui: a socket feed", .size = 20, .color = ink}, ui::spacer_t{},
-                       ui::text_t{.text = std::to_string(received) + " lines, " + std::to_string(seconds) + " s" + (closed ? ", closed" : ""), .size = 14, .color = grey},
-                       ui::box_t{.size = {64, 28}, .color = clear.hovered() ? ui::color_t{0.4f, 0.6f, 1, 1} : accent, .radius = 6, .events = clear, .children = {ui::text_t{.text = "clear", .size = 14, .color = ink}}}}},
-        ui::box_t{.color = panel, .radius = 8, .grow = 1, .padding = 12, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::column_t{.gap = 4, .children = std::move(entries)}}},
+          .align = vui::align_t::center,
+          .children = {vui::text_t{.text = "vui: a socket feed", .size = 20, .color = ink}, vui::spacer_t{},
+                       vui::text_t{.text = std::to_string(received) + " lines, " + std::to_string(seconds) + " s" + (closed ? ", closed" : ""), .size = 14, .color = grey},
+                       vui::box_t{.size = {64, 28}, .color = clear.hovered() ? vui::color_t{0.4f, 0.6f, 1, 1} : accent, .radius = 6, .events = clear, .children = {vui::text_t{.text = "clear", .size = 14, .color = ink}}}}},
+        vui::box_t{.color = panel, .radius = 8, .grow = 1, .padding = 12, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = {vui::column_t{.gap = 4, .children = std::move(entries)}}},
       }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(clear);
-    auto clock = ui::every(scope, 1s);
-    auto lines = ui::lines(scope, *reader);
-    auto events = ui::merge(scope, presses, clock, lines);
+    auto presses = vui::subscribe<vui::press_event_t>(clear);
+    auto clock = vui::every(scope, 1s);
+    auto lines = vui::lines(scope, *reader);
+    auto events = vui::merge(scope, presses, clock, lines);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -167,7 +166,7 @@ int main(int argc, char **argv)
             co_await requests;
           window.close();
         }(*window, limit);
-        co_await ui::run(*window, feed_t{.reader = &reader.value()});
+        co_await vui::run(*window, feed_t{.reader = &reader.value()});
         co_await std::move(closing);
         stop = true;
         co_await std::move(writer);

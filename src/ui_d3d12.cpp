@@ -55,7 +55,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_prim_store.h"
 #include "ui_renderer.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -1448,9 +1448,9 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
     std::memcpy(out.rgba.data() + std::size_t(y) * std::size_t(extent.width) * 4, rows + std::uint64_t(y) * pitch, std::size_t(extent.width) * 4);
   return out;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -1500,4 +1500,4 @@ native_texture_t d3d12_texture(void *resource)
   out.keep = std::shared_ptr<const void>(texture, [](const void *held) { static_cast<ID3D12Resource *>(const_cast<void *>(held))->Release(); });
   return out;
 }
-} // namespace vui::ui
+} // namespace vui

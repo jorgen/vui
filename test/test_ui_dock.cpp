@@ -45,7 +45,6 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
@@ -57,9 +56,9 @@ vio::task_t<void> settle(vio::event_loop_t &loop);
 
 struct seen_t
 {
-  ui::rect_t rect;
-  const ui::input_source_t *source = nullptr;
-  ui::color_t color;
+  vui::rect_t rect;
+  const vui::input_source_t *source = nullptr;
+  vui::color_t color;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
@@ -80,11 +79,11 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = size});
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    layouts = 0;
                    if (every_box)
                    {
-                     config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+                     config.on_layout = [&seen](std::span<const vui::draw_item_t> items)
                      {
                        ++layouts;
                        seen.clear();
@@ -93,8 +92,8 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act, vui::extent_t size = {
                      };
                    }
                    else
-                     config.on_stats = [](const ui::frame_stats_t &) { ++layouts; };
-                   auto running = ui::run(*window, root, std::move(config));
+                     config.on_stats = [](const vui::frame_stats_t &) { ++layouts; };
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await settle(loop);
                    co_await act(loop, *window);
                    window->close();
@@ -128,7 +127,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
   }
 }
 
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
+vui::rect_t rect_of(const std::vector<seen_t> &seen, const vui::input_source_t *source)
 {
   for (const auto &s : seen)
   {
@@ -145,7 +144,7 @@ void move(vui::window_t &window, vui::point_t at)
 
 void button(vui::window_t &window, vui::point_t at, bool pressed)
 {
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, pressed, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, pressed, at});
 }
 
 // A press on `at` and a move far enough from it to be a drag. The button stays down.
@@ -200,42 +199,42 @@ vio::task_t<vui::point_t> carry_to(vio::event_loop_t &loop, vui::window_t &sourc
   co_return vui::point_t{to.x + at.x - from.x, to.y + at.y - from.y};
 }
 
-vui::point_t centre(const ui::rect_t &r)
+vui::point_t centre(const vui::rect_t &r)
 {
   return {r.x + r.width / 2.0, r.y + r.height / 2.0};
 }
 
 // The tabs of the leaf that fills `place`, left to right: what its strip holds, the strip itself
 // being as wide as the place.
-std::vector<ui::rect_t> tabs_in(const std::vector<seen_t> &seen, const ui::rect_t &place)
+std::vector<vui::rect_t> tabs_in(const std::vector<seen_t> &seen, const vui::rect_t &place)
 {
-  std::vector<ui::rect_t> tabs;
+  std::vector<vui::rect_t> tabs;
   for (const auto &s : seen)
   {
     const auto &r = s.rect;
     if (s.source && r.y == place.y && r.height > 0 && r.height < 60 && r.x >= place.x && r.width < place.width && r.x + r.width <= place.x + place.width)
       tabs.push_back(r);
   }
-  std::sort(tabs.begin(), tabs.end(), [](const ui::rect_t &a, const ui::rect_t &b) { return a.x < b.x; });
+  std::sort(tabs.begin(), tabs.end(), [](const vui::rect_t &a, const vui::rect_t &b) { return a.x < b.x; });
   return tabs;
 }
 
 // The squares a drag shows, as large as the manager draws them in a place this large: the five
 // over a leaf it is aimed at, and one for each home that holds nothing. Left to right.
-std::vector<ui::rect_t> squares(const std::vector<seen_t> &seen)
+std::vector<vui::rect_t> squares(const std::vector<seen_t> &seen)
 {
-  std::vector<ui::rect_t> all;
+  std::vector<vui::rect_t> all;
   for (const auto &s : seen)
   {
     if (!s.source && s.rect.width == 34 && s.rect.height == 34)
       all.push_back(s.rect);
   }
-  std::sort(all.begin(), all.end(), [](const ui::rect_t &a, const ui::rect_t &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+  std::sort(all.begin(), all.end(), [](const vui::rect_t &a, const vui::rect_t &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
   return all;
 }
 
 // The strip of the leaf that fills `place`: as wide as the place, at its top.
-seen_t strip_in(const std::vector<seen_t> &seen, const ui::rect_t &place)
+seen_t strip_in(const std::vector<seen_t> &seen, const vui::rect_t &place)
 {
   for (const auto &s : seen)
   {
@@ -246,7 +245,7 @@ seen_t strip_in(const std::vector<seen_t> &seen, const ui::rect_t &place)
 }
 
 // What an input source's box at `rect` is filled with.
-ui::color_t fill_at(const std::vector<seen_t> &seen, const ui::rect_t &rect)
+vui::color_t fill_at(const std::vector<seen_t> &seen, const vui::rect_t &rect)
 {
   for (const auto &s : seen)
   {
@@ -257,9 +256,9 @@ ui::color_t fill_at(const std::vector<seen_t> &seen, const ui::rect_t &rect)
 }
 
 // Where a panel is, by its component.
-ui::detail::dock_panel_info_t where(ui::scope_t &scope, const void *component)
+vui::detail::dock_panel_info_t where(vui::scope_t &scope, const void *component)
 {
-  for (auto &info : ui::detail::dock_panels(scope))
+  for (auto &info : vui::detail::dock_panels(scope))
   {
     if (info.component == component)
       return info;
@@ -269,7 +268,7 @@ ui::detail::dock_panel_info_t where(ui::scope_t &scope, const void *component)
 
 // The middle of the square a drag is aimed at to go to one side of a leaf, as the manager lays the
 // squares out: `side` is 0 for the middle, then left, right, top, bottom.
-vui::point_t target(const ui::rect_t &leaf, int side)
+vui::point_t target(const vui::rect_t &leaf, int side)
 {
   const int size = std::clamp((std::min(leaf.width, leaf.height) - 24) / 3, 12, 34);
   const double x = leaf.x + (leaf.width - size) / 2 + size / 2.0;
@@ -299,19 +298,19 @@ struct panel_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::input_source_t body;
+  vui::input_source_t body;
   int started = 0;
   int ended = 0;
   int presses = 0;
   mutable int seen_value = -1;
   vui::window_t *window = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     seen_value = props.value;
-    return ui::box_t{.size = {120, 80}, .events = body};
+    return vui::box_t{.size = {120, 80}, .events = body};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     struct ended_t
     {
@@ -322,7 +321,7 @@ struct panel_t
       }
     } at_end{ended};
     ++started;
-    auto pressed = ui::subscribe<ui::press_event_t>(body);
+    auto pressed = vui::subscribe<vui::press_event_t>(body);
     while (co_await pressed)
     {
       ++presses;
@@ -335,42 +334,42 @@ struct panel_t
 struct root_t
 {
   panel_t left, right;
-  ui::input_source_t slot_left, slot_right;
+  vui::input_source_t slot_left, slot_right;
   bool show_left = true;
   bool show_right = true;
   int value = 0;
-  ui::scope_t *scope = nullptr;
-  ui::input_source_t poke;
+  vui::scope_t *scope = nullptr;
+  vui::input_source_t poke;
   // Where the left panel is said to be when the program ends.
-  std::optional<ui::docked_t> left_at_end;
+  std::optional<vui::docked_t> left_at_end;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.align = ui::align_t::stretch};
-    ui::box_t first{.events = slot_left, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch};
+    vui::row_t row{.align = vui::align_t::stretch};
+    vui::box_t first{.events = slot_left, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch};
     if (show_left)
-      first.children.push_back(ui::mount(left, {.value = value}).dockable({.title = "Left"}));
+      first.children.push_back(vui::mount(left, {.value = value}).dockable({.title = "Left"}));
     row.children.push_back(std::move(first));
-    ui::box_t second{.events = slot_right, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch};
+    vui::box_t second{.events = slot_right, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch};
     if (show_right)
-      second.children.push_back(ui::mount(right).dockable({.title = "Right"}));
+      second.children.push_back(vui::mount(right).dockable({.title = "Right"}));
     row.children.push_back(std::move(second));
     return row;
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     struct at_end_t
     {
       root_t &root;
-      ui::scope_t &scope;
+      vui::scope_t &scope;
       ~at_end_t()
       {
-        root.left_at_end = ui::docked(scope, root.left);
+        root.left_at_end = vui::docked(scope, root.left);
       }
     } at_end{*this, s};
     scope = &s;
     // Woken by the test after it changed what the view shows.
-    auto pokes = ui::subscribe<ui::press_event_t>(poke);
+    auto pokes = vui::subscribe<vui::press_event_t>(poke);
     while (co_await pokes)
     {
     }
@@ -378,7 +377,7 @@ struct root_t
 };
 
 // Where the tab of the only panel in a place is: its top left corner.
-vui::point_t tab_of(const ui::rect_t &place)
+vui::point_t tab_of(const vui::rect_t &place)
 {
   return {place.x + 12.0, place.y + 8.0};
 }
@@ -678,7 +677,7 @@ TEST_CASE("ui dock: a drag is over when the window it carries, or the one it beg
           CHECK(root.left.ended == 0);
         });
   // Floating when the program ended, and so nowhere by the time its behaviours were told to stop.
-  CHECK(root.left_at_end == ui::docked_t::none);
+  CHECK(root.left_at_end == vui::docked_t::none);
 }
 
 TEST_CASE("ui dock: a drop is taken when the window the drag began in hears of its end first")
@@ -838,7 +837,7 @@ TEST_CASE("ui dock: the divider between two panels goes with the pointer")
           CHECK(before.x > rect_of(seen, &root.right.body).x);
           // Each has half of the place, less the divider.
           CHECK(std::abs(before.x - (shared.x + shared.width / 2)) <= 4);
-          ui::rect_t bar;
+          vui::rect_t bar;
           for (const auto &s : seen)
           {
             if (s.source && s.rect.width == 4 && s.rect.height >= shared.height - 1 && s.rect.x > shared.x)
@@ -867,18 +866,18 @@ namespace
 struct outer_t
 {
   // Not its first member: where() tells panels apart by where they are.
-  ui::input_source_t body;
+  vui::input_source_t body;
   panel_t inner;
   int started = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {220, 180}, .events = body, .children = {ui::mount(inner).dockable({.title = "Inner"})}};
+    return vui::box_t{.size = {220, 180}, .events = body, .children = {vui::mount(inner).dockable({.title = "Inner"})}};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     ++started;
-    auto pressed = ui::subscribe<ui::press_event_t>(body);
+    auto pressed = vui::subscribe<vui::press_event_t>(body);
     while (co_await pressed)
     {
     }
@@ -888,17 +887,17 @@ struct outer_t
 struct nest_root_t
 {
   outer_t outer;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(outer).dockable({.title = "Outer"})}};
+    return vui::box_t{.align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(outer).dockable({.title = "Outer"})}};
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -910,19 +909,19 @@ struct nest_root_t
 struct flat_root_t
 {
   panel_t left, right;
-  ui::input_source_t middle;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t middle;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.align = ui::align_t::stretch,
-                     .children = {ui::mount(left).dockable({.title = "Left"}), ui::box_t{.events = middle, .grow = 1}, ui::mount(right).dockable({.title = "Right"})}};
+    return vui::row_t{.align = vui::align_t::stretch,
+                      .children = {vui::mount(left).dockable({.title = "Left"}), vui::box_t{.events = middle, .grow = 1}, vui::mount(right).dockable({.title = "Right"})}};
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -933,19 +932,19 @@ struct flat_root_t
 struct pair_root_t
 {
   panel_t first, second;
-  ui::input_source_t rest;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t rest;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.align = ui::align_t::stretch,
-                     .children = {ui::mount(first).dockable({.title = "First"}), ui::mount(second).dockable({.title = "Second"}), ui::box_t{.events = rest, .grow = 1}}};
+    return vui::row_t{.align = vui::align_t::stretch,
+                      .children = {vui::mount(first).dockable({.title = "First"}), vui::mount(second).dockable({.title = "Second"}), vui::box_t{.events = rest, .grow = 1}}};
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -957,21 +956,21 @@ struct nest_pair_root_t
 {
   outer_t outer;
   panel_t other;
-  ui::input_source_t slot_outer, slot_other;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t slot_outer, slot_other;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.align = ui::align_t::stretch};
-    row.children.push_back(ui::box_t{.events = slot_outer, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(outer).dockable({.title = "Outer"})}});
-    row.children.push_back(ui::box_t{.events = slot_other, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(other).dockable({.title = "Other"})}});
+    vui::row_t row{.align = vui::align_t::stretch};
+    row.children.push_back(vui::box_t{.events = slot_outer, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(outer).dockable({.title = "Outer"})}});
+    row.children.push_back(vui::box_t{.events = slot_other, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(other).dockable({.title = "Other"})}});
     return row;
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -981,17 +980,17 @@ struct nest_pair_root_t
 // What panels are docked around: it counts how often its behaviour started.
 struct document_t
 {
-  ui::input_source_t body;
+  vui::input_source_t body;
   int started = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {60, 60}, .events = body};
+    return vui::box_t{.size = {60, 60}, .events = body};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     ++started;
-    auto pressed = ui::subscribe<ui::press_event_t>(body);
+    auto pressed = vui::subscribe<vui::press_event_t>(body);
     while (co_await pressed)
     {
     }
@@ -1003,22 +1002,22 @@ struct space_root_t
 {
   panel_t left, right;
   document_t document;
-  ui::input_source_t slot;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t slot;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.align = ui::align_t::stretch};
-    row.children.push_back(ui::mount(left).dockable({.title = "Left"}));
-    row.children.push_back(ui::box_t{.events = slot, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(document).dock_space()}});
-    row.children.push_back(ui::mount(right).dockable({.title = "Right"}));
+    vui::row_t row{.align = vui::align_t::stretch};
+    row.children.push_back(vui::mount(left).dockable({.title = "Left"}));
+    row.children.push_back(vui::box_t{.events = slot, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(document).dock_space()}});
+    row.children.push_back(vui::mount(right).dockable({.title = "Right"}));
     return row;
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -1029,22 +1028,22 @@ struct space_root_t
 struct styled_root_t
 {
   panel_t left, right;
-  ui::input_source_t slot_left, slot_right;
-  ui::dock_style_t style;
-  ui::input_source_t idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t slot_left, slot_right;
+  vui::dock_style_t style;
+  vui::input_source_t idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.align = ui::align_t::stretch};
-    row.children.push_back(ui::box_t{.events = slot_left, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(left).dockable({.title = "Left", .style = style})}});
-    row.children.push_back(ui::box_t{.events = slot_right, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(right).dockable({.title = "Right"})}});
+    vui::row_t row{.align = vui::align_t::stretch};
+    row.children.push_back(vui::box_t{.events = slot_left, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(left).dockable({.title = "Left", .style = style})}});
+    row.children.push_back(vui::box_t{.events = slot_right, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(right).dockable({.title = "Right"})}});
     return row;
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
@@ -1055,17 +1054,17 @@ struct styled_root_t
 // between them, and in the first something wider than its share.
 struct shares_root_t
 {
-  ui::input_source_t first, bar, last;
+  vui::input_source_t first, bar, last;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.align = ui::align_t::stretch,
-                     .children = {ui::box_t{.events = first, .grow = 1, .clip = true, .children = {ui::box_t{.size = {250, 20}}}}, ui::box_t{.size = {4, 0}, .events = bar}, ui::box_t{.events = last, .grow = 3}},
-                     .shares = true};
+    return vui::row_t{.align = vui::align_t::stretch,
+                      .children = {vui::box_t{.events = first, .grow = 1, .clip = true, .children = {vui::box_t{.size = {250, 20}}}}, vui::box_t{.size = {4, 0}, .events = bar}, vui::box_t{.events = last, .grow = 3}},
+                      .shares = true};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto never = ui::subscribe<ui::press_event_t>(bar);
+    auto never = vui::subscribe<vui::press_event_t>(bar);
     while (co_await never)
     {
     }
@@ -1082,25 +1081,25 @@ TEST_CASE("ui dock: a panel takes the panels inside it along, and they leave it 
         {
           auto &scope = *root.scope;
           auto &inner = root.outer.inner;
-          CHECK(ui::docked(scope, root.outer) == ui::docked_t::home);
-          CHECK(ui::docked(scope, inner) == ui::docked_t::home);
-          CHECK(ui::docked(scope, root) == ui::docked_t::none);
+          CHECK(vui::docked(scope, root.outer) == vui::docked_t::home);
+          CHECK(vui::docked(scope, inner) == vui::docked_t::home);
+          CHECK(vui::docked(scope, root) == vui::docked_t::none);
 
-          REQUIRE(ui::undock(scope, root.outer));
+          REQUIRE(vui::undock(scope, root.outer));
           co_await settle(loop);
           co_await settle(loop);
-          CHECK(ui::docked(scope, root.outer) == ui::docked_t::floating);
+          CHECK(vui::docked(scope, root.outer) == vui::docked_t::floating);
           // At home in the panel that holds it, wherever that is.
-          CHECK(ui::docked(scope, inner) == ui::docked_t::home);
+          CHECK(vui::docked(scope, inner) == vui::docked_t::home);
           auto out = where(scope, &root.outer);
           auto in = where(scope, &inner);
           REQUIRE(out.window != nullptr);
           CHECK(out.window != &window);
           CHECK(in.window == out.window);
-          CHECK(!ui::undock(scope, root.outer));
+          CHECK(!vui::undock(scope, root.outer));
 
           // The one inside leaves the floating window for a window of its own.
-          REQUIRE(ui::undock(scope, inner));
+          REQUIRE(vui::undock(scope, inner));
           co_await settle(loop);
           co_await settle(loop);
           in = where(scope, &inner);
@@ -1118,12 +1117,12 @@ TEST_CASE("ui dock: a panel takes the panels inside it along, and they leave it 
           CHECK(inner.window == in.window);
 
           // The outer one goes home without it, and then it goes home too: into the first window.
-          ui::redock(scope, root.outer);
+          vui::redock(scope, root.outer);
           co_await settle(loop);
           co_await settle(loop);
-          CHECK(ui::docked(scope, root.outer) == ui::docked_t::home);
-          CHECK(ui::docked(scope, inner) == ui::docked_t::floating);
-          ui::redock(scope, inner);
+          CHECK(vui::docked(scope, root.outer) == vui::docked_t::home);
+          CHECK(vui::docked(scope, inner) == vui::docked_t::floating);
+          vui::redock(scope, inner);
           co_await settle(loop);
           co_await settle(loop);
           in = where(scope, &inner);
@@ -1136,18 +1135,18 @@ TEST_CASE("ui dock: a panel takes the panels inside it along, and they leave it 
           // Both out again, each in a window of its own, and both sent home in one go, the one
           // inside first: it goes into a home that leaves for the first window before any view
           // has run, and goes along.
-          REQUIRE(ui::undock(scope, root.outer));
+          REQUIRE(vui::undock(scope, root.outer));
           co_await settle(loop);
           co_await settle(loop);
-          REQUIRE(ui::undock(scope, inner));
+          REQUIRE(vui::undock(scope, inner));
           co_await settle(loop);
           co_await settle(loop);
           REQUIRE(where(scope, &inner).floating);
-          ui::redock(scope, inner);
-          ui::redock(scope, root.outer);
+          vui::redock(scope, inner);
+          vui::redock(scope, root.outer);
           co_await settle(loop);
           co_await settle(loop);
-          CHECK(ui::docked(scope, root.outer) == ui::docked_t::home);
+          CHECK(vui::docked(scope, root.outer) == vui::docked_t::home);
           in = where(scope, &inner);
           CHECK(in.home);
           CHECK(in.window == &window);
@@ -1208,7 +1207,7 @@ TEST_CASE("ui dock: a home that holds nothing takes no room, and a square over t
           REQUIRE(squares(seen).size() == 1);
           // Aimed at, it shows the room the panel would take: where it was, as wide as it was.
           CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
-          const ui::rect_t room{0, 0, before.x, 300};
+          const vui::rect_t room{0, 0, before.x, 300};
           CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !s.source && s.rect == room; }));
           CHECK(rect_of(seen, &root.middle).x == 0);
 
@@ -1238,12 +1237,12 @@ TEST_CASE("ui dock: a home that holds nothing has its square in a program that i
     explicit unchecked_t(bool off) : off(off)
     {
       if (off)
-        ui::detail::set_walk_check({});
+        vui::detail::set_walk_check({});
     }
     ~unchecked_t()
     {
       if (off)
-        ui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
+        vui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
     }
     bool off;
   };
@@ -1368,7 +1367,7 @@ TEST_CASE("ui dock: a home in a tab that is not shown has no square")
           auto &scope = *root.scope;
           auto &inner = root.outer.inner;
           // The one inside is out, and the panel it belongs in is a tab of the other one's place.
-          REQUIRE(ui::undock(scope, inner));
+          REQUIRE(vui::undock(scope, inner));
           co_await settle(loop);
           co_await settle(loop);
           auto *floating = where(scope, &inner).window;
@@ -1435,7 +1434,7 @@ TEST_CASE("ui dock: a tab and its strip are drawn as the panel's style says, and
   drive(root, seen,
         [&](vio::event_loop_t &loop, vui::window_t &) -> vio::task_t<void>
         {
-          const auto &t = ui::theme();
+          const auto &t = vui::theme();
           const auto left = rect_of(seen, &root.slot_left);
           const auto right = rect_of(seen, &root.slot_right);
           auto styled = tabs_in(seen, left);
@@ -1450,12 +1449,12 @@ TEST_CASE("ui dock: a tab and its strip are drawn as the panel's style says, and
           CHECK(strip_in(seen, left).color == root.style.strip);
           // More room around the title, and the line under it.
           CHECK(styled[0].height == plain[0].height + 2 * (7 - 5) + 3);
-          const ui::rect_t line{styled[0].x, styled[0].y + styled[0].height - 3, styled[0].width, 3};
+          const vui::rect_t line{styled[0].x, styled[0].y + styled[0].height - 3, styled[0].width, 3};
           CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return s.rect == line && s.color == root.style.line; }));
           // A box that is given no colour is black. None of the toolkit's own is: what only places
           // a panel draws nothing, so the panel is over whatever its parent draws.
-          const auto mine = [&](const ui::input_source_t *source) { return source == &root.slot_left || source == &root.slot_right || source == &root.left.body || source == &root.right.body; };
-          CHECK(std::none_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !mine(s.source) && s.color == ui::color_t{0, 0, 0, 1}; }));
+          const auto mine = [&](const vui::input_source_t *source) { return source == &root.slot_left || source == &root.slot_right || source == &root.left.body || source == &root.right.body; };
+          CHECK(std::none_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !mine(s.source) && s.color == vui::color_t{0, 0, 0, 1}; }));
           // The strip is as tall as its tab, so what the panel shows starts under the taller one.
           CHECK(rect_of(seen, &root.left.body).y > rect_of(seen, &root.right.body).y);
 
@@ -1484,8 +1483,8 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       auto &scope = *root.scope;
       // A dock space is no panel: no tab over it, and nothing takes it out.
       CHECK(rect_of(seen, &root.document.body).y == rect_of(seen, &root.slot).y);
-      CHECK(ui::docked(scope, root.document) == ui::docked_t::home);
-      CHECK(!ui::undock(scope, root.document));
+      CHECK(vui::docked(scope, root.document) == vui::docked_t::home);
+      CHECK(!vui::undock(scope, root.document));
 
       co_await tear_out(loop, window, {12, 8}, {1100, 150});
       auto at = where(scope, &root.left);
@@ -1507,7 +1506,7 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       // of the space.
       held = co_await carry_to(loop, *floating, window, target(space, 1));
       CHECK(window.impl()->drop_answer == vui::drop_action_t::move);
-      const ui::rect_t room{space.x, space.y, 200, space.height};
+      const vui::rect_t room{space.x, space.y, 200, space.height};
       CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !s.source && s.rect == room; }));
       button(*floating, held, false);
       co_await settle(loop);
@@ -1517,7 +1516,7 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       CHECK(!at.floating);
       CHECK(!at.home);
       CHECK(at.window == &window);
-      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      CHECK(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
       auto panel = rect_of(seen, &root.left.body);
       auto document = rect_of(seen, &root.document.body);
       CHECK(panel.x == space.x);
@@ -1530,7 +1529,7 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       CHECK(root.left.started == 1);
 
       // The divider gives the panel another width, and the space what is left.
-      ui::rect_t bar;
+      vui::rect_t bar;
       for (const auto &s : seen)
       {
         if (s.source && s.rect.width == 4 && s.rect.height >= space.height - 1)
@@ -1573,10 +1572,10 @@ TEST_CASE("ui dock: a dock space shows a square for each of its sides, and a pan
       CHECK(rect_of(seen, &root.document.body).width == 1000 - 150 - 4);
 
       // Sent home, the panel is where its parent mounts it, and the space is whole again.
-      ui::redock(scope, root.left);
+      vui::redock(scope, root.left);
       co_await settle(loop);
       co_await settle(loop);
-      CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+      CHECK(vui::docked(scope, root.left) == vui::docked_t::home);
       const auto whole = rect_of(seen, &root.slot);
       document = rect_of(seen, &root.document.body);
       CHECK(document.x == whole.x);
@@ -1599,13 +1598,13 @@ TEST_CASE("ui dock: a double click on a floating panel's tab takes it back besid
       auto &scope = *root.scope;
       // Out from home and back: home is where it was last docked.
       const auto at_home = rect_of(seen, &root.left.body);
-      REQUIRE(ui::undock(scope, root.left));
+      REQUIRE(vui::undock(scope, root.left));
       co_await settle(loop);
       co_await settle(loop);
       auto at = where(scope, &root.left);
       REQUIRE(at.floating);
       co_await double_click(loop, *at.window, {12, 8});
-      CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+      CHECK(vui::docked(scope, root.left) == vui::docked_t::home);
       CHECK(rect_of(seen, &root.left.body) == at_home);
 
       // Dropped on the right of the space, and given another width by the divider.
@@ -1618,7 +1617,7 @@ TEST_CASE("ui dock: a double click on a floating panel's tab takes it back besid
       button(*at.window, held, false);
       co_await settle(loop);
       co_await settle(loop);
-      REQUIRE(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      REQUIRE(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
       const vui::point_t grip{space.x + space.width - 200 - 2.0, space.y + 300.0};
       move(window, grip);
       co_await settle(loop);
@@ -1639,13 +1638,13 @@ TEST_CASE("ui dock: a double click on a floating panel's tab takes it back besid
       REQUIRE(at.floating);
       CHECK(rect_of(seen, &root.document.body).width == space.width);
       co_await double_click(loop, *at.window, {12, 8});
-      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      CHECK(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
       CHECK(rect_of(seen, &root.left.body) == panel);
       CHECK(rect_of(seen, &root.document.body) == document);
 
       // The other panel below it, and both taken out. The last one out was beside the space by
       // then, and goes back there; the first goes back above it.
-      const ui::rect_t leaf{panel.x, space.y, panel.width, space.height};
+      const vui::rect_t leaf{panel.x, space.y, panel.width, space.height};
       const auto other = rect_of(seen, &root.right.body);
       co_await drag_from(loop, window, {other.x + 12.0, 8.0});
       at = where(scope, &root.right);
@@ -1660,13 +1659,13 @@ TEST_CASE("ui dock: a double click on a floating panel's tab takes it back besid
       button(window, below, false);
       co_await settle(loop);
       co_await settle(loop);
-      REQUIRE(ui::docked(scope, root.right) == ui::docked_t::elsewhere);
+      REQUIRE(vui::docked(scope, root.right) == vui::docked_t::elsewhere);
       const auto upper = rect_of(seen, &root.left.body);
       const auto lower = rect_of(seen, &root.right.body);
       REQUIRE(upper.x == lower.x);
       REQUIRE(upper.y < lower.y);
-      REQUIRE(ui::undock(scope, root.left));
-      REQUIRE(ui::undock(scope, root.right));
+      REQUIRE(vui::undock(scope, root.left));
+      REQUIRE(vui::undock(scope, root.right));
       co_await settle(loop);
       co_await settle(loop);
       CHECK(rect_of(seen, &root.document.body).width == rect_of(seen, &root.slot).width);
@@ -1678,13 +1677,13 @@ TEST_CASE("ui dock: a double click on a floating panel's tab takes it back besid
 
       // With the neighbour away it goes to the side of the space the two were on. In a window that
       // has become too small for its width it has half.
-      REQUIRE(ui::undock(scope, root.left));
-      REQUIRE(ui::undock(scope, root.right));
+      REQUIRE(vui::undock(scope, root.left));
+      REQUIRE(vui::undock(scope, root.right));
       REQUIRE(window.set_size({280, 500}).has_value());
       co_await settle(loop);
       co_await settle(loop);
       co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
-      CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+      CHECK(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
       const auto narrow = rect_of(seen, &root.left.body);
       CHECK(narrow.width == 140);
       CHECK(narrow.x + narrow.width == 280);
@@ -1715,39 +1714,39 @@ TEST_CASE("ui dock: a double click takes a floating panel back among the tabs it
           button(window, aim, false);
           co_await settle(loop);
           co_await settle(loop);
-          REQUIRE(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+          REQUIRE(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
           const auto shared = rect_of(seen, &root.slot_right);
           const auto tabs = tabs_in(seen, shared);
           REQUIRE(tabs.size() == 2);
 
           // The first of the tabs out and back: the first again, and the one shown.
-          REQUIRE(ui::undock(scope, root.right));
+          REQUIRE(vui::undock(scope, root.right));
           co_await settle(loop);
           co_await settle(loop);
           CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)).size() == 1);
           co_await double_click(loop, *where(scope, &root.right).window, {12, 8});
-          CHECK(ui::docked(scope, root.right) == ui::docked_t::home);
+          CHECK(vui::docked(scope, root.right) == vui::docked_t::home);
           CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)) == tabs);
           CHECK(rect_of(seen, &root.right.body).width > 0);
           CHECK(rect_of(seen, &root.left.body).width == 0);
 
           // The second too: where it was last docked, which is not its home.
-          REQUIRE(ui::undock(scope, root.left));
+          REQUIRE(vui::undock(scope, root.left));
           co_await settle(loop);
           co_await settle(loop);
           co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
-          CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
+          CHECK(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
           CHECK(tabs_in(seen, rect_of(seen, &root.slot_right)) == tabs);
           CHECK(rect_of(seen, &root.left.body).width > 0);
 
           // Alone in that place when the other has left it, and home once it is not mounted.
-          REQUIRE(ui::undock(scope, root.left));
-          REQUIRE(ui::undock(scope, root.right));
+          REQUIRE(vui::undock(scope, root.left));
+          REQUIRE(vui::undock(scope, root.right));
           co_await settle(loop);
           co_await settle(loop);
           co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
-          CHECK(ui::docked(scope, root.left) == ui::docked_t::elsewhere);
-          REQUIRE(ui::undock(scope, root.left));
+          CHECK(vui::docked(scope, root.left) == vui::docked_t::elsewhere);
+          REQUIRE(vui::undock(scope, root.left));
           root.show_right = false;
           root.scope->invalidate();
           co_await settle(loop);
@@ -1755,7 +1754,7 @@ TEST_CASE("ui dock: a double click takes a floating panel back among the tabs it
           CHECK(root.right.ended == 1);
           REQUIRE(where(scope, &root.left).floating);
           co_await double_click(loop, *where(scope, &root.left).window, {12, 8});
-          CHECK(ui::docked(scope, root.left) == ui::docked_t::home);
+          CHECK(vui::docked(scope, root.left) == vui::docked_t::home);
           CHECK(where(scope, &root.left).window == &window);
           CHECK(root.left.started == 1);
           CHECK(root.left.ended == 0);

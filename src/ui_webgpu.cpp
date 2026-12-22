@@ -43,7 +43,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_wgsl.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -674,11 +674,11 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &, std::span<const
   why = "no GL renderer in a browser";
   return std::nullopt;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
 #else
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &, std::string *why)
 {
@@ -686,6 +686,6 @@ vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &, std::s
   *why = "this build has no WebGPU";
   co_return nullptr;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
 #endif

@@ -40,40 +40,39 @@
 
 #include "system.h"
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
 // ---- look
 
-constexpr ui::color_t clear{0, 0, 0, 0};
-constexpr ui::color_t panel{0.155f, 0.155f, 0.18f, 1};
-constexpr ui::color_t panel_raised{0.19f, 0.19f, 0.225f, 1};
-constexpr ui::color_t chart_back{0.11f, 0.11f, 0.13f, 1};
-constexpr ui::color_t rule{1, 1, 1, 0.07f};
-constexpr ui::color_t cpu_color{0.3f, 0.74f, 1.0f, 1};
-constexpr ui::color_t memory_color{0.72f, 0.52f, 1.0f, 1};
-constexpr ui::color_t swap_color{1.0f, 0.62f, 0.3f, 1};
-constexpr ui::color_t sampler_color{0.4f, 0.85f, 0.55f, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t panel{0.155f, 0.155f, 0.18f, 1};
+constexpr vui::color_t panel_raised{0.19f, 0.19f, 0.225f, 1};
+constexpr vui::color_t chart_back{0.11f, 0.11f, 0.13f, 1};
+constexpr vui::color_t rule{1, 1, 1, 0.07f};
+constexpr vui::color_t cpu_color{0.3f, 0.74f, 1.0f, 1};
+constexpr vui::color_t memory_color{0.72f, 0.52f, 1.0f, 1};
+constexpr vui::color_t swap_color{1.0f, 0.62f, 0.3f, 1};
+constexpr vui::color_t sampler_color{0.4f, 0.85f, 0.55f, 1};
 
 constexpr std::size_t history = 60;
 constexpr int heat_columns = 120;
 
-ui::color_t faded(ui::color_t c, float alpha)
+vui::color_t faded(vui::color_t c, float alpha)
 {
   c.a = alpha;
   return c;
 }
 
-ui::node_t text(std::string s, float size, ui::color_t color, bool mono = false)
+vui::node_t text(std::string s, float size, vui::color_t color, bool mono = false)
 {
-  return ui::label({.text = std::move(s), .monospace = mono, .size = size, .color = color});
+  return vui::label({.text = std::move(s), .monospace = mono, .size = size, .color = color});
 }
 
-ui::node_t muted(std::string s, float size = 13)
+vui::node_t muted(std::string s, float size = 13)
 {
-  return text(std::move(s), size, ui::theme().text_muted);
+  return text(std::move(s), size, vui::theme().text_muted);
 }
 
 std::string fixed(double v, int decimals)
@@ -120,23 +119,23 @@ std::string ms(std::chrono::nanoseconds t)
   return fixed(double(t.count()) / 1e6, 2) + " ms";
 }
 
-std::shared_ptr<const ui::path_t> chevron(bool up)
+std::shared_ptr<const vui::path_t> chevron(bool up)
 {
   auto make = [](bool up_)
   {
-    auto p = std::make_shared<ui::path_t>();
+    auto p = std::make_shared<vui::path_t>();
     if (up_)
       p->move_to(0.14f, 0.64f).line_to(0.5f, 0.28f).line_to(0.86f, 0.64f).line_to(0.75f, 0.75f).line_to(0.5f, 0.5f).line_to(0.25f, 0.75f).close();
     else
       p->move_to(0.14f, 0.36f).line_to(0.25f, 0.25f).line_to(0.5f, 0.5f).line_to(0.75f, 0.25f).line_to(0.86f, 0.36f).line_to(0.5f, 0.72f).close();
-    return std::shared_ptr<const ui::path_t>(std::move(p));
+    return std::shared_ptr<const vui::path_t>(std::move(p));
   };
   static const auto up_path = make(true);
   static const auto down_path = make(false);
   return up ? up_path : down_path;
 }
 
-ui::color_t state_color(sys::process_state_t state)
+vui::color_t state_color(sys::process_state_t state)
 {
   switch (state)
   {
@@ -170,7 +169,7 @@ public:
   struct props_t
   {
     std::vector<float> values;
-    ui::color_t color{1, 1, 1, 1};
+    vui::color_t color{1, 1, 1, 1};
     int height = 120;
     bool grid = true;
     bool readout = false;
@@ -182,58 +181,58 @@ public:
   props_t props;
 
   // `height` is the least it takes; mounted in a box that hands it more, it fills that.
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const auto bounds = _area.bounds();
     const float w = float(std::max(bounds.width, 1));
     const int tall = std::max(bounds.height, props.height);
     const float h = float(tall);
-    ui::box_t box{.size = {60, props.height}, .color = chart_back, .radius = 6, .events = _area, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true};
+    vui::box_t box{.size = {60, props.height}, .color = chart_back, .radius = 6, .events = _area, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true};
     const vui::extent_t size{int(w), tall};
     if (props.grid)
     {
       for (float f : {0.25f, 0.5f, 0.75f})
-        box.children.push_back(ui::polyline_t{.size = size, .points = {{0, h * f}, {w, h * f}}, .width = 1, .color = rule});
+        box.children.push_back(vui::polyline_t{.size = size, .points = {{0, h * f}, {w, h * f}}, .width = 1, .color = rule});
       for (int i = 1; i < 6; ++i)
       {
         const float x = w * float(i) / 6;
-        box.children.push_back(ui::polyline_t{.size = size, .points = {{x, 0}, {x, h}}, .width = 1, .color = rule});
+        box.children.push_back(vui::polyline_t{.size = size, .points = {{x, 0}, {x, h}}, .width = 1, .color = rule});
       }
     }
     if (props.values.size() >= 2 && bounds.width > 0)
     {
-      std::vector<ui::vec2_t> points;
+      std::vector<vui::vec2_t> points;
       points.reserve(props.values.size());
       const auto offset = history - props.values.size();
       for (std::size_t i = 0; i < props.values.size(); ++i)
         points.push_back({w * float(offset + i) / float(history - 1), 2 + (h - 4) * (1 - std::clamp(props.values[i], 0.0f, 1.0f))});
-      box.children.push_back(ui::polyline_t{.size = size, .points = std::move(points), .width = props.grid ? 2.0f : 1.5f, .color = props.color, .fill = faded(props.color, 0.22f)});
+      box.children.push_back(vui::polyline_t{.size = size, .points = std::move(points), .width = props.grid ? 2.0f : 1.5f, .color = props.color, .fill = faded(props.color, 0.22f)});
     }
     if (props.readout && _pointer && !props.values.empty() && bounds.width > 0)
     {
       const float x = std::clamp(*_pointer, 0.0f, w);
       const auto offset = float(history - props.values.size());
       const auto index = long(std::lround(x / w * float(history - 1) - offset));
-      box.children.push_back(ui::polyline_t{.size = size, .points = {{x, 0}, {x, h}}, .width = 1, .color = {1, 1, 1, 0.45f}});
+      box.children.push_back(vui::polyline_t{.size = size, .points = {{x, 0}, {x, h}}, .width = 1, .color = {1, 1, 1, 0.45f}});
       if (index >= 0 && std::size_t(index) < props.values.size())
       {
         const float v = props.values[std::size_t(index)];
         const float y = 2 + (h - 4) * (1 - std::clamp(v, 0.0f, 1.0f));
-        box.children.push_back(ui::at_t{.x = x - 4, .y = y - 4, .children = {ui::box_t{.size = {8, 8}, .color = props.color, .radius = 4, .border_width = 2, .border_color = chart_back}}});
+        box.children.push_back(vui::at_t{.x = x - 4, .y = y - 4, .children = {vui::box_t{.size = {8, 8}, .color = props.color, .radius = 4, .border_width = 2, .border_color = chart_back}}});
         const long ago = long(props.values.size()) - 1 - index;
         const auto label = fixed(v * props.scale, 1) + props.unit + (ago > 0 ? "  " + std::to_string(ago) + " s ago" : "  now");
         const float lx = x + 10 > w - 130 ? x - 136 : x + 10;
-        box.children.push_back(ui::at_t{.x = lx, .y = 8, .children = {ui::box_t{.color = {0.05f, 0.05f, 0.07f, 0.85f}, .radius = 4, .padding = {8, 4}, .children = {text(label, 12, ui::theme().text, true)}}}});
+        box.children.push_back(vui::at_t{.x = lx, .y = 8, .children = {vui::box_t{.color = {0.05f, 0.05f, 0.07f, 0.85f}, .radius = 4, .padding = {8, 4}, .children = {text(label, 12, vui::theme().text, true)}}}});
       }
     }
     return box;
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     if (!props.readout)
       co_return;
-    auto hovers = ui::subscribe<ui::hover_event_t>(_area);
+    auto hovers = vui::subscribe<vui::hover_event_t>(_area);
     while (auto hover = co_await hovers)
     {
       if (hover->inside)
@@ -244,28 +243,28 @@ public:
   }
 
 private:
-  ui::input_source_t _area;
+  vui::input_source_t _area;
   std::optional<float> _pointer;
 };
 
 // A box that takes its share of a row and the whole of its height.
-ui::node_t filling(ui::node_t child, float grow = 1)
+vui::node_t filling(vui::node_t child, float grow = 1)
 {
-  return ui::box_t{.color = clear, .grow = grow, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(child)}};
+  return vui::box_t{.color = clear, .grow = grow, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(child)}};
 }
 
 // A panel with a title. The first child marked to grow takes whatever height the panel is given
 // beyond what it needs.
-ui::node_t section(std::string title, ui::node_t right, std::vector<ui::node_t> body, float grow = 0)
+vui::node_t section(std::string title, vui::node_t right, std::vector<vui::node_t> body, float grow = 0)
 {
-  ui::column_t column{.gap = 10, .align = ui::align_t::stretch};
-  column.children.push_back(ui::row_t{.gap = 10, .align = ui::align_t::center, .children = {text(std::move(title), 15, ui::theme().text), ui::spacer_t{}, std::move(right)}});
+  vui::column_t column{.gap = 10, .align = vui::align_t::stretch};
+  column.children.push_back(vui::row_t{.gap = 10, .align = vui::align_t::center, .children = {text(std::move(title), 15, vui::theme().text), vui::spacer_t{}, std::move(right)}});
   for (auto &node : body)
     column.children.push_back(std::move(node));
-  return ui::box_t{.color = panel, .radius = 10, .grow = grow, .padding = 14, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(column)}};
+  return vui::box_t{.color = panel, .radius = 10, .grow = grow, .padding = 14, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(column)}};
 }
 
-ui::node_t section(std::string title, std::string detail, std::vector<ui::node_t> body, float grow = 0)
+vui::node_t section(std::string title, std::string detail, std::vector<vui::node_t> body, float grow = 0)
 {
   return section(std::move(title), muted(std::move(detail), 12), std::move(body), grow);
 }
@@ -299,34 +298,34 @@ public:
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::event_source_t<process_selected_t> selected;
+  vui::event_source_t<process_selected_t> selected;
 
   [[nodiscard]] std::size_t shown() const
   {
     return order().size();
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     const auto &order_ = order();
     const auto &rows = *props.rows;
 
-    ui::row_t header{.align = ui::align_t::center};
+    vui::row_t header{.align = vui::align_t::center};
     for (std::size_t c = 0; c < columns.size(); ++c)
     {
       const auto &column = columns[c];
-      ui::row_t label{.gap = 4, .align = ui::align_t::center, .children = {text(column.title, 12, int(c) == _sort ? t.text : t.text_muted)}};
+      vui::row_t label{.gap = 4, .align = vui::align_t::center, .children = {text(column.title, 12, int(c) == _sort ? t.text : t.text_muted)}};
       if (int(c) == _sort)
-        label.children.push_back(ui::icon_t{.path = chevron(!_descending), .size = 10, .color = t.text});
-      header.children.push_back(ui::box_t{.size = {column.width, 30},
-                                          .color = _headers[c].hovered() ? panel_raised : clear,
-                                          .radius = 4,
-                                          .events = _headers[c],
-                                          .grow = column.width == 0 ? 1.0f : 0.0f,
-                                          .padding = {10, 0},
-                                          .align_x = column.right ? ui::align_t::end : ui::align_t::start,
-                                          .children = {std::move(label)}});
+        label.children.push_back(vui::icon_t{.path = chevron(!_descending), .size = 10, .color = t.text});
+      header.children.push_back(vui::box_t{.size = {column.width, 30},
+                                           .color = _headers[c].hovered() ? panel_raised : clear,
+                                           .radius = 4,
+                                           .events = _headers[c],
+                                           .grow = column.width == 0 ? 1.0f : 0.0f,
+                                           .padding = {10, 0},
+                                           .align_x = column.right ? vui::align_t::end : vui::align_t::start,
+                                           .children = {std::move(label)}});
     }
 
     const auto bounds = _body.bounds();
@@ -336,51 +335,51 @@ public:
     const auto first = std::size_t(top / row_height);
     const auto last = std::min(order_.size(), first + std::size_t(height / row_height) + 2);
 
-    ui::box_t body{.size = {300, 200},
-                   .color = chart_back,
-                   .radius = 6,
-                   .border_width = _body.focus_visible() ? 2.0f : 0.0f,
-                   .border_color = t.focus_ring,
-                   .events = _body,
-                   .grow = 1,
-                   .align_x = ui::align_t::start,
-                   .align_y = ui::align_t::start,
-                   .clip = true};
+    vui::box_t body{.size = {300, 200},
+                    .color = chart_back,
+                    .radius = 6,
+                    .border_width = _body.focus_visible() ? 2.0f : 0.0f,
+                    .border_color = t.focus_ring,
+                    .events = _body,
+                    .grow = 1,
+                    .align_x = vui::align_t::start,
+                    .align_y = vui::align_t::start,
+                    .clip = true};
     for (std::size_t i = first; i < last; ++i)
     {
       const auto &r = rows[order_[i]];
       const bool chosen = r.pid == _selected && _has_selection;
       const bool lit = int(i) == _hovered;
-      ui::row_t cells{.align = ui::align_t::center};
+      vui::row_t cells{.align = vui::align_t::center};
       for (std::size_t c = 0; c < columns.size(); ++c)
         cells.children.push_back(cell(c, r));
-      body.children.push_back(ui::at_t{.x = 0,
-                                       .y = float(i) * row_height - top,
-                                       .children = {ui::box_t{.size = {int(width), int(row_height)},
-                                                              .color = chosen ? faded(t.accent, 0.35f) : (lit ? ui::color_t{1, 1, 1, 0.05f} : clear),
-                                                              .align_x = ui::align_t::stretch,
-                                                              .children = {std::move(cells)}}}});
+      body.children.push_back(vui::at_t{.x = 0,
+                                        .y = float(i) * row_height - top,
+                                        .children = {vui::box_t{.size = {int(width), int(row_height)},
+                                                                .color = chosen ? faded(t.accent, 0.35f) : (lit ? vui::color_t{1, 1, 1, 0.05f} : clear),
+                                                                .align_x = vui::align_t::stretch,
+                                                                .children = {std::move(cells)}}}});
     }
     if (order_.empty())
-      body.children.push_back(ui::at_t{.x = 16, .y = 14, .children = {muted("No process matches.")}});
+      body.children.push_back(vui::at_t{.x = 16, .y = 14, .children = {muted("No process matches.")}});
     const float content = float(order_.size()) * row_height;
     if (content > height && bounds.height > 0)
     {
       const float thumb = std::max(24.0f, height * height / content);
       const float y = top / scroll_limit(height) * (height - thumb);
-      body.children.push_back(ui::at_t{.x = width - 9, .y = y, .children = {ui::box_t{.size = {6, int(thumb)}, .color = _thumb.held() || _thumb.hovered() ? t.border_hovered : t.scrollbar, .radius = 3, .events = _thumb}}});
+      body.children.push_back(vui::at_t{.x = width - 9, .y = y, .children = {vui::box_t{.size = {6, int(thumb)}, .color = _thumb.held() || _thumb.hovered() ? t.border_hovered : t.scrollbar, .radius = 3, .events = _thumb}}});
     }
-    return ui::column_t{.gap = 4, .align = ui::align_t::stretch, .children = {std::move(header), std::move(body)}};
+    return vui::column_t{.gap = 4, .align = vui::align_t::stretch, .children = {std::move(header), std::move(body)}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto heads = ui::subscribe<ui::press_event_t>(_headers);
-    auto keys = ui::subscribe<vui::key_event_t>(_body);
-    auto drags = ui::subscribe<ui::drag_event_t>(_body, _thumb);
-    auto wheels = ui::subscribe<ui::wheel_event_t>(_body, _thumb);
-    auto hovers = ui::subscribe<ui::hover_event_t>(_body);
-    auto events = ui::merge(scope, heads, keys, drags, wheels, hovers);
+    auto heads = vui::subscribe<vui::press_event_t>(_headers);
+    auto keys = vui::subscribe<vui::key_event_t>(_body);
+    auto drags = vui::subscribe<vui::drag_event_t>(_body, _thumb);
+    auto wheels = vui::subscribe<vui::wheel_event_t>(_body, _thumb);
+    auto hovers = vui::subscribe<vui::hover_event_t>(_body);
+    auto events = vui::merge(scope, heads, keys, drags, wheels, hovers);
     while (auto event = co_await events)
     {
       const float height = float(std::max(_body.bounds().height, int(row_height)));
@@ -437,13 +436,13 @@ public:
         {
           const float content = float(order().size()) * row_height;
           const float thumb = std::max(24.0f, height * height / std::max(content, 1.0f));
-          if (drag.phase == ui::drag_phase_t::begin)
+          if (drag.phase == vui::drag_phase_t::begin)
             _grab = float(drag.position.y) - float(_body.bounds().y) - clamped(height) / std::max(scroll_limit(height), 1.0f) * (height - thumb);
-          else if (drag.phase == ui::drag_phase_t::move && height > thumb)
+          else if (drag.phase == vui::drag_phase_t::move && height > thumb)
             _scroll = (float(drag.position.y) - float(_body.bounds().y) - _grab) / (height - thumb) * scroll_limit(height);
           break;
         }
-        if (drag.phase != ui::drag_phase_t::begin)
+        if (drag.phase != vui::drag_phase_t::begin)
           break;
         const long at = row_at(drag.position.y);
         if (at >= 0 && std::size_t(at) < order().size())
@@ -487,11 +486,11 @@ private:
     return std::clamp(_scroll, 0.0f, scroll_limit(height));
   }
 
-  ui::node_t cell(std::size_t c, const row_t &r) const
+  vui::node_t cell(std::size_t c, const row_t &r) const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     const auto &column = columns[c];
-    ui::box_t box{.size = {column.width, int(row_height)}, .color = clear, .grow = column.width == 0 ? 1.0f : 0.0f, .padding = {10, 0}, .align_x = column.right ? ui::align_t::end : ui::align_t::start};
+    vui::box_t box{.size = {column.width, int(row_height)}, .color = clear, .grow = column.width == 0 ? 1.0f : 0.0f, .padding = {10, 0}, .align_x = column.right ? vui::align_t::end : vui::align_t::start};
     switch (c)
     {
     case 0:
@@ -505,18 +504,18 @@ private:
     case 2:
     {
       const auto color = state_color(r.state);
-      box.children.push_back(ui::box_t{.color = faded(color, 0.16f),
-                                       .radius = 9,
-                                       .padding = {8, 2},
-                                       .children = {ui::row_t{.gap = 6, .align = ui::align_t::center, .children = {ui::box_t{.size = {6, 6}, .color = color, .radius = 3}, text(sys::to_string(r.state), 12, color)}}}});
+      box.children.push_back(vui::box_t{.color = faded(color, 0.16f),
+                                        .radius = 9,
+                                        .padding = {8, 2},
+                                        .children = {vui::row_t{.gap = 6, .align = vui::align_t::center, .children = {vui::box_t{.size = {6, 6}, .color = color, .radius = 3}, text(sys::to_string(r.state), 12, color)}}}});
       break;
     }
     case 3:
     {
       // A bar behind the number, as hot as the process.
       const float share = std::clamp(r.cpu / 100.0f, 0.0f, 1.0f);
-      box.align_x = ui::align_t::end;
-      box.children.push_back(ui::at_t{.x = -10, .y = 4, .children = {ui::box_t{.size = {std::max(int(float(column.width - 4) * share), share > 0 ? 2 : 0), int(row_height) - 8}, .color = faded(cpu_color, 0.18f + 0.5f * share), .radius = 3}}});
+      box.align_x = vui::align_t::end;
+      box.children.push_back(vui::at_t{.x = -10, .y = 4, .children = {vui::box_t{.size = {std::max(int(float(column.width - 4) * share), share > 0 ? 2 : 0), int(row_height) - 8}, .color = faded(cpu_color, 0.18f + 0.5f * share), .radius = 3}}});
       box.children.push_back(text(r.partial ? "-" : fixed(r.cpu, 1), 12, t.text, true));
       break;
     }
@@ -610,19 +609,19 @@ private:
     return -1;
   }
 
-  void select(std::size_t index, ui::scope_t &scope)
+  void select(std::size_t index, vui::scope_t &scope)
   {
     const auto pid = (*props.rows)[order()[index]].pid;
     if (_has_selection && pid == _selected)
       return;
     _selected = pid;
     _has_selection = true;
-    ui::emit(selected, process_selected_t{pid}, scope);
+    vui::emit(selected, process_selected_t{pid}, scope);
   }
 
-  std::array<ui::input_source_t, 6> _headers;
-  ui::input_source_t _body{ui::focusable};
-  ui::input_source_t _thumb;
+  std::array<vui::input_source_t, 6> _headers;
+  vui::input_source_t _body{vui::focusable};
+  vui::input_source_t _thumb;
   int _sort = 3;
   bool _descending = true;
   float _scroll = 0;
@@ -696,7 +695,7 @@ enum class view_t
 
 struct task_manager_t
 {
-  explicit task_manager_t(std::shared_ptr<ui::frame_stats_t> stats)
+  explicit task_manager_t(std::shared_ptr<vui::frame_stats_t> stats)
     : probe(std::make_unique<sys::probe_t>())
     , machine(probe->machine())
     , frame(std::move(stats))
@@ -712,7 +711,7 @@ struct task_manager_t
   // Owned until the sampler takes it.
   std::unique_ptr<sys::probe_t> probe;
   sys::machine_t machine;
-  std::shared_ptr<ui::frame_stats_t> frame;
+  std::shared_ptr<vui::frame_stats_t> frame;
 
   tab_t tab = tab_t::performance;
   view_t view_kind = view_t::cpu;
@@ -727,30 +726,30 @@ struct task_manager_t
   sys::snapshot_t last;
   std::deque<float> cpu_history, memory_history, swap_history, cost_history;
   std::vector<std::deque<float>> core_history;
-  std::shared_ptr<ui::heatmap_data_t> heat = std::make_shared<ui::heatmap_data_t>();
+  std::shared_ptr<vui::heatmap_data_t> heat = std::make_shared<vui::heatmap_data_t>();
   std::shared_ptr<const std::vector<row_t>> rows = std::make_shared<const std::vector<row_t>>();
   std::unordered_map<std::uint32_t, std::deque<float>> process_history;
   std::uint64_t threads = 0;
   std::size_t samples = 0;
 
   // The widgets.
-  ui::button_t performance_tab, processes_tab;
-  ui::input_source_t cpu_card, memory_card;
+  vui::button_t performance_tab, processes_tab;
+  vui::input_source_t cpu_card, memory_card;
   chart_t cpu_chart, memory_chart, cpu_spark, memory_spark, swap_spark, cost_spark, process_chart;
   std::deque<chart_t> core_charts;
-  ui::combobox_t core_mode_box;
-  ui::line_edit_t filter_edit;
-  ui::checkbox_t running_box;
+  vui::combobox_t core_mode_box;
+  vui::line_edit_t filter_edit;
+  vui::checkbox_t running_box;
   process_table_t table;
-  ui::text_edit_t activity;
-  ui::input_source_t heat_area;
+  vui::text_edit_t activity;
+  vui::input_source_t heat_area;
 
   static std::vector<float> values(const std::deque<float> &d)
   {
     return {d.begin(), d.end()};
   }
 
-  void take(sys::snapshot_t s, ui::scope_t &scope)
+  void take(sys::snapshot_t s, vui::scope_t &scope)
   {
     ++samples;
     const auto cores = core_history.size();
@@ -823,55 +822,55 @@ struct task_manager_t
 
   // ---- views
 
-  ui::node_t card(const ui::input_source_t *source, bool chosen, std::string title, std::string value, std::string detail, const chart_t &spark, chart_t::props_t spark_props) const
+  vui::node_t card(const vui::input_source_t *source, bool chosen, std::string title, std::string value, std::string detail, const chart_t &spark, chart_t::props_t spark_props) const
   {
-    const auto &t = ui::theme();
-    return ui::box_t{.color = chosen ? panel_raised : panel,
-                     .radius = 10,
-                     .border_width = chosen ? 1.5f : 0.0f,
-                     .border_color = faded(spark_props.color, 0.7f),
-                     .events = source ? ui::event_ref_t(*source) : ui::event_ref_t{},
-                     .padding = {14, 10},
-                     .align_x = ui::align_t::stretch,
-                     .children = {ui::column_t{.gap = 4,
-                                               .align = ui::align_t::stretch,
-                                               .children = {ui::row_t{.align = ui::align_t::baseline, .children = {text(std::move(title), 13, t.text_muted), ui::spacer_t{}, text(std::move(value), 18, spark_props.color)}},
-                                                            muted(std::move(detail), 12),
-                                                            ui::mount(spark, std::move(spark_props))}}}};
+    const auto &t = vui::theme();
+    return vui::box_t{.color = chosen ? panel_raised : panel,
+                      .radius = 10,
+                      .border_width = chosen ? 1.5f : 0.0f,
+                      .border_color = faded(spark_props.color, 0.7f),
+                      .events = source ? vui::event_ref_t(*source) : vui::event_ref_t{},
+                      .padding = {14, 10},
+                      .align_x = vui::align_t::stretch,
+                      .children = {vui::column_t{.gap = 4,
+                                                 .align = vui::align_t::stretch,
+                                                 .children = {vui::row_t{.align = vui::align_t::baseline, .children = {text(std::move(title), 13, t.text_muted), vui::spacer_t{}, text(std::move(value), 18, spark_props.color)}},
+                                                              muted(std::move(detail), 12),
+                                                              vui::mount(spark, std::move(spark_props))}}}};
   }
 
-  ui::node_t sidebar() const
+  vui::node_t sidebar() const
   {
     const float cpu = cpu_history.empty() ? 0 : cpu_history.back() * 100;
     const auto cost = last.cost;
-    return ui::column_t{
+    return vui::column_t{
       .gap = 10,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .children = {card(&cpu_card, view_kind == view_t::cpu, "CPU", fixed(cpu, 0) + "%", std::to_string(machine.logical_cores) + " logical processors", cpu_spark, {.values = values(cpu_history), .color = cpu_color, .height = 26, .grid = false}),
                    card(&memory_card, view_kind == view_t::memory, "Memory", bytes(last.memory_used), "of " + bytes(last.memory_total), memory_spark, {.values = values(memory_history), .color = memory_color, .height = 26, .grid = false}),
                    card(nullptr, false, "Swap", bytes(last.swap_used), last.swap_total ? "of " + bytes(last.swap_total) : "none configured", swap_spark, {.values = values(swap_history), .color = swap_color, .height = 26, .grid = false}),
                    card(nullptr, false, "Sampler", ms(cost), "per snapshot, on its own thread", cost_spark, {.values = values(cost_history), .color = sampler_color, .height = 26, .grid = false, .scale = 20, .unit = " ms"})}};
   }
 
-  ui::node_t stat(std::string name, std::string value) const
+  vui::node_t stat(std::string name, std::string value) const
   {
-    return ui::column_t{.gap = 2, .children = {muted(std::move(name), 12), text(std::move(value), 17, ui::theme().text)}};
+    return vui::column_t{.gap = 2, .children = {muted(std::move(name), 12), text(std::move(value), 17, vui::theme().text)}};
   }
 
-  ui::node_t cpu_view() const
+  vui::node_t cpu_view() const
   {
     const auto cores = core_charts.size();
-    ui::node_t per_core;
+    vui::node_t per_core;
     if (core_mode == 0)
     {
-      ui::grid_t grid{.columns = int(std::min<std::size_t>(cores, 8)), .gap_x = 8, .gap_y = 6, .align = ui::align_t::stretch};
+      vui::grid_t grid{.columns = int(std::min<std::size_t>(cores, 8)), .gap_x = 8, .gap_y = 6, .align = vui::align_t::stretch};
       for (std::size_t c = 0; c < cores; ++c)
       {
         const float now = core_history[c].empty() ? 0 : core_history[c].back() * 100;
-        grid.children.push_back(ui::column_t{.gap = 2,
-                                             .align = ui::align_t::stretch,
-                                             .children = {muted(std::to_string(c) + "  " + fixed(now, 0) + "%", 11),
-                                                          ui::mount(core_charts[c], {.values = values(core_history[c]), .color = cpu_color, .height = cores > 16 ? 22 : 30, .grid = false})}});
+        grid.children.push_back(vui::column_t{.gap = 2,
+                                              .align = vui::align_t::stretch,
+                                              .children = {muted(std::to_string(c) + "  " + fixed(now, 0) + "%", 11),
+                                                           vui::mount(core_charts[c], {.values = values(core_history[c]), .color = cpu_color, .height = cores > 16 ? 22 : 30, .grid = false})}});
       }
       per_core = std::move(grid);
     }
@@ -879,78 +878,78 @@ struct task_manager_t
     {
       const auto heat_bounds = heat_area.bounds();
       const int heat_height = std::clamp(int(cores) * 6, 48, 120);
-      ui::box_t heatmap{.size = {100, heat_height}, .color = chart_back, .radius = 6, .events = heat_area, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true};
+      vui::box_t heatmap{.size = {100, heat_height}, .color = chart_back, .radius = 6, .events = heat_area, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true};
       if (heat_bounds.width > 0)
-        heatmap.children.push_back(ui::heatmap_t{.size = {heat_bounds.width, heat_height}, .data = heat, .low = 0, .high = 1});
-      per_core = ui::column_t{.gap = 4, .align = ui::align_t::stretch, .children = {std::move(heatmap), muted("One row per core over the last two minutes, the newest on the right. Brighter is busier.", 11)}};
+        heatmap.children.push_back(vui::heatmap_t{.size = {heat_bounds.width, heat_height}, .data = heat, .low = 0, .high = 1});
+      per_core = vui::column_t{.gap = 4, .align = vui::align_t::stretch, .children = {std::move(heatmap), muted("One row per core over the last two minutes, the newest on the right. Brighter is busier.", 11)}};
     }
 
     const float cpu = cpu_history.empty() ? 0 : cpu_history.back() * 100;
-    return ui::column_t{
+    return vui::column_t{
       .gap = 14,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .children = {
         section("CPU", machine.cpu_name,
-                {filling(ui::mount(cpu_chart, {.values = values(cpu_history), .color = cpu_color, .height = 110, .readout = true})),
-                 ui::row_t{.gap = 36,
-                           .children = {stat("Utilization", fixed(cpu, 0) + "%"), stat("Processes", grouped(last.processes.size())), stat("Threads", grouped(threads)), stat("Up time", duration(last.uptime))}}},
+                {filling(vui::mount(cpu_chart, {.values = values(cpu_history), .color = cpu_color, .height = 110, .readout = true})),
+                 vui::row_t{.gap = 36,
+                            .children = {stat("Utilization", fixed(cpu, 0) + "%"), stat("Processes", grouped(last.processes.size())), stat("Threads", grouped(threads)), stat("Up time", duration(last.uptime))}}},
                 1),
-        section("Per core", ui::mount(core_mode_box, {.options = {"Charts, last minute", "Heatmap, two minutes"}, .selected = core_mode}), {std::move(per_core)}),
+        section("Per core", vui::mount(core_mode_box, {.options = {"Charts, last minute", "Heatmap, two minutes"}, .selected = core_mode}), {std::move(per_core)}),
       }};
   }
 
-  ui::node_t memory_view() const
+  vui::node_t memory_view() const
   {
     const double used = last.memory_total ? double(last.memory_used) / double(last.memory_total) : 0;
     // In use against available, as one bar.
-    ui::row_t bar{.align = ui::align_t::stretch,
-                  .children = {ui::box_t{.size = {0, 26}, .color = faded(memory_color, 0.75f), .radius = 5, .grow = float(std::max(used, 0.001))},
-                               ui::box_t{.size = {0, 26}, .color = faded(memory_color, 0.15f), .radius = 5, .grow = float(std::max(1 - used, 0.001))}}};
-    return ui::column_t{
+    vui::row_t bar{.align = vui::align_t::stretch,
+                   .children = {vui::box_t{.size = {0, 26}, .color = faded(memory_color, 0.75f), .radius = 5, .grow = float(std::max(used, 0.001))},
+                                vui::box_t{.size = {0, 26}, .color = faded(memory_color, 0.15f), .radius = 5, .grow = float(std::max(1 - used, 0.001))}}};
+    return vui::column_t{
       .gap = 14,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .children = {section("Memory", bytes(last.memory_total) + " installed",
-                           {filling(ui::mount(memory_chart, {.values = values(memory_history), .color = memory_color, .height = 110, .readout = true})),
+                           {filling(vui::mount(memory_chart, {.values = values(memory_history), .color = memory_color, .height = 110, .readout = true})),
                             std::move(bar),
-                            ui::row_t{.gap = 36,
-                                      .children = {stat("In use", bytes(last.memory_used)), stat("Available", bytes(last.memory_total - std::min(last.memory_used, last.memory_total))),
-                                                   stat("Swap", bytes(last.swap_used) + " / " + bytes(last.swap_total)), stat("Processes", grouped(last.processes.size()))}}},
+                            vui::row_t{.gap = 36,
+                                       .children = {stat("In use", bytes(last.memory_used)), stat("Available", bytes(last.memory_total - std::min(last.memory_used, last.memory_total))),
+                                                    stat("Swap", bytes(last.swap_used) + " / " + bytes(last.swap_total)), stat("Processes", grouped(last.processes.size()))}}},
                            1),
                    section("Biggest processes", "by memory", {biggest()})}};
   }
 
-  ui::node_t biggest() const
+  vui::node_t biggest() const
   {
     std::vector<const row_t *> by_memory;
     for (const auto &r : *rows)
       by_memory.push_back(&r);
     const auto n = std::min<std::size_t>(6, by_memory.size());
     std::partial_sort(by_memory.begin(), by_memory.begin() + std::ptrdiff_t(n), by_memory.end(), [](const row_t *a, const row_t *b) { return a->memory > b->memory; });
-    ui::column_t list{.gap = 6, .align = ui::align_t::stretch};
+    vui::column_t list{.gap = 6, .align = vui::align_t::stretch};
     const double top = n > 0 ? double(std::max<std::uint64_t>(by_memory[0]->memory, 1)) : 1;
     for (std::size_t i = 0; i < n; ++i)
     {
       const auto &r = *by_memory[i];
-      list.children.push_back(ui::row_t{.gap = 10,
-                                        .align = ui::align_t::center,
-                                        .children = {ui::box_t{.size = {180, 0}, .color = clear, .align_x = ui::align_t::start, .clip = true, .children = {text(r.name, 13, ui::theme().text)}},
-                                                     ui::box_t{.size = {int(260 * double(r.memory) / top) + 2, 10}, .color = faded(memory_color, 0.6f), .radius = 3},
-                                                     ui::spacer_t{},
-                                                     text(bytes(r.memory), 12, ui::theme().text_muted, true)}});
+      list.children.push_back(vui::row_t{.gap = 10,
+                                         .align = vui::align_t::center,
+                                         .children = {vui::box_t{.size = {180, 0}, .color = clear, .align_x = vui::align_t::start, .clip = true, .children = {text(r.name, 13, vui::theme().text)}},
+                                                      vui::box_t{.size = {int(260 * double(r.memory) / top) + 2, 10}, .color = faded(memory_color, 0.6f), .radius = 3},
+                                                      vui::spacer_t{},
+                                                      text(bytes(r.memory), 12, vui::theme().text_muted, true)}});
     }
     return list;
   }
 
-  ui::node_t performance() const
+  vui::node_t performance() const
   {
-    return ui::row_t{.gap = 16,
-                     .align = ui::align_t::stretch,
-                     .grow = 1,
-                     .children = {ui::box_t{.size = {250, 0}, .color = clear, .align_x = ui::align_t::stretch, .align_y = ui::align_t::start, .children = {sidebar()}},
-                                  filling(view_kind == view_t::cpu ? cpu_view() : memory_view())}};
+    return vui::row_t{.gap = 16,
+                      .align = vui::align_t::stretch,
+                      .grow = 1,
+                      .children = {vui::box_t{.size = {250, 0}, .color = clear, .align_x = vui::align_t::stretch, .align_y = vui::align_t::start, .children = {sidebar()}},
+                                   filling(view_kind == view_t::cpu ? cpu_view() : memory_view())}};
   }
 
-  ui::node_t details() const
+  vui::node_t details() const
   {
     const row_t *r = nullptr;
     if (has_selected)
@@ -974,36 +973,36 @@ struct task_manager_t
       v /= peak;
     const auto color = state_color(r->state);
     return section("Details", "pid " + std::to_string(r->pid),
-                   {text(r->name, 17, ui::theme().text),
-                    ui::row_t{.gap = 6, .align = ui::align_t::center, .children = {ui::box_t{.size = {8, 8}, .color = color, .radius = 4}, text(sys::to_string(r->state), 13, color)}},
+                   {text(r->name, 17, vui::theme().text),
+                    vui::row_t{.gap = 6, .align = vui::align_t::center, .children = {vui::box_t{.size = {8, 8}, .color = color, .radius = 4}, text(sys::to_string(r->state), 13, color)}},
                     muted("CPU, last minute, up to " + fixed(peak * 100, 1) + "%", 12),
-                    ui::mount(process_chart, {.values = std::move(cpu), .color = cpu_color, .height = 90, .readout = true, .scale = peak * 100}),
-                    ui::row_t{.gap = 28, .children = {stat("CPU", r->partial ? "-" : fixed(r->cpu, 1) + "%"), stat("Memory", bytes(r->memory)), stat("Threads", std::to_string(r->threads))}},
-                    r->partial ? muted("The system does not tell this user\neverything about that process.", 12) : ui::node_t(ui::spacer_t{.grow = 0})});
+                    vui::mount(process_chart, {.values = std::move(cpu), .color = cpu_color, .height = 90, .readout = true, .scale = peak * 100}),
+                    vui::row_t{.gap = 28, .children = {stat("CPU", r->partial ? "-" : fixed(r->cpu, 1) + "%"), stat("Memory", bytes(r->memory)), stat("Threads", std::to_string(r->threads))}},
+                    r->partial ? muted("The system does not tell this user\neverything about that process.", 12) : vui::node_t(vui::spacer_t{.grow = 0})});
   }
 
-  ui::node_t processes() const
+  vui::node_t processes() const
   {
-    return ui::row_t{
+    return vui::row_t{
       .gap = 16,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .grow = 1,
       .children = {
-        filling(ui::column_t{.gap = 10,
-                             .align = ui::align_t::stretch,
-                             .children = {ui::row_t{.gap = 14,
-                                                    .align = ui::align_t::center,
-                                                    .children = {ui::mount(filter_edit, {.text = filter, .placeholder = "filter by name or pid", .columns = 28}),
-                                                                 ui::mount(running_box, {.label = "Running only", .checked = running_only}), ui::spacer_t{},
-                                                                 muted(grouped(table.shown()) + " of " + grouped(rows->size()) + " processes  ·  " + grouped(threads) + " threads", 12)}},
-                                          filling(ui::mount(table, {.rows = rows, .filter = filter, .running_only = running_only})),
-                                          muted("Activity", 12),
-                                          ui::mount(activity, {.read_only = true, .columns = 40, .rows = 5, .follow = true, .max_lines = 2000})}}),
-        ui::box_t{.size = {300, 0}, .color = clear, .align_x = ui::align_t::stretch, .align_y = ui::align_t::start, .children = {details()}},
+        filling(vui::column_t{.gap = 10,
+                              .align = vui::align_t::stretch,
+                              .children = {vui::row_t{.gap = 14,
+                                                      .align = vui::align_t::center,
+                                                      .children = {vui::mount(filter_edit, {.text = filter, .placeholder = "filter by name or pid", .columns = 28}),
+                                                                   vui::mount(running_box, {.label = "Running only", .checked = running_only}), vui::spacer_t{},
+                                                                   muted(grouped(table.shown()) + " of " + grouped(rows->size()) + " processes  ·  " + grouped(threads) + " threads", 12)}},
+                                           filling(vui::mount(table, {.rows = rows, .filter = filter, .running_only = running_only})),
+                                           muted("Activity", 12),
+                                           vui::mount(activity, {.read_only = true, .columns = 40, .rows = 5, .follow = true, .max_lines = 2000})}}),
+        vui::box_t{.size = {300, 0}, .color = clear, .align_x = vui::align_t::stretch, .align_y = vui::align_t::start, .children = {details()}},
       }};
   }
 
-  ui::node_t footer() const
+  vui::node_t footer() const
   {
     const auto &f = *frame;
     return muted("frame: views " + ms(f.views) + " · layout " + ms(f.layout) + " · display list " + ms(f.display_list) + " · render " + ms(f.render) + "   " + grouped(f.prims) + " prims in " + grouped(f.runs) + " runs · " +
@@ -1011,23 +1010,23 @@ struct task_manager_t
                  11);
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    const auto &t = ui::theme();
-    return ui::column_t{
+    const auto &t = vui::theme();
+    return vui::column_t{
       .gap = 16,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .padding = 20,
-      .children = {ui::row_t{.gap = 10,
-                             .align = ui::align_t::center,
-                             .children = {text("vui task manager", 22, t.text), ui::box_t{.size = {12, 0}, .color = clear},
-                                          ui::mount(performance_tab, {.label = "Performance", .primary = tab == tab_t::performance}),
-                                          ui::mount(processes_tab, {.label = "Processes", .primary = tab == tab_t::processes}), ui::spacer_t{},
-                                          muted(machine.os_name + "  ·  up " + duration(last.uptime), 12)}},
+      .children = {vui::row_t{.gap = 10,
+                              .align = vui::align_t::center,
+                              .children = {text("vui task manager", 22, t.text), vui::box_t{.size = {12, 0}, .color = clear},
+                                           vui::mount(performance_tab, {.label = "Performance", .primary = tab == tab_t::performance}),
+                                           vui::mount(processes_tab, {.label = "Processes", .primary = tab == tab_t::processes}), vui::spacer_t{},
+                                           muted(machine.os_name + "  ·  up " + duration(last.uptime), 12)}},
                    tab == tab_t::performance ? performance() : processes(), footer()}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     vio::event_pipe_t<sys::snapshot_t> pipe(scope.loop(),
                                             [this, &scope](sys::snapshot_t &&s)
@@ -1037,12 +1036,12 @@ struct task_manager_t
                                             });
     sampler_t sampler(std::move(probe), pipe, 1s);
 
-    auto presses = ui::subscribe<ui::press_event_t>(performance_tab.press, processes_tab.press, cpu_card, memory_card);
-    auto edits = ui::subscribe<ui::line_edit_event_t>(filter_edit.changed);
-    auto toggles = ui::subscribe<ui::toggle_event_t>(running_box.changed);
-    auto picks = ui::subscribe<process_selected_t>(table.selected);
-    auto modes = ui::subscribe<ui::select_event_t>(core_mode_box.changed);
-    auto events = ui::merge(scope, presses, edits, toggles, picks, modes);
+    auto presses = vui::subscribe<vui::press_event_t>(performance_tab.press, processes_tab.press, cpu_card, memory_card);
+    auto edits = vui::subscribe<vui::line_edit_event_t>(filter_edit.changed);
+    auto toggles = vui::subscribe<vui::toggle_event_t>(running_box.changed);
+    auto picks = vui::subscribe<process_selected_t>(table.selected);
+    auto modes = vui::subscribe<vui::select_event_t>(core_mode_box.changed);
+    auto events = vui::merge(scope, presses, edits, toggles, picks, modes);
     while (auto event = co_await events)
     {
       switch (event->index())
@@ -1142,10 +1141,10 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      auto stats = std::make_shared<ui::frame_stats_t>();
-      ui::run_config_t config;
-      config.on_stats = [stats](const ui::frame_stats_t &s) { *stats = s; };
-      co_await ui::run(*window, task_manager_t{stats}, std::move(config));
+      auto stats = std::make_shared<vui::frame_stats_t>();
+      vui::run_config_t config;
+      config.on_stats = [stats](const vui::frame_stats_t &s) { *stats = s; };
+      co_await vui::run(*window, task_manager_t{stats}, std::move(config));
       co_await std::move(closing);
       co_return 0;
     });

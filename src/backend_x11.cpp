@@ -1664,20 +1664,20 @@ void x11_window_t::handle(XEvent &event)
       }
       break;
     }
-    button_t button = button_t::other;
+    pointer_button_t button = pointer_button_t::other;
     if (number == 1)
     {
-      button = button_t::left;
+      button = pointer_button_t::left;
       _display.left_button(this, pressed);
     }
     else if (number == 2)
-      button = button_t::middle;
+      button = pointer_button_t::middle;
     else if (number == 3)
-      button = button_t::right;
+      button = pointer_button_t::right;
     else if (number == 8)
-      button = button_t::back;
+      button = pointer_button_t::back;
     else if (number == 9)
-      button = button_t::forward;
+      button = pointer_button_t::forward;
     _window.on_input(pointer_button_event_t{button, pressed, at, modifiers});
     break;
   }
@@ -1992,7 +1992,7 @@ void x11_window_t::drag_ended(drop_action_t action, int root_x, int root_y, unsi
   Window child = None;
   XTranslateCoordinates(_display.display, _display.root, _handle, root_x, root_y, &x, &y, &child);
   _window.on_input(drag_end_event_t{action});
-  _window.on_input(pointer_button_event_t{button_t::left, false, {static_cast<double>(x), static_cast<double>(y)}, translate_state(state)});
+  _window.on_input(pointer_button_event_t{pointer_button_t::left, false, {static_cast<double>(x), static_cast<double>(y)}, translate_state(state)});
 }
 
 bool x11_window_t::start_drag(drag_data_t data, drop_action_t allowed)

@@ -116,7 +116,7 @@ struct renderer_t
     device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
     event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
-    auto chain = vui::d3d12::create_swap_chain(window, queue, {.buffer_count = buffers});
+    auto chain = vui::d3d12_create_swap_chain(window, queue, {.buffer_count = buffers});
     if (!chain)
     {
       std::println(stderr, "swap chain: {}", chain.error().msg);
@@ -163,7 +163,7 @@ struct renderer_t
   {
     for (auto *&target : targets)
       release(target);
-    if (vui::d3d12::resize_swap_chain(swap_chain, framebuffer))
+    if (vui::d3d12_resize_swap_chain(swap_chain, framebuffer))
       make_targets();
   }
 

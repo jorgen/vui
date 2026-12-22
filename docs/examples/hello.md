@@ -18,23 +18,23 @@ A window with one component in it: two boxes to press and a count.
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc, dec;
+  vui::input_source_t inc, dec;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .padding = 16,
-                     .children = {
-                       ui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
-                       ui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
-                       ui::text_t{.text = "count: " + std::to_string(count), .size = 16},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .padding = 16,
+                      .children = {
+                        vui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
+                        vui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
+                        vui::text_t{.text = "count: " + std::to_string(count), .size = 16},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }
@@ -64,12 +64,12 @@ auto closing = [](vui::window_t &window) -> vio::task_t<void> {
   co_await requests;
   window.close();
 }(*window);
-co_await ui::run(*window, counter_t{});
+co_await vui::run(*window, counter_t{});
 co_await std::move(closing);
 ```
 
 Open a display, open a window, and run the component in it. The `closing` task closes the
-window when the user asks, and that ends `ui::run`.
+window when the user asks, and that ends `vui::run`.
 
 ## Try
 
@@ -83,4 +83,4 @@ window when the user asks, and that ends `ui::run`.
 - [`box_t`](../reference/nodes.md#box_t), [`row_t`](../reference/nodes.md#row_t-and-column_t)
   and [`text_t`](../reference/nodes.md#text_t).
 - [`input_source_t`](../reference/input.md#input_source_t) and
-  [`ui::subscribe`](../reference/input.md#uisubscribe).
+  [`vui::subscribe`](../reference/input.md#vuisubscribe).

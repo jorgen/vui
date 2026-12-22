@@ -268,22 +268,22 @@ const char *css_cursor(cursor_t cursor)
   return "default";
 }
 
-button_t button_of(unsigned short button)
+pointer_button_t button_of(unsigned short button)
 {
   switch (button)
   {
   case 0:
-    return button_t::left;
+    return pointer_button_t::left;
   case 1:
-    return button_t::middle;
+    return pointer_button_t::middle;
   case 2:
-    return button_t::right;
+    return pointer_button_t::right;
   case 3:
-    return button_t::back;
+    return pointer_button_t::back;
   case 4:
-    return button_t::forward;
+    return pointer_button_t::forward;
   default:
-    return button_t::other;
+    return pointer_button_t::other;
   }
 }
 

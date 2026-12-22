@@ -28,7 +28,7 @@ with the button down, so that a click is not a drag:
 
 <!-- from: examples/ui_dragdrop.cpp -->
 ```cpp
-if (drag.phase == ui::drag_phase_t::begin)
+if (drag.phase == vui::drag_phase_t::begin)
 {
   pressed_at = drag.position;
   started = false;
@@ -48,7 +48,7 @@ Then one call hands the data to the window system:
 
 <!-- from: examples/ui_dragdrop.cpp -->
 ```cpp
-const bool started = ui::start_drag(scope, std::move(data), allowed);
+const bool started = vui::start_drag(scope, std::move(data), allowed);
 ```
 
 `data` is a `vui::drag_data_t`: paths, text, an object of the program's own, or bytes under a
@@ -74,7 +74,7 @@ Every zone is an input source, and one subscription hears them all:
 
 <!-- from: examples/ui_dragdrop.cpp -->
 ```cpp
-auto drops = ui::subscribe<ui::drop_event_t>(zones);
+auto drops = vui::subscribe<vui::drop_event_t>(zones);
 ```
 
 While something is dragged over a zone, the zone answers with what a drop would do:

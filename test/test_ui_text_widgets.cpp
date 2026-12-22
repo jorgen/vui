@@ -41,20 +41,19 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
 struct seen_t
 {
-  ui::rect_t rect;
-  const ui::input_source_t *source = nullptr;
+  vui::rect_t rect;
+  const vui::input_source_t *source = nullptr;
 };
 
 struct frame_t
 {
   std::vector<seen_t> items;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::run_t> runs;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
@@ -73,15 +72,15 @@ void drive(C &root, frame_t &frame, act_t act)
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {400, 300}});
-                   ui::run_config_t config;
-                   config.on_layout = [&frame](std::span<const ui::draw_item_t> items)
+                   vui::run_config_t config;
+                   config.on_layout = [&frame](std::span<const vui::draw_item_t> items)
                    {
                      frame.items.clear();
                      for (const auto &item : items)
                        frame.items.push_back({item.rect, item.box->events.source});
                    };
-                   config.on_display_list = [&frame](const ui::display_list_t &list) { frame.runs.assign(list.runs.begin(), list.runs.end()); };
-                   auto running = ui::run(*window, root, std::move(config));
+                   config.on_display_list = [&frame](const vui::display_list_t &list) { frame.runs.assign(list.runs.begin(), list.runs.end()); };
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    co_await act(loop, *window);
                    window->close();
@@ -99,8 +98,8 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 void click(vui::window_t &window, vui::point_t at, vui::modifier_t modifiers = vui::modifier_t::none)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at, modifiers});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at, modifiers});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at, modifiers});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at, modifiers});
 }
 
 void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::modifier_t::none)
@@ -114,7 +113,7 @@ void type(vui::window_t &window, std::string text)
   window.impl()->on_input(vui::text_event_t{std::move(text)});
 }
 
-ui::rect_t rect_of(const frame_t &frame, const ui::input_source_t *source)
+vui::rect_t rect_of(const frame_t &frame, const vui::input_source_t *source)
 {
   for (const auto &s : frame.items)
   {
@@ -138,25 +137,25 @@ TEST_CASE("ui clip: a clipping box keeps its size, and cuts what it holds when d
 {
   struct root_t
   {
-    ui::input_source_t inside;
-    ui::input_source_t below;
+    vui::input_source_t inside;
+    vui::input_source_t below;
     int presses = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10,
-                          .children = {ui::box_t{.size = {100, 40},
-                                                 .color = {0.2f, 0.2f, 0.2f, 1},
-                                                 .border_width = 2,
-                                                 .align_x = ui::align_t::start,
-                                                 .align_y = ui::align_t::start,
-                                                 .clip = true,
-                                                 .children = {ui::box_t{.size = {300, 200}, .color = {1, 0, 0, 1}, .events = inside}}},
-                                       ui::box_t{.size = {50, 20}, .color = {0, 0, 1, 1}, .events = below}}};
+      return vui::column_t{.padding = 10,
+                           .children = {vui::box_t{.size = {100, 40},
+                                                   .color = {0.2f, 0.2f, 0.2f, 1},
+                                                   .border_width = 2,
+                                                   .align_x = vui::align_t::start,
+                                                   .align_y = vui::align_t::start,
+                                                   .clip = true,
+                                                   .children = {vui::box_t{.size = {300, 200}, .color = {1, 0, 0, 1}, .events = inside}}},
+                                        vui::box_t{.size = {50, 20}, .color = {0, 0, 1, 1}, .events = below}}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto presses_ = ui::subscribe<ui::press_event_t>(inside);
+      auto presses_ = vui::subscribe<vui::press_event_t>(inside);
       while (co_await presses_)
         ++presses;
     }
@@ -166,10 +165,10 @@ TEST_CASE("ui clip: a clipping box keeps its size, and cuts what it holds when d
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
           // Cut to the box less its border; what follows sits under the box's own 40, not the 200.
-          CHECK(rect_of(frame, &root.inside) == ui::rect_t{12, 12, 96, 36});
-          CHECK(rect_of(frame, &root.below) == ui::rect_t{10, 50, 50, 20});
-          CHECK(root.inside.bounds() == ui::rect_t{12, 12, 96, 36});
-          const auto cut = std::find_if(frame.runs.begin(), frame.runs.end(), [](const ui::run_t &run) { return run.clip[0] > -ui::run_t::clip_none; });
+          CHECK(rect_of(frame, &root.inside) == vui::rect_t{12, 12, 96, 36});
+          CHECK(rect_of(frame, &root.below) == vui::rect_t{10, 50, 50, 20});
+          CHECK(root.inside.bounds() == vui::rect_t{12, 12, 96, 36});
+          const auto cut = std::find_if(frame.runs.begin(), frame.runs.end(), [](const vui::run_t &run) { return run.clip[0] > -vui::run_t::clip_none; });
           REQUIRE(cut != frame.runs.end());
           CHECK(cut->clip[0] == doctest::Approx(12));
           CHECK(cut->clip[1] == doctest::Approx(12));
@@ -185,29 +184,29 @@ TEST_CASE("ui clip: a clipping box keeps its size, and cuts what it holds when d
 
 TEST_CASE("ui label: one text per line, quieter when muted")
 {
-  const auto one = ui::label("Name");
-  REQUIRE(std::holds_alternative<ui::text_t>(one));
-  CHECK(std::get<ui::text_t>(one).text == "Name");
-  const auto two = ui::label({.text = "a\nb", .muted = true});
-  REQUIRE(std::holds_alternative<ui::column_t>(two));
-  const auto &lines = std::get<ui::column_t>(two).children;
+  const auto one = vui::label("Name");
+  REQUIRE(std::holds_alternative<vui::text_t>(one));
+  CHECK(std::get<vui::text_t>(one).text == "Name");
+  const auto two = vui::label({.text = "a\nb", .muted = true});
+  REQUIRE(std::holds_alternative<vui::column_t>(two));
+  const auto &lines = std::get<vui::column_t>(two).children;
   REQUIRE(lines.size() == 2);
-  CHECK(std::get<ui::text_t>(lines[1]).text == "b");
-  CHECK(std::get<ui::text_t>(lines[1]).color == ui::theme().text_muted);
-  const auto mono = ui::label({.text = "0x1f", .monospace = true});
-  CHECK(std::get<ui::text_t>(mono).font == ui::monospace_font());
+  CHECK(std::get<vui::text_t>(lines[1]).text == "b");
+  CHECK(std::get<vui::text_t>(lines[1]).color == vui::theme().text_muted);
+  const auto mono = vui::label({.text = "0x1f", .monospace = true});
+  CHECK(std::get<vui::text_t>(mono).font == vui::monospace_font());
 }
 
 TEST_CASE("ui editor: keys move, select and edit by code point, word and line")
 {
-  ui::detail::text_editor_t e(true);
+  vui::detail::text_editor_t e(true);
   e.set_text("hello w\xc3\xb6rld\nsecond");
   CHECK(e.lines.size() == 2);
-  CHECK(e.caret == ui::detail::text_position_t{1, 6});
+  CHECK(e.caret == vui::detail::text_position_t{1, 6});
   const auto press = [&](vui::key_t k, vui::modifier_t m = vui::modifier_t::none) { return e.key(vui::key_event_t{k, 0, m, true}, 10, false); };
 
   press(vui::key_t::up);
-  CHECK(e.caret == ui::detail::text_position_t{0, 6});
+  CHECK(e.caret == vui::detail::text_position_t{0, 6});
   press(vui::key_t::end);
   // "ö" is two bytes and one column.
   CHECK(e.column(e.caret) == 11);
@@ -223,26 +222,26 @@ TEST_CASE("ui editor: keys move, select and edit by code point, word and line")
   CHECK(e.caret.byte == 0);
   press(vui::key_t::right, word | shift);
   CHECK(e.selected_text() == "hello ");
-  CHECK(e.type("bye ", false) == ui::detail::text_editor_t::outcome_t::edited);
+  CHECK(e.type("bye ", false) == vui::detail::text_editor_t::outcome_t::edited);
   CHECK(e.text() == "bye w\xc3\xb6rld\nsecond");
   press(vui::key_t::end, ctrl);
   press(vui::key_t::up, shift);
   CHECK(e.selected_text() == "rld\nsecond");
-  CHECK(press(vui::key_t::backspace) == ui::detail::text_editor_t::outcome_t::edited);
+  CHECK(press(vui::key_t::backspace) == vui::detail::text_editor_t::outcome_t::edited);
   CHECK(e.text() == "bye w\xc3\xb6");
-  CHECK(press(vui::key_t::enter) == ui::detail::text_editor_t::outcome_t::edited);
+  CHECK(press(vui::key_t::enter) == vui::detail::text_editor_t::outcome_t::edited);
   e.insert("a\tb\x01\r");
   CHECK(e.text() == "bye w\xc3\xb6\na   b");
-  CHECK(press(vui::key_t::c, ctrl) == ui::detail::text_editor_t::outcome_t::none);
+  CHECK(press(vui::key_t::c, ctrl) == vui::detail::text_editor_t::outcome_t::none);
   press(vui::key_t::a, ctrl);
-  CHECK(press(vui::key_t::c, ctrl) == ui::detail::text_editor_t::outcome_t::copy);
-  CHECK(e.key(vui::key_event_t{vui::key_t::x, 0, ctrl, true}, 10, true) == ui::detail::text_editor_t::outcome_t::none);
-  CHECK(e.type("z", true) == ui::detail::text_editor_t::outcome_t::none);
+  CHECK(press(vui::key_t::c, ctrl) == vui::detail::text_editor_t::outcome_t::copy);
+  CHECK(e.key(vui::key_event_t{vui::key_t::x, 0, ctrl, true}, 10, true) == vui::detail::text_editor_t::outcome_t::none);
+  CHECK(e.type("z", true) == vui::detail::text_editor_t::outcome_t::none);
 
-  ui::detail::text_editor_t line(false);
+  vui::detail::text_editor_t line(false);
   line.insert("one\ntwo");
   CHECK(line.text() == "one two");
-  CHECK(line.key(vui::key_event_t{vui::key_t::enter, 0, vui::modifier_t::none, true}, 1, false) == ui::detail::text_editor_t::outcome_t::submit);
+  CHECK(line.key(vui::key_event_t{vui::key_t::enter, 0, vui::modifier_t::none, true}, 1, false) == vui::detail::text_editor_t::outcome_t::submit);
   line.select_word({0, 5});
   CHECK(line.selected_text() == "two");
 }
@@ -255,17 +254,17 @@ TEST_CASE("ui line edit: typed text is asked for, the parent decides, and Enter 
     std::vector<std::string> submitted;
     bool digits_only = false;
     int refused = 0;
-    ui::line_edit_t edit;
+    vui::line_edit_t edit;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10, .children = {ui::label("Name"), ui::mount(edit, {.text = text, .placeholder = "nobody"})}};
+      return vui::column_t{.padding = 10, .children = {vui::label("Name"), vui::mount(edit, {.text = text, .placeholder = "nobody"})}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto changes = ui::subscribe<ui::line_edit_event_t>(edit.changed);
-      auto submits = ui::subscribe<ui::line_edit_event_t>(edit.submitted);
-      auto events = ui::merge(scope, changes, submits);
+      auto changes = vui::subscribe<vui::line_edit_event_t>(edit.changed);
+      auto submits = vui::subscribe<vui::line_edit_event_t>(edit.submitted);
+      auto events = vui::merge(scope, changes, submits);
       while (auto event = co_await events)
       {
         const auto &e = event->index() == 0 ? std::get<0>(*event) : std::get<1>(*event);
@@ -331,16 +330,16 @@ TEST_CASE("ui text edit: lines are typed, navigated and selected, and a click pl
 {
   struct root_t
   {
-    ui::text_edit_t edit{"one\ntwo"};
+    vui::text_edit_t edit{"one\ntwo"};
     int changes = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10, .children = {ui::mount(edit, {.columns = 20, .rows = 4})}};
+      return vui::column_t{.padding = 10, .children = {vui::mount(edit, {.columns = 20, .rows = 4})}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto changes_ = ui::subscribe<ui::text_edit_event_t>(edit.changed);
+      auto changes_ = vui::subscribe<vui::text_edit_event_t>(edit.changed);
       while (co_await changes_)
         ++changes;
     }
@@ -356,7 +355,7 @@ TEST_CASE("ui text edit: lines are typed, navigated and selected, and a click pl
           click(window, {double(area.x + 7), double(area.y + 5)});
           co_await settle(loop);
           CHECK(root.edit.area().focused());
-          CHECK(root.edit.caret() == ui::detail::text_position_t{0, 0});
+          CHECK(root.edit.caret() == vui::detail::text_position_t{0, 0});
           key(window, vui::key_t::end);
           key(window, vui::key_t::enter);
           type(window, "x");
@@ -370,7 +369,7 @@ TEST_CASE("ui text edit: lines are typed, navigated and selected, and a click pl
           // A click below the last line lands on it.
           click(window, {double(area.x + 7), double(area.y + area.height - 3)});
           co_await settle(loop);
-          CHECK(root.edit.caret() == ui::detail::text_position_t{2, 0});
+          CHECK(root.edit.caret() == vui::detail::text_position_t{2, 0});
           // A double click selects the word under it.
           click(window, {double(area.x + 7), double(area.y + 5)});
           click(window, {double(area.x + 7), double(area.y + 5)});
@@ -383,17 +382,17 @@ TEST_CASE("ui text edit: a read-only log takes lines from its parent, keeps the 
 {
   struct root_t
   {
-    ui::text_edit_t log;
+    vui::text_edit_t log;
     int fed = 0;
     bool done = false;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10, .children = {ui::mount(log, {.read_only = true, .columns = 30, .rows = 3, .follow = true, .max_lines = 50})}};
+      return vui::column_t{.padding = 10, .children = {vui::mount(log, {.read_only = true, .columns = 30, .rows = 3, .follow = true, .max_lines = 50})}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto ticks = ui::every(scope, 1ms);
+      auto ticks = vui::every(scope, 1ms);
       while (fed < 100 && co_await ticks)
       {
         // Two at a time, so a frame often sees more than one arrive.
@@ -438,16 +437,16 @@ TEST_CASE("ui hover: a subscriber is told where the pointer is over its input so
 {
   struct root_t
   {
-    ui::input_source_t area;
-    std::vector<ui::hover_event_t> seen;
+    vui::input_source_t area;
+    std::vector<vui::hover_event_t> seen;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10, .children = {ui::box_t{.size = {100, 50}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = area}}};
+      return vui::column_t{.padding = 10, .children = {vui::box_t{.size = {100, 50}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = area}}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto hovers = ui::subscribe<ui::hover_event_t>(area);
+      auto hovers = vui::subscribe<vui::hover_event_t>(area);
       while (auto hover = co_await hovers)
         seen.push_back(*hover);
     }
@@ -476,29 +475,29 @@ TEST_CASE("ui press: an input source nothing listens to for presses lets the pre
 {
   struct root_t
   {
-    ui::input_source_t card;
-    ui::input_source_t chart;
-    ui::input_source_t button;
+    vui::input_source_t card;
+    vui::input_source_t chart;
+    vui::input_source_t button;
     int card_presses = 0;
     int button_presses = 0;
     int hovers = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // The chart only tracks the pointer; the button is listened to.
-      return ui::column_t{.padding = 10,
-                          .children = {ui::box_t{.size = {200, 80},
-                                                 .color = {0.2f, 0.2f, 0.2f, 1},
-                                                 .events = card,
-                                                 .children = {ui::row_t{.gap = 10,
-                                                                        .children = {ui::box_t{.size = {80, 40}, .color = {0, 0, 1, 1}, .events = chart},
-                                                                                     ui::box_t{.size = {80, 40}, .color = {0, 1, 0, 1}, .events = button}}}}}}};
+      return vui::column_t{.padding = 10,
+                           .children = {vui::box_t{.size = {200, 80},
+                                                   .color = {0.2f, 0.2f, 0.2f, 1},
+                                                   .events = card,
+                                                   .children = {vui::row_t{.gap = 10,
+                                                                           .children = {vui::box_t{.size = {80, 40}, .color = {0, 0, 1, 1}, .events = chart},
+                                                                                        vui::box_t{.size = {80, 40}, .color = {0, 1, 0, 1}, .events = button}}}}}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto presses = ui::subscribe<ui::press_event_t>(card, button);
-      auto moves = ui::subscribe<ui::hover_event_t>(chart);
-      auto events = ui::merge(scope, presses, moves);
+      auto presses = vui::subscribe<vui::press_event_t>(card, button);
+      auto moves = vui::subscribe<vui::hover_event_t>(chart);
+      auto events = vui::merge(scope, presses, moves);
       while (auto event = co_await events)
       {
         if (event->index() == 1)
@@ -531,21 +530,21 @@ TEST_CASE("ui context: the right button goes to the topmost input source with a 
 {
   struct root_t
   {
-    ui::input_source_t list;
-    ui::input_source_t row;
-    std::vector<ui::context_event_t> seen;
+    vui::input_source_t list;
+    vui::input_source_t row;
+    std::vector<vui::context_event_t> seen;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // The row only tracks the pointer, so the list under it takes the right button.
-      return ui::column_t{.padding = 10,
-                          .children = {ui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = list, .children = {ui::box_t{.size = {100, 30}, .color = {0, 0, 1, 1}, .events = row}}}}};
+      return vui::column_t{.padding = 10,
+                           .children = {vui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = list, .children = {vui::box_t{.size = {100, 30}, .color = {0, 0, 1, 1}, .events = row}}}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto menus = ui::subscribe<ui::context_event_t>(list);
-      auto moves = ui::subscribe<ui::hover_event_t>(row);
-      auto events = ui::merge(scope, menus, moves);
+      auto menus = vui::subscribe<vui::context_event_t>(list);
+      auto moves = vui::subscribe<vui::hover_event_t>(row);
+      auto events = vui::merge(scope, menus, moves);
       while (auto event = co_await events)
       {
         if (event->index() == 0)
@@ -559,8 +558,8 @@ TEST_CASE("ui context: the right button goes to the topmost input source with a 
         {
           const auto row = rect_of(frame, &root.row);
           const vui::point_t at{row.x + 20.0, row.y + 10.0};
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::right, true, at});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::right, false, at});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::right, true, at});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::right, false, at});
           co_await settle(loop);
           REQUIRE(root.seen.size() == 1);
           CHECK(root.seen[0].source == &root.list);
@@ -576,19 +575,19 @@ TEST_CASE("ui cursor: the box under the pointer sets it, and a held press keeps 
 {
   struct root_t
   {
-    ui::input_source_t grip;
-    ui::input_source_t plain;
+    vui::input_source_t grip;
+    vui::input_source_t plain;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.padding = 10,
-                       .children = {ui::box_t{.size = {20, 60}, .color = {1, 1, 1, 1}, .events = grip, .cursor = vui::cursor_t::resize_horizontal},
-                                    ui::box_t{.size = {100, 60}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = plain}}};
+      return vui::row_t{.padding = 10,
+                        .children = {vui::box_t{.size = {20, 60}, .color = {1, 1, 1, 1}, .events = grip, .cursor = vui::cursor_t::resize_horizontal},
+                                     vui::box_t{.size = {100, 60}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = plain}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto drags = ui::subscribe<ui::drag_event_t>(grip);
-      auto events = ui::merge(scope, drags);
+      auto drags = vui::subscribe<vui::drag_event_t>(grip);
+      auto events = vui::merge(scope, drags);
       while (co_await events)
       {
       }
@@ -609,11 +608,11 @@ TEST_CASE("ui cursor: the box under the pointer sets it, and a held press keeps 
           co_await settle(loop);
           CHECK(window.cursor() == vui::cursor_t::resize_horizontal);
           // Dragged off the grip, it stays until the button is let go.
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, on_grip});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, on_grip});
           window.impl()->on_input(vui::pointer_move_event_t{on_plain});
           co_await settle(loop);
           CHECK(window.cursor() == vui::cursor_t::resize_horizontal);
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, on_plain});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, on_plain});
           co_await settle(loop);
           CHECK(window.cursor() == vui::cursor_t::arrow);
         });
@@ -623,20 +622,20 @@ TEST_CASE("ui navigate: back and forward go to the topmost input source with a s
 {
   struct root_t
   {
-    ui::input_source_t window;
-    ui::input_source_t row;
-    std::vector<ui::navigate_event_t> seen;
+    vui::input_source_t window;
+    vui::input_source_t row;
+    std::vector<vui::navigate_event_t> seen;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.padding = 10,
-                          .children = {ui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = window, .children = {ui::box_t{.size = {100, 30}, .color = {0, 0, 1, 1}, .events = row}}}}};
+      return vui::column_t{.padding = 10,
+                           .children = {vui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = window, .children = {vui::box_t{.size = {100, 30}, .color = {0, 0, 1, 1}, .events = row}}}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto navigations = ui::subscribe<ui::navigate_event_t>(window);
-      auto moves = ui::subscribe<ui::hover_event_t>(row);
-      auto events = ui::merge(scope, navigations, moves);
+      auto navigations = vui::subscribe<vui::navigate_event_t>(window);
+      auto moves = vui::subscribe<vui::hover_event_t>(row);
+      auto events = vui::merge(scope, navigations, moves);
       while (auto event = co_await events)
       {
         if (event->index() == 0)
@@ -650,7 +649,7 @@ TEST_CASE("ui navigate: back and forward go to the topmost input source with a s
         {
           const auto row = rect_of(frame, &root.row);
           const vui::point_t at{row.x + 20.0, row.y + 10.0};
-          for (const auto button : {vui::button_t::back, vui::button_t::forward})
+          for (const auto button : {vui::pointer_button_t::back, vui::pointer_button_t::forward})
           {
             window.impl()->on_input(vui::pointer_button_event_t{button, true, at});
             window.impl()->on_input(vui::pointer_button_event_t{button, false, at});
@@ -670,32 +669,32 @@ TEST_CASE("ui context menu: opens where placed, chooses by pointer and keyboard,
 {
   struct root_t
   {
-    ui::context_menu_t menu;
-    ui::input_source_t keys{ui::focusable};
+    vui::context_menu_t menu;
+    vui::input_source_t keys{vui::focusable};
     bool open = true;
     std::vector<std::size_t> chosen;
     int dismissed = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      ui::box_t page{.size = {400, 300}, .color = {0, 0, 0, 0}, .events = keys, .align_x = ui::align_t::start, .align_y = ui::align_t::start};
+      vui::box_t page{.size = {400, 300}, .color = {0, 0, 0, 0}, .events = keys, .align_x = vui::align_t::start, .align_y = vui::align_t::start};
       if (open)
-        page.children.push_back(ui::at_t{.x = 50,
-                                         .y = 40,
-                                         .children = {ui::mount(menu, {.items = {{.label = "Open"},
-                                                                                 {.kind = ui::menu_item_t::kind_t::separator},
-                                                                                 {.label = "Open with", .kind = ui::menu_item_t::kind_t::header},
-                                                                                 {.label = "Unavailable", .enabled = false},
-                                                                                 {.label = "Notepad", .detail = "default"}}})
-                                                        .on_top(menu.dismiss)}});
+        page.children.push_back(vui::at_t{.x = 50,
+                                          .y = 40,
+                                          .children = {vui::mount(menu, {.items = {{.label = "Open"},
+                                                                                   {.kind = vui::menu_item_t::kind_t::separator},
+                                                                                   {.label = "Open with", .kind = vui::menu_item_t::kind_t::header},
+                                                                                   {.label = "Unavailable", .enabled = false},
+                                                                                   {.label = "Notepad", .detail = "default"}}})
+                                                          .on_top(menu.dismiss)}});
       return page;
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto choices = ui::subscribe<ui::menu_choice_t>(menu.chosen);
-      auto outside = ui::subscribe<ui::press_event_t>(menu.dismiss);
-      auto typed = ui::subscribe<vui::key_event_t>(keys);
-      auto events = ui::merge(scope, choices, outside, typed);
+      auto choices = vui::subscribe<vui::menu_choice_t>(menu.chosen);
+      auto outside = vui::subscribe<vui::press_event_t>(menu.dismiss);
+      auto typed = vui::subscribe<vui::key_event_t>(keys);
+      auto events = vui::merge(scope, choices, outside, typed);
       while (auto event = co_await events)
       {
         if (event->index() == 0)
@@ -716,7 +715,7 @@ TEST_CASE("ui context menu: opens where placed, chooses by pointer and keyboard,
         {
           // Rows that can be chosen report to their own input sources; the header, the rule and the
           // disabled row report to nothing.
-          std::vector<ui::rect_t> rows;
+          std::vector<vui::rect_t> rows;
           for (const auto &s : frame.items)
           {
             // The panel itself reports where it is, for placing a submenu; it is the tall one.
@@ -750,30 +749,30 @@ TEST_CASE("ui context menu: a submenu opens beside its row, by pointer and by ke
 {
   struct root_t
   {
-    ui::context_menu_t menu;
-    ui::input_source_t keys{ui::focusable};
+    vui::context_menu_t menu;
+    vui::input_source_t keys{vui::focusable};
     std::vector<std::pair<std::size_t, std::size_t>> chosen;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      ui::box_t page{.size = {400, 300}, .color = {0, 0, 0, 0}, .events = keys, .align_x = ui::align_t::start, .align_y = ui::align_t::start};
-      page.children.push_back(ui::at_t{.x = 0,
-                                       .y = 20,
-                                       .children = {ui::mount(menu, {.items = {{.label = "Open"},
-                                                                               {.label = "Manage",
-                                                                                .kind = ui::menu_item_t::kind_t::submenu,
-                                                                                .items = {{.label = "Header", .kind = ui::menu_item_t::kind_t::header},
-                                                                                          {.label = "Remove"},
-                                                                                          {.label = "Reset"}}},
-                                                                               {.label = "Copy"}}})
-                                                      .on_top(menu.dismiss)}});
+      vui::box_t page{.size = {400, 300}, .color = {0, 0, 0, 0}, .events = keys, .align_x = vui::align_t::start, .align_y = vui::align_t::start};
+      page.children.push_back(vui::at_t{.x = 0,
+                                        .y = 20,
+                                        .children = {vui::mount(menu, {.items = {{.label = "Open"},
+                                                                                 {.label = "Manage",
+                                                                                  .kind = vui::menu_item_t::kind_t::submenu,
+                                                                                  .items = {{.label = "Header", .kind = vui::menu_item_t::kind_t::header},
+                                                                                            {.label = "Remove"},
+                                                                                            {.label = "Reset"}}},
+                                                                                 {.label = "Copy"}}})
+                                                        .on_top(menu.dismiss)}});
       return page;
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto choices = ui::subscribe<ui::menu_choice_t>(menu.chosen);
-      auto typed = ui::subscribe<vui::key_event_t>(keys);
-      auto events = ui::merge(scope, choices, typed);
+      auto choices = vui::subscribe<vui::menu_choice_t>(menu.chosen);
+      auto typed = vui::subscribe<vui::key_event_t>(keys);
+      auto events = vui::merge(scope, choices, typed);
       while (auto event = co_await events)
       {
         if (event->index() == 0)
@@ -786,13 +785,13 @@ TEST_CASE("ui context menu: a submenu opens beside its row, by pointer and by ke
   frame_t frame;
   const auto rows = [&]
   {
-    std::vector<ui::rect_t> found;
+    std::vector<vui::rect_t> found;
     for (const auto &s : frame.items)
     {
       if (s.source && s.source != &root.keys && s.source != &root.menu.dismiss && s.rect.height < 40)
         found.push_back(s.rect);
     }
-    std::sort(found.begin(), found.end(), [](const ui::rect_t &a, const ui::rect_t &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+    std::sort(found.begin(), found.end(), [](const vui::rect_t &a, const vui::rect_t &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
     return found;
   };
   drive(root, frame,
@@ -846,7 +845,7 @@ TEST_CASE("ui context menu: a submenu opens beside its row, by pointer and by ke
           key(window, vui::key_t::enter);
           co_await settle(loop);
           REQUIRE(root.chosen.size() == 4);
-          CHECK(root.chosen[3] == std::pair<std::size_t, std::size_t>{2, ui::menu_choice_t::top});
+          CHECK(root.chosen[3] == std::pair<std::size_t, std::size_t>{2, vui::menu_choice_t::top});
         });
 }
 
@@ -855,43 +854,43 @@ namespace
 // An input source to drag from, one that takes drops, and the events each saw (G70).
 struct drag_root_t
 {
-  ui::input_source_t from, to;
+  vui::input_source_t from, to;
   vui::drop_action_t answer = vui::drop_action_t::move;
   vui::drag_data_t dragged{{"/x/a.txt"}, {}};
   bool started = false;
   int presses = 0;
   int moves_after_start = 0;
-  std::vector<ui::drop_event_t> drops;
-  std::vector<ui::drag_event_t> ends;
+  std::vector<vui::drop_event_t> drops;
+  std::vector<vui::drag_event_t> ends;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {400, 300},
-                     .color = {0, 0, 0, 0},
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .children = {ui::row_t{.gap = 50,
-                                            .children = {ui::box_t{.size = {100, 100}, .color = {1, 0, 0, 1}, .events = from},
-                                                         ui::box_t{.size = {100, 100}, .color = {0, 1, 0, 1}, .events = to}}}}};
+    return vui::box_t{.size = {400, 300},
+                      .color = {0, 0, 0, 0},
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .children = {vui::row_t{.gap = 50,
+                                              .children = {vui::box_t{.size = {100, 100}, .color = {1, 0, 0, 1}, .events = from},
+                                                           vui::box_t{.size = {100, 100}, .color = {0, 1, 0, 1}, .events = to}}}}};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto drags = ui::subscribe<ui::drag_event_t>(from);
-    auto dropped = ui::subscribe<ui::drop_event_t>(to);
-    auto pressed = ui::subscribe<ui::press_event_t>(from, to);
-    auto events = ui::merge(scope, drags, dropped, pressed);
+    auto drags = vui::subscribe<vui::drag_event_t>(from);
+    auto dropped = vui::subscribe<vui::drop_event_t>(to);
+    auto pressed = vui::subscribe<vui::press_event_t>(from, to);
+    auto events = vui::merge(scope, drags, dropped, pressed);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
       {
         const auto &drag = std::get<0>(*event);
-        if (drag.phase == ui::drag_phase_t::begin)
+        if (drag.phase == vui::drag_phase_t::begin)
           started = false;
-        else if (drag.phase == ui::drag_phase_t::move && started)
+        else if (drag.phase == vui::drag_phase_t::move && started)
           ++moves_after_start;
-        else if (drag.phase == ui::drag_phase_t::move)
-          started = ui::start_drag(scope, dragged, vui::drop_action_t::copy | vui::drop_action_t::move);
-        else if (drag.phase == ui::drag_phase_t::end)
+        else if (drag.phase == vui::drag_phase_t::move)
+          started = vui::start_drag(scope, dragged, vui::drop_action_t::copy | vui::drop_action_t::move);
+        else if (drag.phase == vui::drag_phase_t::end)
           ends.push_back(drag);
       }
       else if (event->index() == 1)
@@ -914,7 +913,7 @@ vio::task_t<void> drag_across(vio::event_loop_t &loop, vui::window_t &window, co
   const vui::point_t start{a.x + 50.0, a.y + 50.0};
   const vui::point_t end{b.x + 50.0, b.y + 50.0};
   window.impl()->on_input(vui::pointer_move_event_t{start});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, start});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, start});
   window.impl()->on_input(vui::pointer_move_event_t{{start.x + 10, start.y}});
   co_await settle(loop);
   if (via_outside)
@@ -926,7 +925,7 @@ vio::task_t<void> drag_across(vio::event_loop_t &loop, vui::window_t &window, co
   co_await settle(loop);
   window.impl()->on_input(vui::pointer_move_event_t{{end.x + 5, end.y}});
   co_await settle(loop);
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {end.x + 5, end.y}});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {end.x + 5, end.y}});
   co_await settle(loop);
 }
 } // namespace
@@ -990,18 +989,18 @@ TEST_CASE("ui drag and drop: the window reads the formats its views name")
 {
   struct takers_t
   {
-    ui::input_source_t clips, notes, deaf;
-    ui::node_t view() const
+    vui::input_source_t clips, notes, deaf;
+    vui::node_t view() const
     {
-      return ui::row_t{.children = {ui::box_t{.size = {50, 50}, .events = clips}, ui::box_t{.size = {50, 50}, .events = notes}, ui::box_t{.size = {50, 50}, .events = deaf}}};
+      return vui::row_t{.children = {vui::box_t{.size = {50, 50}, .events = clips}, vui::box_t{.size = {50, 50}, .events = notes}, vui::box_t{.size = {50, 50}, .events = deaf}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
       clips.take_formats({"application/x-clip", "text/html"});
       notes.take_formats({"text/html", "application/x-note"});
       // Named, but it does not listen for drops, so the window does not read for it.
       deaf.take_formats({"application/x-unheard"});
-      auto drops = ui::subscribe<ui::drop_event_t>(clips, notes);
+      auto drops = vui::subscribe<vui::drop_event_t>(clips, notes);
       while (co_await drops)
       {
       }
@@ -1068,7 +1067,7 @@ TEST_CASE("ui drag and drop: Escape cancels a drag the runtime carries, and the 
           const vui::point_t start{a.x + 50.0, a.y + 50.0};
           const vui::point_t over{b.x + 50.0, b.y + 50.0};
           window.impl()->on_input(vui::pointer_move_event_t{start});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, start});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, start});
           window.impl()->on_input(vui::pointer_move_event_t{{start.x + 10, start.y}});
           co_await settle(loop);
           window.impl()->on_input(vui::pointer_move_event_t{over});
@@ -1085,7 +1084,7 @@ TEST_CASE("ui drag and drop: Escape cancels a drag the runtime carries, and the 
           // Still held: moving and letting go over the target drops nothing and presses nothing.
           window.impl()->on_input(vui::pointer_move_event_t{{over.x + 5, over.y}});
           co_await settle(loop);
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {over.x + 5, over.y}});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {over.x + 5, over.y}});
           co_await settle(loop);
           CHECK(root.drops.size() == drops_before);
           CHECK(root.ends.size() == 1);

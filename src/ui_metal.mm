@@ -52,7 +52,7 @@ Copyright (c) 2026 Jørgen Lind
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -446,7 +446,7 @@ public:
       why = "no Metal device";
       return false;
     }
-    auto layer = vui::metal::create_layer(window);
+    auto layer = vui::metal_create_layer(window);
     if (!layer)
     {
       why = "no CAMetalLayer for the window: " + layer.error().msg;
@@ -664,9 +664,9 @@ std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_
     return out;
   }
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -746,4 +746,4 @@ native_texture_t metal_texture(void *texture)
   out.keep = std::shared_ptr<const void>(CFBridgingRetain(object), [](const void *held) { CFRelease(held); });
   return out;
 }
-} // namespace vui::ui
+} // namespace vui

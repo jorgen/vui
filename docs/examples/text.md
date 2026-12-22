@@ -21,15 +21,15 @@ struct console_t
   std::string command;
   int ticks = 0;
 
-  ui::line_edit_t host_edit, port_edit, command_edit;
+  vui::line_edit_t host_edit, port_edit, command_edit;
 ```
 
 The text of each field is a `std::string` in the component. The field shows what it is given:
 
 <!-- from: examples/ui_text.cpp -->
 ```cpp
-.children = {field("Host", ui::mount(host_edit, {.text = host, .placeholder = "name or address", .columns = 28})),
-             field("Port", ui::mount(port_edit, {.text = port, .columns = 6})),
+.children = {field("Host", vui::mount(host_edit, {.text = host, .placeholder = "name or address", .columns = 28})),
+             field("Port", vui::mount(port_edit, {.text = port, .columns = 6})),
 ```
 
 Each keystroke sends `changed` with the text the edit would make. The component decides whether
@@ -53,8 +53,8 @@ applied, so the field goes on showing the old text. No validator, no mask.
 
 <!-- from: examples/ui_text.cpp -->
 ```cpp
-ui::text_edit_t notes{"Notes go here.\nType, select with the mouse or Shift and the arrows,\nand Ctrl+C, Ctrl+X, Ctrl+V."};
-ui::text_edit_t log;
+vui::text_edit_t notes{"Notes go here.\nType, select with the mouse or Shift and the arrows,\nand Ctrl+C, Ctrl+X, Ctrl+V."};
+vui::text_edit_t log;
 ```
 
 A document is too large to pass down as props and compare each frame. So a `text_edit_t` keeps
@@ -64,7 +64,7 @@ its text, and the component reads and changes it through member functions.
 
 <!-- from: examples/ui_text.cpp -->
 ```cpp
-filling(ui::mount(log, {.read_only = true, .columns = 40, .rows = 8, .follow = true, .max_lines = 5000})),
+filling(vui::mount(log, {.read_only = true, .columns = 40, .rows = 8, .follow = true, .max_lines = 5000})),
 ```
 
 Three props make an editor a log. `read_only` stops edits but leaves selecting and copying.
@@ -89,9 +89,9 @@ empties the field, because the field shows `command`.
 
 <!-- from: examples/ui_text.cpp -->
 ```cpp
-ui::node_t filling(ui::node_t child)
+vui::node_t filling(vui::node_t child)
 {
-  return ui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(child)}};
+  return vui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(child)}};
 }
 ```
 

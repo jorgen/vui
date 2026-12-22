@@ -1,11 +1,11 @@
 # Running and rendering
 
-`ui::run` shows a component in a window. This page covers it, its settings, the renderers it
+`vui::run` shows a component in a window. This page covers it, its settings, the renderers it
 can use, how your own GPU code shares a device with it, and what a frame cost.
 
-`#include <vui/ui/ui.h>`, namespace `vui::ui`
+`#include <vui/ui/ui.h>`, namespace `vui`
 
-## `ui::run`
+## `vui::run`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -21,7 +21,7 @@ Await it:
 
 <!-- from: examples/ui_hello.cpp -->
 ```cpp
-co_await ui::run(*window, counter_t{});
+co_await vui::run(*window, counter_t{});
 ```
 
 Given a temporary, as above, the task owns the component. Given a variable, you own it and must
@@ -30,14 +30,14 @@ component:
 
 ```cpp
 app_t app;
-auto ui_task = ui::run(*window, app);
+auto ui_task = vui::run(*window, app);
 // ... app is reachable here ...
 co_await std::move(ui_task);
 ```
 
 One call serves one window. A program with two windows calls it twice.
 
-`ui::run` returns when the window has closed, and a window closes only when the program closes
+`vui::run` returns when the window has closed, and a window closes only when the program closes
 it. So some task must answer the [close request](window.md#closing), as every example's
 `closing` task does.
 
@@ -167,9 +167,9 @@ Each holds the API's own handles as pointers. Set the matching field of `run_con
 with `api` left at `automatic` that API is used:
 
 ```cpp
-ui::run_config_t config;
-config.d3d11_device = ui::d3d11_device_t{device.Get()};
-co_await ui::run(*window, app, config);
+vui::run_config_t config;
+config.d3d11_device = vui::d3d11_device_t{device.Get()};
+co_await vui::run(*window, app, config);
 ```
 
 The renderer makes its swap chain and buffers on your device and releases only what it made.
@@ -253,7 +253,7 @@ struct texture_t
 ```
 
 ```cpp
-ui::texture_t{.size = {640, 360}, .texture = picture, .radius = 12}
+vui::texture_t{.size = {640, 360}, .texture = picture, .radius = 12}
 ```
 
 `source` is the part of the texture shown, in texture coordinates from 0 to 1. A negative
@@ -313,8 +313,8 @@ the loop thread.
 | `presented` | Whether the frame was drawn. A frame that would show what the last one showed is not. |
 
 ```cpp
-ui::run_config_t config;
-config.on_stats = [](const ui::frame_stats_t &stats) {
+vui::run_config_t config;
+config.on_stats = [](const vui::frame_stats_t &stats) {
   if (stats.presented)
     std::printf("%zu views, %zu prims sent\n", stats.views_run, stats.sent);
 };

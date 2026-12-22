@@ -34,9 +34,9 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
-// One per ui::run that mounts a dockable child: it knows where every panel is, opens the windows
+// One per vui::run that mounts a dockable child: it knows where every panel is, opens the windows
 // panels float in and runs a runtime in each. Made by the runtime of the window the program runs,
 // the first time one of its views mounts a dockable child, and shared with the runtimes of the
 // floating windows, whose views may mount dockable children of their own.
@@ -98,7 +98,7 @@ void runtime_wake(runtime_t &runtime) noexcept;
 // have run since what they hold changed. False if `from` does not have it mounted.
 bool runtime_adopt(runtime_t &to, runtime_t &from, const mount_t &mount, const std::vector<void *> &ends);
 
-// ui::run for a floating window: `dock` is the manager it belongs to, and `*started` is set to the
+// vui::run for a floating window: `dock` is the manager it belongs to, and `*started` is set to the
 // runtime before anything else happens, and to nullptr when the runtime is about to go.
 vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, std::shared_ptr<dock_manager_t> dock, runtime_t **started);
 
@@ -117,4 +117,4 @@ struct dock_panel_info_t
 [[nodiscard]] std::vector<dock_panel_info_t> dock_panels(runtime_t &runtime);
 // The manager's runtime for a scope, for a test that has only a scope.
 [[nodiscard]] std::vector<dock_panel_info_t> dock_panels(scope_t &scope);
-} // namespace vui::ui::detail
+} // namespace vui::detail

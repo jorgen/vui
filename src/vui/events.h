@@ -33,6 +33,9 @@ Copyright (c) 2026 Jørgen Lind
 
 namespace vui
 {
+// The toolkit's (vui/ui/ui.h), named here for drop_event_t::source.
+class input_source_t;
+
 struct extent_t
 {
   int width = 0;
@@ -90,7 +93,7 @@ enum class key_t : std::uint16_t
   right_super, menu
 };
 
-enum class button_t : std::uint8_t
+enum class pointer_button_t : std::uint8_t
 {
   left,
   right,
@@ -122,7 +125,7 @@ struct pointer_move_event_t
 
 struct pointer_button_event_t
 {
-  button_t button = button_t::left;
+  pointer_button_t button = pointer_button_t::left;
   bool pressed = false;
   point_t position;
   modifier_t modifiers = modifier_t::none;
@@ -293,18 +296,30 @@ enum class drop_phase_t : std::uint8_t
 // A `move` of files is this program's to do: the dragging program is told the move is done and
 // does not delete them, as when Explorer moves files itself. A `move` of text asks the dragging
 // program to delete the text it dragged (G91).
+//
+// The toolkit sends the same event to an input source (G70, G123), for what is dragged over its
+// box: files from another program, or what vui::start_drag began in this window. It goes to the
+// topmost input source under the pointer that something subscribes to drops on: `enter` when the
+// drag comes onto it, `over` as it moves there, and then `leave`, or `drop` when it is let go
+// there and the input source has accepted it. The input source answers with accept_drop(), which
+// holds until the next `enter`; `none` refuses. Positions are then window layout units, and
+// `source` and `from_here` are set, which from a window's subscription are null and false.
 struct drop_event_t
 {
   drop_phase_t phase = drop_phase_t::enter;
   point_t position;
   modifier_t modifiers = modifier_t::none;
-  // What the dragging program allows.
+  // What the dragging side allows.
   drop_action_t allowed = drop_action_t::none;
+  // What is dragged; where the window system shows it only on the drop, empty until then.
   std::shared_ptr<const drag_data_t> data;
-  // On `drop`: the one action the drop does, as the dragging program has been told it, from the
-  // answer given before the drop; `none` on the other phases. An answer the program changes on
-  // seeing the drop comes too late to change it (G95).
+  // On `drop`: the one action the drop does, as the dragging side has been told it, from the
+  // answer given before the drop; `none` on the other phases. An answer that changes on seeing
+  // the drop comes too late to change it -- a key let go with the button, say (G95).
   drop_action_t action = drop_action_t::none;
+  // The toolkit's: the input source the drag is over, and that the drag began in this window.
+  const input_source_t *source = nullptr;
+  bool from_here = false;
 };
 
 // A drag this window started with window_t::start_drag() is over, and what the target did with it,

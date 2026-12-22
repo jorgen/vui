@@ -275,7 +275,7 @@ TEST_CASE("cocoa: a Metal layer backs the view and follows its size")
     auto display = open_cocoa(loop);
     {
       auto window = vui::window_t::create(display, {.size = {300, 200}});
-      auto layer = vui::metal::create_layer(*window);
+      auto layer = vui::metal_create_layer(*window);
       REQUIRE(layer.has_value());
       auto *metal = (__bridge CAMetalLayer *)*layer;
       const bool backed = [ns_view_of(*window) layer] == metal;
@@ -415,16 +415,16 @@ struct drop_zone_t
   std::vector<vui::drop_phase_t> phases;
   vui::drop_action_t dropped = vui::drop_action_t::none;
   std::vector<std::string> paths;
-  vui::ui::input_source_t zone;
+  vui::input_source_t zone;
 
-  vui::ui::node_t view() const
+  vui::node_t view() const
   {
-    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
+    return vui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
   }
 
-  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    auto drops = vui::subscribe<vui::drop_event_t>(zone);
     while (auto drop = co_await drops)
     {
       ++heard;
@@ -463,9 +463,9 @@ TEST_CASE("cocoa: a drop target answers the event it is asked about, and drops w
       auto window = vui::window_t::create(display, {.title = "drop answer", .size = {320, 200}});
       REQUIRE(window.has_value());
       NSView *view = ns_view_of(*window);
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
       const std::string path = self_path();
       VuiTestDrag *drag = test_drag(view, ^(NSPasteboardItem *item) {
@@ -502,22 +502,22 @@ namespace
 // A view that takes one format of its own, and answers a drag by whether it offers that name.
 struct format_taker_t
 {
-  vui::ui::input_source_t zone;
+  vui::input_source_t zone;
   std::vector<std::byte> got;
   bool offers_ours = false;
   bool offers_text = false;
   bool offers_html = true;
   std::string text;
 
-  vui::ui::node_t view() const
+  vui::node_t view() const
   {
-    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
+    return vui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
   }
 
-  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     zone.take_formats({"application/x-vui-test"});
-    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    auto drops = vui::subscribe<vui::drop_event_t>(zone);
     while (auto drop = co_await drops)
     {
       if (drop->phase != vui::drop_phase_t::enter || !drop->data)
@@ -552,9 +552,9 @@ TEST_CASE("cocoa: a view takes a drag that offers the format it names, and refus
       auto window = vui::window_t::create(display, {.title = "formats", .size = {320, 200}});
       REQUIRE(window.has_value());
       NSView *view = ns_view_of(*window);
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
       NSString *type = [UTType typeWithMIMEType:@"application/x-vui-test"].identifier;
       registered = [[view registeredDraggedTypes] containsObject:type];
@@ -605,9 +605,9 @@ TEST_CASE("cocoa: a drag's own format arrives as its bytes, and the drag says wh
       auto window = vui::window_t::create(display, {.title = "formats", .size = {320, 200}});
       REQUIRE(window.has_value());
       NSView *view = ns_view_of(*window);
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
       NSString *type = [UTType typeWithMIMEType:@"application/x-vui-test"].identifier;
       VuiTestDrag *ours = test_drag(view, ^(NSPasteboardItem *item) {

@@ -17,12 +17,12 @@ need a thread, a queue and a way to wake the UI. Here it is one more thing to aw
 
 <!-- from: examples/ui_feed.cpp -->
 ```cpp
-ui::behaviour_t behave(ui::scope_t &scope)
+vui::behaviour_t behave(vui::scope_t &scope)
 {
-  auto presses = ui::subscribe<ui::press_event_t>(clear);
-  auto clock = ui::every(scope, 1s);
-  auto lines = ui::lines(scope, *reader);
-  auto events = ui::merge(scope, presses, clock, lines);
+  auto presses = vui::subscribe<vui::press_event_t>(clear);
+  auto clock = vui::every(scope, 1s);
+  auto lines = vui::lines(scope, *reader);
+  auto events = vui::merge(scope, presses, clock, lines);
   while (auto event = co_await events)
   {
     if (event->index() == 0)
@@ -44,10 +44,10 @@ ui::behaviour_t behave(ui::scope_t &scope)
 }
 ```
 
-- `ui::subscribe` gives the button's presses.
-- `ui::every` gives a tick each second.
-- `ui::lines` turns a vio TCP reader into a stream of lines.
-- `ui::merge` waits for whichever comes first. The index of the result says which it was.
+- `vui::subscribe` gives the button's presses.
+- `vui::every` gives a tick each second.
+- `vui::lines` turns a vio TCP reader into a stream of lines.
+- `vui::merge` waits for whichever comes first. The index of the result says which it was.
 
 The state is ordinary: a `std::deque<std::string>`, two counters and a flag. No lock guards
 them, because nothing else can run while this loop does.
@@ -56,9 +56,9 @@ them, because nothing else can run while this loop does.
 
 <!-- from: examples/ui_feed.cpp -->
 ```cpp
-std::vector<ui::node_t> entries;
+std::vector<vui::node_t> entries;
 for (const auto &line : log)
-  entries.push_back(ui::text_t{.text = line, .size = 14, .color = ink});
+  entries.push_back(vui::text_t{.text = line, .size = 14, .color = ink});
 ```
 
 A view is a function, so a list of lines is a `for` loop. Each line that arrives wakes the
@@ -89,7 +89,7 @@ The server, the socket reader, the clock and the window all run on the one threa
 
 ## Read more
 
-- [`ui::merge`](../reference/input.md#uimerge), [`ui::every`](../reference/input.md#uievery)
-  and [`ui::lines`](../reference/input.md#uilines).
+- [`vui::merge`](../reference/input.md#vuimerge), [`vui::every`](../reference/input.md#vuievery)
+  and [`vui::lines`](../reference/input.md#vuilines).
 - [How vui works](../model.md#one-loop-one-thread): one loop, one thread.
 - [vio](https://github.com/jorgen/vio): the event loop, sockets, TLS and HTTP.

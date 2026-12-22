@@ -28,7 +28,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <cmath>
 #include <string_view>
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -1705,4 +1705,4 @@ behaviour_t text_edit_t::behave(scope_t &scope)
     }
   }
 }
-} // namespace vui::ui
+} // namespace vui

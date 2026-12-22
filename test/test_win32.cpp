@@ -217,7 +217,7 @@ TEST_CASE("win32: key and text subscriptions each receive their own events from 
       co_await window->frame();
       auto key_events = window->subscribe<vui::key_event_t>();
       auto text_events = window->subscribe<vui::text_event_t>();
-      auto key_reader = [](vui::subscription_t<vui::key_event_t> &events, std::vector<vui::key_event_t> &keys) -> vio::task_t<void> {
+      auto key_reader = [](vui::window_subscription_t<vui::key_event_t> &events, std::vector<vui::key_event_t> &keys) -> vio::task_t<void> {
         while (auto key = co_await events)
         {
           keys.push_back(*key);
@@ -225,7 +225,7 @@ TEST_CASE("win32: key and text subscriptions each receive their own events from 
             co_return;
         }
       }(key_events, keys);
-      auto text_reader = [](vui::subscription_t<vui::text_event_t> &events, std::vector<std::string> &texts) -> vio::task_t<void> {
+      auto text_reader = [](vui::window_subscription_t<vui::text_event_t> &events, std::vector<std::string> &texts) -> vio::task_t<void> {
         while (auto text = co_await events)
           texts.push_back(text->text);
       }(text_events, texts);
@@ -433,16 +433,16 @@ namespace
 struct pressed_t
 {
   int count = 0;
-  vui::ui::input_source_t all;
+  vui::input_source_t all;
 
-  vui::ui::node_t view() const
+  vui::node_t view() const
   {
-    return vui::ui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = all, .children = {vui::ui::box_t{.size = {10 + count, 10}, .color = {1, 1, 1, 1}}}};
+    return vui::box_t{.size = {200, 100}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = all, .children = {vui::box_t{.size = {10 + count, 10}, .color = {1, 1, 1, 1}}}};
   }
 
-  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = vui::ui::subscribe<vui::ui::press_event_t>(all);
+    auto presses = vui::subscribe<vui::press_event_t>(all);
     while (co_await presses)
       ++count;
   }
@@ -464,16 +464,16 @@ TEST_CASE("win32: a change after a pause has its frame at once")
       pressed_t root;
       int shown = 0;
       std::chrono::steady_clock::time_point shown_at;
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      config.on_stats = [&](const vui::ui::frame_stats_t &) {
+      config.on_stats = [&](const vui::frame_stats_t &) {
         if (root.count != shown)
         {
           shown = root.count;
           shown_at = std::chrono::steady_clock::now();
         }
       };
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
       for (int i = 0; i < 12; ++i)
       {
@@ -505,16 +505,16 @@ namespace
 struct dropped_on_t
 {
   int heard = 0;
-  vui::ui::input_source_t zone;
+  vui::input_source_t zone;
 
-  vui::ui::node_t view() const
+  vui::node_t view() const
   {
-    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone, .children = {vui::ui::box_t{.size = {10 + heard, 10}, .color = {1, 1, 1, 1}}}};
+    return vui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone, .children = {vui::box_t{.size = {10 + heard, 10}, .color = {1, 1, 1, 1}}}};
   }
 
-  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    auto drops = vui::subscribe<vui::drop_event_t>(zone);
     while (auto drop = co_await drops)
     {
       ++heard;
@@ -625,16 +625,16 @@ TEST_CASE("win32: a drag event inside a modal loop has its frame at once")
       dropped_on_t root;
       int shown = 0;
       std::chrono::steady_clock::time_point shown_at;
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      config.on_stats = [&](const vui::ui::frame_stats_t &) {
+      config.on_stats = [&](const vui::frame_stats_t &) {
         if (root.heard != shown)
         {
           shown = root.heard;
           shown_at = std::chrono::steady_clock::now();
         }
       };
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
 
       drag_pump_t pump{.window = hwnd, .target = target, .data = data, .shown = &shown, .shown_at = &shown_at};
@@ -723,9 +723,9 @@ TEST_CASE("win32: a drop target answers the event it is asked about")
       REQUIRE(SUCCEEDED(SHCreateDataObject(parent, 1, &child, nullptr, IID_PPV_ARGS(&data))));
 
       dropped_on_t root;
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
 
       enter_call_t call{.window = hwnd, .target = target, .data = data};
@@ -756,21 +756,21 @@ namespace
 // A view that takes one format of its own, and answers a drag by whether it offers that name.
 struct format_taker_t
 {
-  vui::ui::input_source_t zone;
+  vui::input_source_t zone;
   std::vector<std::byte> got;
   bool offers_ours = false;
   bool offers_text = false;
   bool offers_html = true;
 
-  vui::ui::node_t view() const
+  vui::node_t view() const
   {
-    return vui::ui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
+    return vui::box_t{.size = {320, 200}, .color = {0.2f, 0.2f, 0.2f, 1}, .events = zone};
   }
 
-  vui::ui::behaviour_t behave(vui::ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     zone.take_formats({"application/x-vui-test"});
-    auto drops = vui::ui::subscribe<vui::ui::drop_event_t>(zone);
+    auto drops = vui::subscribe<vui::drop_event_t>(zone);
     while (auto drop = co_await drops)
     {
       if (drop->phase != vui::drop_phase_t::enter || !drop->data)
@@ -840,9 +840,9 @@ TEST_CASE("win32: a view takes a drag that offers the format it names, and refus
       REQUIRE(SUCCEEDED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&plain))));
       REQUIRE(set_bytes(plain, CF_UNICODETEXT, L"hi", 3 * sizeof(wchar_t)));
 
-      vui::ui::run_config_t config;
+      vui::run_config_t config;
       config.draw = false;
-      auto running = vui::ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       (void)co_await vio::sleep(loop, 100ms);
       read_by_window = window->impl()->drop_formats;
 
@@ -947,7 +947,7 @@ TEST_CASE("win32: a WARP device presents through a swap chain made for the windo
       auto window = vui::window_t::create(display, {.size = {128, 96}});
       auto frame = co_await window->frame();
       REQUIRE(frame.has_value());
-      auto chain = vui::d3d12::create_swap_chain(*window, queue);
+      auto chain = vui::d3d12_create_swap_chain(*window, queue);
       if (!chain)
         FAIL("swap chain: " << chain.error().msg);
       auto *swap_chain = static_cast<IDXGISwapChain3 *>(*chain);
@@ -959,7 +959,7 @@ TEST_CASE("win32: a WARP device presents through a swap chain made for the windo
       auto sizes = window->subscribe<vui::resize_event_t>();
       REQUIRE(window->set_size({200, 150}).has_value());
       auto resized = co_await sizes;
-      CHECK(vui::d3d12::resize_swap_chain(swap_chain, resized->framebuffer).has_value());
+      CHECK(vui::d3d12_resize_swap_chain(swap_chain, resized->framebuffer).has_value());
       CHECK(SUCCEEDED(swap_chain->Present(1, 0)));
       swap_chain->Release();
       auto luid = vui::adapter_luid(*window);

@@ -54,18 +54,17 @@ Copyright (c) 2026 Jørgen Lind
 #include <d3d11_4.h>
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
-constexpr ui::color_t black{0, 0, 0, 1};
-constexpr ui::color_t white{1, 1, 1, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t black{0, 0, 0, 1};
+constexpr vui::color_t white{1, 1, 1, 1};
 using rgba_t = std::array<int, 4>;
 
-rgba_t pixel(const ui::detail::offscreen_image_t &image, int x, int y)
+rgba_t pixel(const vui::detail::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -100,21 +99,21 @@ struct env_t
 struct scene_t
 {
   std::string name;
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   std::vector<std::uint8_t> atlas;
-  ui::atlas_view_t atlas_view;
+  vui::atlas_view_t atlas_view;
   std::vector<std::uint8_t> images;
-  ui::atlas_view_t images_view;
-  std::vector<ui::native_texture_t> textures;
+  vui::atlas_view_t images_view;
+  std::vector<vui::native_texture_t> textures;
   vui::extent_t logical;
   vui::extent_t framebuffer;
   float scale = 1;
-  ui::color_t background = white;
+  vui::color_t background = white;
 
-  [[nodiscard]] ui::display_list_t list() const
+  [[nodiscard]] vui::display_list_t list() const
   {
-    ui::display_list_t out;
+    vui::display_list_t out;
     out.prims = prims;
     out.runs = runs;
     out.background = background;
@@ -183,7 +182,7 @@ scene_t image()
   s.prims.resize(2);
   for (auto &p : s.prims)
   {
-    p.kind = ui::prim_kind_t::image;
+    p.kind = vui::prim_kind_t::image;
     p.radii[0] = 1;
     p.radii[1] = 1;
     p.radii[2] = 4;
@@ -208,19 +207,19 @@ scene_t image()
 }
 
 // Text and an icon at 1.5x, black and blue on white: the glyph atlas, read texel for texel.
-scene_t text(ui::detail::text_engine_t &engine)
+scene_t text(vui::detail::text_engine_t &engine)
 {
   scene_t s;
   s.name = "text";
   engine.set_scale(1.5f);
-  auto font = ui::font_t::system_default();
+  auto font = vui::font_t::system_default();
   if (!font)
     FAIL("no system font: " << font.error());
   engine.add_text({.text = "Hello, Direct3D 11", .size = 16, .color = black, .font = *font}, {}, 4, 4, s.prims);
-  auto path = std::make_shared<ui::path_t>();
+  auto path = std::make_shared<vui::path_t>();
   path->move_to(0, 0).line_to(1, 1).line_to(0, 1).close();
   engine.add_icon({.path = path, .size = 16, .color = blue}, 4, 30, s.prims);
-  s.prims.push_back(ui::prim_t{.x = 30, .y = 30, .width = 10, .height = 10, .fill = red});
+  s.prims.push_back(vui::prim_t{.x = 30, .y = 30, .width = 10, .height = 10, .fill = red});
   s.runs = {{0, std::uint32_t(s.prims.size()), 0, 0}};
   const auto view = engine.atlas();
   s.atlas.assign(view.pixels.begin(), view.pixels.end());
@@ -239,8 +238,8 @@ scene_t plot()
   s.name = "plot";
   auto segment = [](float ax, float ay, float bx, float by, float width, std::array<float, 2> n0, std::array<float, 2> n1)
   {
-    ui::prim_t p;
-    p.kind = ui::prim_kind_t::segment;
+    vui::prim_t p;
+    p.kind = vui::prim_kind_t::segment;
     p.x = ax;
     p.y = ay;
     p.radii[0] = bx;
@@ -259,8 +258,8 @@ scene_t plot()
   s.prims.push_back(segment(10, 10, 40, 10, 3, {0, 0}, {jx, jy}));
   s.prims.push_back(segment(40, 10, 60, 30, 3, {jx, jy}, {0, 0}));
   s.prims.push_back(segment(10, 40, 70, 45, 0.5f, {0, 0}, {0, 0}));
-  ui::prim_t area;
-  area.kind = ui::prim_kind_t::area;
+  vui::prim_t area;
+  area.kind = vui::prim_kind_t::area;
   area.x = 70;
   area.y = 20;
   area.radii[0] = 95;
@@ -274,8 +273,8 @@ scene_t plot()
   s.atlas[2] = 170;
   s.atlas[3] = 255;
   s.atlas_view = {{}, {8, 8}, {0, 0, 8, 8}, 7, 1};
-  ui::prim_t heat;
-  heat.kind = ui::prim_kind_t::heatmap;
+  vui::prim_t heat;
+  heat.kind = vui::prim_kind_t::heatmap;
   heat.x = 100;
   heat.y = 10;
   heat.width = 40;
@@ -296,10 +295,10 @@ scene_t scaled_and_clipped()
 {
   scene_t s;
   s.name = "scaled and clipped";
-  s.prims.push_back(ui::prim_t{.x = 0, .y = 0, .width = 10, .height = 10, .radii = {3, 3, 3, 3}, .fill = red});
-  s.prims.push_back(ui::prim_t{.x = 0, .y = 0, .width = 40, .height = 40, .fill = green, .border_color = blue, .border_width = 1});
-  ui::run_t scaled{0, 1, 10, 10, 2};
-  ui::run_t clipped{1, 1, 50, 5, 1};
+  s.prims.push_back(vui::prim_t{.x = 0, .y = 0, .width = 10, .height = 10, .radii = {3, 3, 3, 3}, .fill = red});
+  s.prims.push_back(vui::prim_t{.x = 0, .y = 0, .width = 40, .height = 40, .fill = green, .border_color = blue, .border_width = 1});
+  vui::run_t scaled{0, 1, 10, 10, 2};
+  vui::run_t clipped{1, 1, 50, 5, 1};
   clipped.clip[0] = 55;
   clipped.clip[1] = 10;
   clipped.clip[2] = 75.5f;
@@ -311,7 +310,7 @@ scene_t scaled_and_clipped()
   return s;
 }
 
-std::vector<scene_t> scenes(ui::detail::text_engine_t &engine)
+std::vector<scene_t> scenes(vui::detail::text_engine_t &engine)
 {
   std::vector<scene_t> out;
   out.push_back(shapes());
@@ -323,10 +322,10 @@ std::vector<scene_t> scenes(ui::detail::text_engine_t &engine)
 }
 
 // The D3D11 image of `scene`, or nothing with the reason printed.
-std::optional<ui::detail::offscreen_image_t> draw(const scene_t &scene)
+std::optional<vui::detail::offscreen_image_t> draw(const scene_t &scene)
 {
   std::string why;
-  auto image = ui::detail::render_offscreen_d3d11(scene.list(), why);
+  auto image = vui::detail::render_offscreen_d3d11(scene.list(), why);
   if (!image)
     MESSAGE("no Direct3D 11 device here, skipped: " << why);
   return image;
@@ -341,7 +340,7 @@ struct difference_t
   std::size_t differing = 0;
 };
 
-difference_t compare(const ui::detail::offscreen_image_t &a, const ui::detail::offscreen_image_t &b)
+difference_t compare(const vui::detail::offscreen_image_t &a, const vui::detail::offscreen_image_t &b)
 {
   difference_t out;
   for (int y = 0; y < a.extent.height; ++y)
@@ -393,9 +392,9 @@ TEST_CASE("d3d11: the UI pipeline draws rounded corners, borders and shadows")
 TEST_CASE("d3d11: a solid colour comes out exactly, blended in linear light")
 {
   scene_t s;
-  s.prims.push_back(ui::prim_t{.x = 2, .y = 2, .width = 6, .height = 6, .fill = {0.5f, 0.25f, 0.75f, 1}});
+  s.prims.push_back(vui::prim_t{.x = 2, .y = 2, .width = 6, .height = 6, .fill = {0.5f, 0.25f, 0.75f, 1}});
   // Half-transparent white over black is half the light: sRGB 188, not 128.
-  s.prims.push_back(ui::prim_t{.x = 10, .y = 2, .width = 6, .height = 6, .fill = {1, 1, 1, 0.5f}});
+  s.prims.push_back(vui::prim_t{.x = 10, .y = 2, .width = 6, .height = 6, .fill = {1, 1, 1, 0.5f}});
   s.runs = {{0, 2, 0, 0}};
   s.logical = {20, 10};
   s.framebuffer = {20, 10};
@@ -427,7 +426,7 @@ TEST_CASE("d3d11: an image is sampled from the image atlas, rounded and faded as
 
 TEST_CASE("d3d11: text and an icon reach the screen")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   auto image = draw(text(engine));
   if (!image)
     return;
@@ -511,8 +510,8 @@ TEST_CASE("d3d11: a second list draws over the first, with only its atlas change
   scene_t first;
   first.atlas.assign(16 * 16, 255);
   first.atlas_view = {{}, {16, 16}, {0, 0, 16, 16}, 3, 1};
-  ui::prim_t glyph;
-  glyph.kind = ui::prim_kind_t::coverage;
+  vui::prim_t glyph;
+  glyph.kind = vui::prim_kind_t::coverage;
   glyph.width = 8;
   glyph.height = 8;
   glyph.fill = black;
@@ -527,14 +526,14 @@ TEST_CASE("d3d11: a second list draws over the first, with only its atlas change
       second.atlas[std::size_t(y) * 16 + std::size_t(x)] = x < 8 ? 0 : 128;
   }
   second.atlas_view.dirty = {8, 0, 8, 16};
-  ui::prim_t right = glyph;
+  vui::prim_t right = glyph;
   right.x = 12;
   right.radii[0] = 8;
   second.prims = {glyph, right};
   second.runs = {{0, 2, 2, 2}};
-  const std::vector<ui::display_list_t> lists{first.list(), second.list()};
+  const std::vector<vui::display_list_t> lists{first.list(), second.list()};
   std::string why;
-  auto image = ui::detail::render_offscreen_d3d11(lists, why);
+  auto image = vui::detail::render_offscreen_d3d11(lists, why);
   if (!image)
   {
     MESSAGE("no Direct3D 11 device here, skipped: " << why);
@@ -552,19 +551,19 @@ namespace
 // Every scene through both renderers, each image required to match the other's.
 void compare_with_vulkan(const char *what)
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto all = scenes(engine);
   int worst = 0;
   for (const auto &scene : all)
   {
     std::string why;
-    auto d3d = ui::detail::render_offscreen_d3d11(scene.list(), why);
+    auto d3d = vui::detail::render_offscreen_d3d11(scene.list(), why);
     if (!d3d)
     {
       MESSAGE("no Direct3D 11 device here, skipped: " << why);
       return;
     }
-    auto vk = ui::detail::render_offscreen_vulkan(scene.list(), why);
+    auto vk = vui::detail::render_offscreen_vulkan(scene.list(), why);
     if (!vk)
     {
       MESSAGE("no Vulkan to compare with, skipped: " << why);
@@ -609,14 +608,14 @@ namespace
 {
 struct boxes_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 5,
-                        .children = {
-                          ui::box_t{.size = {60, 30}, .color = red, .radius = 6, .border_width = 2, .border_color = blue},
-                          ui::box_t{.size = {80, 20}, .color = green, .shadow = {.x = 1, .y = 2, .blur = 3, .color = {0, 0, 0, 0.5f}}},
-                          ui::text_t{.text = "Direct3D 11", .size = 16, .color = black},
-                        }};
+    return vui::column_t{.gap = 5,
+                         .children = {
+                           vui::box_t{.size = {60, 30}, .color = red, .radius = 6, .border_width = 2, .border_color = blue},
+                           vui::box_t{.size = {80, 20}, .color = green, .shadow = {.x = 1, .y = 2, .blur = 3, .color = {0, 0, 0, 0.5f}}},
+                           vui::text_t{.text = "Direct3D 11", .size = 16, .color = black},
+                         }};
   }
 };
 
@@ -633,11 +632,11 @@ vio::task_t<void> wait_for(vio::event_loop_t &loop, std::function<bool()> done)
     (void)co_await vio::sleep(loop, 10ms);
 }
 
-void run_window(window_seen_t &seen, bool resize, ui::render_api_t api = ui::render_api_t::d3d11)
+void run_window(window_seen_t &seen, bool resize, vui::render_api_t api = vui::render_api_t::d3d11)
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, window_seen_t &seen, bool resize, ui::render_api_t api) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, window_seen_t &seen, bool resize, vui::render_api_t api) -> vio::task_t<void>
                {
                  auto display = vui::display_t::open(loop);
                  REQUIRE(display.has_value());
@@ -646,11 +645,11 @@ void run_window(window_seen_t &seen, bool resize, ui::render_api_t api = ui::ren
                    REQUIRE(window.has_value());
                    boxes_t root;
                    vui::extent_t latest;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.api = api;
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   config.on_display_list = [&latest](const ui::display_list_t &list) { latest = list.framebuffer; };
-                   config.on_stats = [&seen, &latest](const ui::frame_stats_t &stats)
+                   config.on_display_list = [&latest](const vui::display_list_t &list) { latest = list.framebuffer; };
+                   config.on_stats = [&seen, &latest](const vui::frame_stats_t &stats)
                    {
                      if (stats.prims > 0)
                      {
@@ -658,7 +657,7 @@ void run_window(window_seen_t &seen, bool resize, ui::render_api_t api = ui::ren
                        seen.render.push_back(stats.render);
                      }
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await wait_for(loop, [&] { return !seen.drawn.empty(); });
                    if (resize && !seen.drawn.empty())
                    {
@@ -701,7 +700,7 @@ TEST_CASE("d3d11: VUI_RENDER_API picks the renderer for a program that left the 
 {
   REQUIRE(_putenv_s("VUI_RENDER_API", "d3d11") == 0);
   window_seen_t seen;
-  run_window(seen, false, ui::render_api_t::automatic);
+  run_window(seen, false, vui::render_api_t::automatic);
   REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
   REQUIRE(!seen.reports.empty());
   // Named, it is tried alone: no other renderer stands in when it is not there.
@@ -723,7 +722,7 @@ TEST_CASE("d3d11: automatic is Direct3D 11 on Windows")
 {
   REQUIRE(_putenv_s("VUI_RENDER_API", "") == 0);
   window_seen_t seen;
-  run_window(seen, false, ui::render_api_t::automatic);
+  run_window(seen, false, vui::render_api_t::automatic);
   REQUIRE(!seen.reports.empty());
   CHECK_MESSAGE(seen.reports.front().starts_with("d3d11: "), seen.reports.front());
 }
@@ -793,10 +792,10 @@ TEST_CASE("d3d11: a window draws on a device the program lends, and gives it bac
                    auto window = vui::window_t::create(*display, {.title = "d3d11, lent", .size = {240, 160}});
                    REQUIRE(window.has_value());
                    boxes_t root;
-                   ui::run_config_t config;
-                   config.d3d11_device = ui::d3d11_device_t{device};
+                   vui::run_config_t config;
+                   config.d3d11_device = vui::d3d11_device_t{device};
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   config.on_stats = [&seen, device](const ui::frame_stats_t &stats)
+                   config.on_stats = [&seen, device](const vui::frame_stats_t &stats)
                    {
                      if (stats.prims > 0)
                      {
@@ -805,7 +804,7 @@ TEST_CASE("d3d11: a window draws on a device the program lends, and gives it bac
                        seen.references = device->Release();
                      }
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await wait_for(loop, [&] { return seen.frames >= 1; });
                    window->close();
                    co_await std::move(running);
@@ -897,7 +896,7 @@ struct program_device_t
   {
     return device != nullptr;
   }
-  [[nodiscard]] ui::d3d11_device_t lent() const
+  [[nodiscard]] vui::d3d11_device_t lent() const
   {
     return {device};
   }
@@ -961,10 +960,10 @@ constexpr rgba_t white_pixel{255, 255, 255, 255};
 constexpr rgba_t black_pixel{0, 0, 0, 255};
 
 // A texture prim as the toolkit makes one: the whole texture, opaque, its colour encoded.
-ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture_alpha_t alpha = ui::texture_alpha_t::opaque, bool is_encoded = true)
+vui::prim_t texture_prim(float x, float y, float width, float height, vui::texture_alpha_t alpha = vui::texture_alpha_t::opaque, bool is_encoded = true)
 {
-  ui::prim_t p;
-  p.kind = ui::prim_kind_t::texture;
+  vui::prim_t p;
+  p.kind = vui::prim_kind_t::texture;
   p.x = x;
   p.y = y;
   p.width = width;
@@ -977,12 +976,12 @@ ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture
 }
 
 // A scene 50 by 50 at twice the size, white, showing `prim` as the texture `texture`.
-scene_t showing(const ui::native_texture_t &texture, ui::prim_t prim)
+scene_t showing(const vui::native_texture_t &texture, vui::prim_t prim)
 {
   scene_t s;
   s.prims.push_back(prim);
   s.textures.push_back(texture);
-  ui::run_t run{0, 1, 0, 0};
+  vui::run_t run{0, 1, 0, 0};
   run.texture = 1;
   s.runs = {run};
   s.logical = {50, 50};
@@ -991,11 +990,11 @@ scene_t showing(const ui::native_texture_t &texture, ui::prim_t prim)
   return s;
 }
 
-std::optional<ui::detail::offscreen_image_t> draw_on(const program_device_t &program, const scene_t &scene)
+std::optional<vui::detail::offscreen_image_t> draw_on(const program_device_t &program, const scene_t &scene)
 {
   std::string why;
   const auto lent = program.lent();
-  auto image = ui::detail::render_offscreen_d3d11(scene.list(), why, &lent);
+  auto image = vui::detail::render_offscreen_d3d11(scene.list(), why, &lent);
   if (!image)
     FAIL("the program's device did not draw: " << why);
   return image;
@@ -1025,8 +1024,8 @@ TEST_CASE("d3d11: a texture of the program's own is drawn texel for texel")
     CAPTURE(int(format));
     auto *view = program.texture(2, 2, format, four_texels);
     REQUIRE(view);
-    const auto texture = ui::d3d11_texture(view);
-    CHECK(texture.api == ui::render_api_t::d3d11);
+    const auto texture = vui::d3d11_texture(view);
+    CHECK(texture.api == vui::render_api_t::d3d11);
     CHECK(texture.encoded == (format == DXGI_FORMAT_R8G8B8A8_UNORM));
     auto image = draw_on(program, showing(texture, texture_prim(5, 5, 40, 40, texture.alpha, texture.encoded)));
     REQUIRE(image);
@@ -1053,7 +1052,7 @@ TEST_CASE("d3d11: a texture of the program's own is drawn texel for texel")
   // Told that plain bytes are linear light, the shader does not decode them: brighter.
   auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
   REQUIRE(view);
-  auto image = draw_on(program, showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40, ui::texture_alpha_t::opaque, false)));
+  auto image = draw_on(program, showing(vui::d3d11_texture(view), texture_prim(5, 5, 40, 40, vui::texture_alpha_t::opaque, false)));
   REQUIRE(image);
   CHECK(matches(pixel(*image, 80, 80), {encoded8(128 / 255.0), encoded8(64 / 255.0), encoded8(32 / 255.0), 255}));
   view->Release();
@@ -1071,14 +1070,14 @@ TEST_CASE("d3d11: a texture's alpha is ignored, straight or premultiplied, as it
   // One texel, half red at half alpha.
   auto *view = program.texture(1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {128, 0, 0, 128});
   REQUIRE(view);
-  const auto texture = ui::d3d11_texture(view);
+  const auto texture = vui::d3d11_texture(view);
   scene_t s;
-  s.prims.push_back(texture_prim(0, 0, 10, 10, ui::texture_alpha_t::opaque));
-  s.prims.push_back(texture_prim(10, 0, 10, 10, ui::texture_alpha_t::straight));
-  s.prims.push_back(texture_prim(20, 0, 10, 10, ui::texture_alpha_t::premultiplied));
+  s.prims.push_back(texture_prim(0, 0, 10, 10, vui::texture_alpha_t::opaque));
+  s.prims.push_back(texture_prim(10, 0, 10, 10, vui::texture_alpha_t::straight));
+  s.prims.push_back(texture_prim(20, 0, 10, 10, vui::texture_alpha_t::premultiplied));
   for (std::uint32_t i = 0; i < 3; ++i)
   {
-    ui::run_t run{i, 1, 0, 0};
+    vui::run_t run{i, 1, 0, 0};
     s.textures.push_back(texture);
     run.texture = i + 1;
     s.runs.push_back(run);
@@ -1108,7 +1107,7 @@ TEST_CASE("d3d11: a part of a texture, turned over, rounded, faded and clipped")
   }
   auto *view = program.texture(2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, four_texels);
   REQUIRE(view);
-  const auto texture = ui::d3d11_texture(view);
+  const auto texture = vui::d3d11_texture(view);
   {
     // The right half: green over brown, and no red or blue even at its left edge.
     auto prim = texture_prim(5, 5, 40, 40);
@@ -1194,12 +1193,12 @@ TEST_CASE("d3d11: a texture is drawn in its place among the rest, and the atlas 
   scene_t s = image();
   s.prims.clear();
   s.runs.clear();
-  s.prims.push_back(ui::prim_t{.x = 0, .y = 0, .width = 50, .height = 50, .fill = black});
+  s.prims.push_back(vui::prim_t{.x = 0, .y = 0, .width = 50, .height = 50, .fill = black});
   s.prims.push_back(texture_prim(5, 5, 40, 40));
-  s.prims.push_back(ui::prim_t{.x = 20, .y = 20, .width = 10, .height = 10, .fill = white});
+  s.prims.push_back(vui::prim_t{.x = 20, .y = 20, .width = 10, .height = 10, .fill = white});
   s.prims.push_back(texture_prim(50, 5, 10, 10));
-  ui::prim_t picture;
-  picture.kind = ui::prim_kind_t::image;
+  vui::prim_t picture;
+  picture.kind = vui::prim_kind_t::image;
   picture.x = 50;
   picture.y = 20;
   picture.width = 20;
@@ -1210,10 +1209,10 @@ TEST_CASE("d3d11: a texture is drawn in its place among the rest, and the atlas 
   picture.radii[3] = 4;
   picture.fill = white;
   s.prims.push_back(picture);
-  s.textures = {ui::d3d11_texture(view), ui::d3d11_texture(other)};
-  ui::run_t first{1, 1, 0, 0};
+  s.textures = {vui::d3d11_texture(view), vui::d3d11_texture(other)};
+  vui::run_t first{1, 1, 0, 0};
   first.texture = 1;
-  ui::run_t second{3, 1, 0, 0};
+  vui::run_t second{3, 1, 0, 0};
   second.texture = 2;
   s.runs = {{0, 1, 0, 0}, first, {2, 1, 0, 0}, second, {4, 1, 0, 0}};
   auto drawn = draw_on(program, s);
@@ -1267,19 +1266,19 @@ TEST_CASE("d3d11: a texture that is not this device's to read draws nothing")
     return matches(pixel(*image, 20, 20), white_pixel) && matches(pixel(*image, 80, 80), white_pixel);
   };
   // Made for another renderer.
-  auto for_metal = ui::d3d11_texture(view);
-  for_metal.api = ui::render_api_t::metal;
+  auto for_metal = vui::d3d11_texture(view);
+  for_metal.api = vui::render_api_t::metal;
   CHECK(blank(showing(for_metal, texture_prim(5, 5, 40, 40))));
   // Made on another device.
-  CHECK(blank(showing(ui::d3d11_texture(elsewhere), texture_prim(5, 5, 40, 40))));
+  CHECK(blank(showing(vui::d3d11_texture(elsewhere), texture_prim(5, 5, 40, 40))));
   // Nothing at all, and a run that names a texture the list does not have.
-  CHECK(blank(showing(ui::native_texture_t{}, texture_prim(5, 5, 40, 40))));
-  auto dangling = showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40));
+  CHECK(blank(showing(vui::native_texture_t{}, texture_prim(5, 5, 40, 40))));
+  auto dangling = showing(vui::d3d11_texture(view), texture_prim(5, 5, 40, 40));
   dangling.runs[0].texture = 7;
   CHECK(blank(dangling));
   // And on a device of the renderer's own, where no texture of a program's can be.
   std::string why;
-  auto own = ui::detail::render_offscreen_d3d11(showing(ui::d3d11_texture(view), texture_prim(5, 5, 40, 40)).list(), why);
+  auto own = vui::detail::render_offscreen_d3d11(showing(vui::d3d11_texture(view), texture_prim(5, 5, 40, 40)).list(), why);
   if (own)
     CHECK(matches(pixel(*own, 20, 20), white_pixel));
   view->Release();
@@ -1296,16 +1295,16 @@ TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
     MESSAGE("no Direct3D 11 device here, skipped");
     return;
   }
-  CHECK(!ui::d3d11_texture(nullptr));
+  CHECK(!vui::d3d11_texture(nullptr));
   auto *view = program.texture(2, 2, DXGI_FORMAT_B8G8R8A8_UNORM, four_texels);
   REQUIRE(view);
   CHECK(references(view) == 1);
   {
-    const auto texture = ui::d3d11_texture(view);
+    const auto texture = vui::d3d11_texture(view);
     CHECK(texture);
     CHECK(texture.handle == view);
     CHECK(texture.encoded);
-    CHECK(texture.alpha == ui::texture_alpha_t::opaque);
+    CHECK(texture.alpha == vui::texture_alpha_t::opaque);
     CHECK(references(view) == 2);
     // A copy shares the one reference.
     const auto copy = texture;
@@ -1325,7 +1324,7 @@ TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
   REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &floats)));
   ID3D11ShaderResourceView *float_view = nullptr;
   REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(floats, nullptr, &float_view)));
-  CHECK(!ui::d3d11_texture(float_view).encoded);
+  CHECK(!vui::d3d11_texture(float_view).encoded);
   float_view->Release();
   floats->Release();
   // A view of anything but a plain 2D texture is no texture to show.
@@ -1335,7 +1334,7 @@ TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
   REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &layers)));
   ID3D11ShaderResourceView *layers_view = nullptr;
   REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(layers, nullptr, &layers_view)));
-  CHECK(!ui::d3d11_texture(layers_view));
+  CHECK(!vui::d3d11_texture(layers_view));
   CHECK(references(layers_view) == 1);
   layers_view->Release();
   layers->Release();
@@ -1346,7 +1345,7 @@ TEST_CASE("d3d11: d3d11_texture reads the view's format and holds the view")
   REQUIRE(SUCCEEDED(program.device->CreateTexture2D(&desc, nullptr, &integers)));
   ID3D11ShaderResourceView *integers_view = nullptr;
   REQUIRE(SUCCEEDED(program.device->CreateShaderResourceView(integers, nullptr, &integers_view)));
-  CHECK(!ui::d3d11_texture(integers_view));
+  CHECK(!vui::d3d11_texture(integers_view));
   integers_view->Release();
   integers->Release();
 }
@@ -1356,19 +1355,19 @@ namespace
 // A view that shows the program's texture between two boxes, and after a few ticks another one.
 struct shows_texture_t
 {
-  ui::native_texture_t texture;
-  ui::native_texture_t next;
-  ui::node_t view() const
+  vui::native_texture_t texture;
+  vui::native_texture_t next;
+  vui::node_t view() const
   {
-    return ui::column_t{.children = {
-                          ui::box_t{.size = {40, 10}, .color = black},
-                          ui::texture_t{.size = {40, 40}, .texture = texture},
-                          ui::box_t{.size = {40, 10}, .color = black},
-                        }};
+    return vui::column_t{.children = {
+                           vui::box_t{.size = {40, 10}, .color = black},
+                           vui::texture_t{.size = {40, 40}, .texture = texture},
+                           vui::box_t{.size = {40, 10}, .color = black},
+                         }};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto ticks = ui::every(scope, 20ms);
+    auto ticks = vui::every(scope, 20ms);
     while (auto tick = co_await ticks)
     {
       // Moved, not copied: from here on nothing of the program's names the first texture.
@@ -1400,8 +1399,8 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
     std::vector<void *> named;
     int frames = 0;
     bool shape_checked = false;
-    std::optional<ui::detail::offscreen_image_t> with_first;
-    std::optional<ui::detail::offscreen_image_t> with_second;
+    std::optional<vui::detail::offscreen_image_t> with_first;
+    std::optional<vui::detail::offscreen_image_t> with_second;
     float pixels_per_unit = 1;
     ULONG first_references_later = 0;
   } seen;
@@ -1415,12 +1414,12 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
                    auto window = vui::window_t::create(*display, {.title = "d3d11, a texture", .size = {240, 160}});
                    REQUIRE(window.has_value());
                    shows_texture_t root;
-                   root.texture = ui::d3d11_texture(first);
-                   root.next = ui::d3d11_texture(second);
-                   ui::run_config_t config;
+                   root.texture = vui::d3d11_texture(first);
+                   root.next = vui::d3d11_texture(second);
+                   vui::run_config_t config;
                    config.d3d11_device = program.lent();
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   config.on_display_list = [&seen, &program, first, second](const ui::display_list_t &list)
+                   config.on_display_list = [&seen, &program, first, second](const vui::display_list_t &list)
                    {
                      if (list.textures.size() != 1)
                        return;
@@ -1434,8 +1433,8 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
                        CHECK(list.runs[1].texture == 1);
                        CHECK(list.runs[1].count == 1);
                        CHECK(list.runs[2].texture == 0);
-                       REQUIRE(ui::run_prims(list, list.runs[1]).size() == 1);
-                       CHECK(ui::run_prims(list, list.runs[1])[0].kind == ui::prim_kind_t::texture);
+                       REQUIRE(vui::run_prims(list, list.runs[1]).size() == 1);
+                       CHECK(vui::run_prims(list, list.runs[1])[0].kind == vui::prim_kind_t::texture);
                        seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
                      }
                      auto &image = list.textures[0].handle == first ? seen.with_first : seen.with_second;
@@ -1443,11 +1442,11 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
                      {
                        std::string why;
                        const auto lent = program.lent();
-                       image = ui::detail::render_offscreen_d3d11(list, why, &lent);
+                       image = vui::detail::render_offscreen_d3d11(list, why, &lent);
                      }
                      (void)second;
                    };
-                   config.on_stats = [&seen, first](const ui::frame_stats_t &stats)
+                   config.on_stats = [&seen, first](const vui::frame_stats_t &stats)
                    {
                      if (stats.prims == 0)
                        return;
@@ -1456,7 +1455,7 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
                      if (seen.named.size() >= 2 && seen.named.back() != first && seen.named[seen.named.size() - 2] != first)
                        seen.first_references_later = references(first);
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await wait_for(loop, [&] { return seen.first_references_later != 0; });
                    window->close();
                    co_await std::move(running);
@@ -1573,12 +1572,12 @@ TEST_CASE("d3d11: a program that draws from another thread takes turns with the 
                    auto window = vui::window_t::create(*display, {.title = "d3d11, two threads", .size = {240, 160}});
                    REQUIRE(window.has_value());
                    shows_texture_t root;
-                   root.texture = ui::d3d11_texture(view);
+                   root.texture = vui::d3d11_texture(view);
                    root.next = root.texture;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.d3d11_device = program.lent();
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   config.on_display_list = [&seen, &program](const ui::display_list_t &list)
+                   config.on_display_list = [&seen, &program](const vui::display_list_t &list)
                    {
                      if (list.textures.size() != 1)
                        return;
@@ -1586,7 +1585,7 @@ TEST_CASE("d3d11: a program that draws from another thread takes turns with the 
                      // thread broke into is missing its boxes or its texture.
                      std::string why;
                      const auto lent = program.lent();
-                     const auto image = ui::detail::render_offscreen_d3d11(list, why, &lent);
+                     const auto image = vui::detail::render_offscreen_d3d11(list, why, &lent);
                      if (!image)
                        return;
                      const float pixels = float(list.framebuffer.width) / float(list.logical.width);
@@ -1596,8 +1595,8 @@ TEST_CASE("d3d11: a program that draws from another thread takes turns with the 
                      ++seen.checked;
                      seen.broken += whole ? 0 : 1;
                    };
-                   config.on_stats = [&seen](const ui::frame_stats_t &stats) { seen.frames += stats.prims > 0 ? 1 : 0; };
-                   auto running = ui::run(*window, root, std::move(config));
+                   config.on_stats = [&seen](const vui::frame_stats_t &stats) { seen.frames += stats.prims > 0 ? 1 : 0; };
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await wait_for(loop, [&] { return seen.checked >= 25; });
                    window->close();
                    co_await std::move(running);

@@ -35,15 +35,15 @@ Copyright (c) 2026 Jørgen Lind
 //   struct settings_t
 //   {
 //     bool notify = true;
-//     ui::checkbox_t notify_box;
+//     vui::checkbox_t notify_box;
 //
-//     ui::node_t view() const
+//     vui::node_t view() const
 //     {
-//       return ui::mount(notify_box, {.label = "Notify me", .checked = notify});
+//       return vui::mount(notify_box, {.label = "Notify me", .checked = notify});
 //     }
-//     ui::behaviour_t behave(ui::scope_t &scope)
+//     vui::behaviour_t behave(vui::scope_t &scope)
 //     {
-//       auto changes = ui::subscribe<ui::toggle_event_t>(notify_box.changed);
+//       auto changes = vui::subscribe<vui::toggle_event_t>(notify_box.changed);
 //       while (auto change = co_await changes)
 //         notify = change->checked;
 //     }
@@ -66,7 +66,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "vui/ui/ui.h"
 #include "vui/vui.h"
 
-namespace vui::ui
+namespace vui
 {
 class checkbox_t;
 class combobox_t;
@@ -111,7 +111,7 @@ struct theme_t
 [[nodiscard]] const font_t &monospace_font();
 
 // A label: text that is only read. Each line of `text` is a line of the label. Stateless, so it is
-// a function rather than a component: `ui::label("Name")`, `ui::label({.text = "3 files",
+// a function rather than a component: `vui::label("Name")`, `vui::label({.text = "3 files",
 // .muted = true})`.
 struct label_props_t
 {
@@ -129,7 +129,7 @@ struct label_props_t
 [[nodiscard]] node_t label(label_props_t props);
 [[nodiscard]] node_t label(std::string text);
 
-// A push button. Subscribe to its `press`: `ui::subscribe<ui::press_event_t>(save.press)`. Takes
+// A push button. Subscribe to its `press`: `vui::subscribe<vui::press_event_t>(save.press)`. Takes
 // focus; Space presses it.
 class button_t
 {
@@ -365,8 +365,8 @@ struct menu_choice_t
 // a press on `dismiss`, which is everywhere outside it:
 //
 //   if (menu_at)
-//     nodes.push_back(ui::at_t{.x = menu_at->x, .y = menu_at->y,
-//                              .children = {ui::mount(menu, {.items = items}).on_top(menu.dismiss)}});
+//     nodes.push_back(vui::at_t{.x = menu_at->x, .y = menu_at->y,
+//                              .children = {vui::mount(menu, {.items = items}).on_top(menu.dismiss)}});
 //
 // It does not take focus from what opened it, so the parent hands it the keys it receives while it
 // is open: key() moves through the items with Up and Down and chooses with Enter; Right opens a
@@ -617,10 +617,10 @@ struct drawer_event_t
 // wider or narrower. Both ask through `changed`, and the parent applies what was asked to the
 // `open` and the `width` it holds:
 //
-//   ui::box_t{.size = {1, 1}, .events = area, .grow = 1, .align_x = ui::align_t::start,
-//             .align_y = ui::align_t::start, .clip = true,
+//   vui::box_t{.size = {1, 1}, .events = area, .grow = 1, .align_x = vui::align_t::start,
+//             .align_y = vui::align_t::start, .clip = true,
 //             .children = {picture,
-//                          ui::mount(drawer, {.content = ui::mount(controls), .open = open, .width = width,
+//                          vui::mount(drawer, {.content = vui::mount(controls), .open = open, .width = width,
 //                                             .height = area.laid_out().height})}}
 //
 // Put it last in a box that clips and places its children at its top left: it is drawn over what
@@ -632,7 +632,7 @@ class drawer_t
 public:
   struct props_t
   {
-    // What is in it: a component of the parent's as ui::mount gives it, with its props if it takes
+    // What is in it: a component of the parent's as vui::mount gives it, with its props if it takes
     // any. It is laid out at least `width` wide and as tall as it needs.
     mount_t content;
     bool open = true;
@@ -691,7 +691,7 @@ struct file_chosen_event_t
   std::vector<std::string> paths;
 };
 
-// A file dialog the toolkit draws (G81): what ui::file_dialog shows where the window system has
+// A file dialog the toolkit draws (G81): what vui::file_dialog shows where the window system has
 // none, and a component like any other, for a program that wants one inside its own window. Its
 // props are the dialog's options, read when it is mounted; it answers once through `chosen`.
 //
@@ -799,7 +799,7 @@ private:
 // when the user cancelled, or errc::canceled when `parent` closed first. `native = false` goes
 // straight to the drawn one.
 //
-//   auto paths = co_await ui::file_dialog(scope.window(), {.mode = vui::file_dialog_mode_t::save,
+//   auto paths = co_await vui::file_dialog(scope.window(), {.mode = vui::file_dialog_mode_t::save,
 //                                                          .name = "untitled.txt"});
 [[nodiscard]] vio::task_t<std::expected<std::vector<std::string>, vio::error_t>> file_dialog(vui::window_t &parent, vui::file_dialog_t options, bool native = true);
-} // namespace vui::ui
+} // namespace vui

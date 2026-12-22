@@ -3,7 +3,7 @@
 The controls a form is made of. Each is an ordinary [component](components.md), written with
 nothing that your own components cannot use.
 
-`#include <vui/ui/widgets.h>`, namespace `vui::ui`
+`#include <vui/ui/widgets.h>`, namespace `vui`
 
 ## How widgets work
 
@@ -14,16 +14,16 @@ A widget does not hold its value. The parent holds it, passes it down as
 struct settings_t
 {
   bool notify = true;                  // the value lives here
-  ui::checkbox_t notify_box;
+  vui::checkbox_t notify_box;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::mount(notify_box, {.label = "Notify me", .checked = notify});
+    return vui::mount(notify_box, {.label = "Notify me", .checked = notify});
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto changes = ui::subscribe<ui::toggle_event_t>(notify_box.changed);
+    auto changes = vui::subscribe<vui::toggle_event_t>(notify_box.changed);
     while (auto change = co_await changes)
       notify = change->checked;        // apply it, or do not
   }
@@ -39,7 +39,7 @@ Every widget event has a `source`, the widget that sent it, so one subscription 
 
 <!-- from: examples/ui_widgets.cpp -->
 ```cpp
-auto toggles = ui::subscribe<ui::toggle_event_t>(notify_box.changed, autosave_box.changed, advanced_box.changed, beta_box.changed);
+auto toggles = vui::subscribe<vui::toggle_event_t>(notify_box.changed, autosave_box.changed, advanced_box.changed, beta_box.changed);
 ```
 
 ## `label`
@@ -64,8 +64,8 @@ Text that is only read, in the theme's colours. Each line of `text` is a line of
 has no state, so it is a function and not a component:
 
 ```cpp
-ui::label("Name")
-ui::label({.text = "3 files", .muted = true})
+vui::label("Name")
+vui::label({.text = "3 files", .muted = true})
 ```
 
 | Field | Meaning |
@@ -98,13 +98,13 @@ A push button. Subscribe to its `press`. It takes focus, and Space presses it. `
 it the accent colour: the button a dialog expects you to press.
 
 ```cpp
-ui::button_t save;
+vui::button_t save;
 
 // in view():
-ui::mount(save, {.label = "Save", .primary = true})
+vui::mount(save, {.label = "Save", .primary = true})
 
 // in behave():
-auto presses = ui::subscribe<ui::press_event_t>(save.press);
+auto presses = vui::subscribe<vui::press_event_t>(save.press);
 while (co_await presses)
   write_file();
 ```
@@ -168,7 +168,7 @@ choice changes.
 
 <!-- from: examples/ui_widgets.cpp -->
 ```cpp
-line("Favourite fruit", ui::mount(fruit_box, {.options = fruits, .selected = fruit, .placeholder = "Pick one"})),
+line("Favourite fruit", vui::mount(fruit_box, {.options = fruits, .selected = fruit, .placeholder = "Pick one"})),
 ```
 
 Keys: Space, Enter or Alt+Down open it. Up and Down move through the options, open or closed.
@@ -211,13 +211,13 @@ the field shows it. Enter sends `submitted`.
 
 ```cpp
 std::string name;
-ui::line_edit_t name_edit;
+vui::line_edit_t name_edit;
 
 // in view():
-ui::mount(name_edit, {.text = name, .placeholder = "Your name"})
+vui::mount(name_edit, {.text = name, .placeholder = "Your name"})
 
 // in behave():
-auto edits = ui::subscribe<ui::line_edit_event_t>(name_edit.changed);
+auto edits = vui::subscribe<vui::line_edit_event_t>(name_edit.changed);
 while (auto edit = co_await edits)
   name = edit->text;
 ```
@@ -226,7 +226,7 @@ while (auto edit = co_await edits)
 | --- | --- |
 | `placeholder` | Shown dimmed while the text is empty. |
 | `columns` | Its width in characters when nothing gives it more room. |
-| `field()` | Its input source, for [`ui::request_focus`](input.md#uirequest_focus). |
+| `field()` | Its input source, for [`vui::request_focus`](input.md#vuirequest_focus). |
 | `caret()` | The caret's byte offset in the text. |
 | `select_all()` | Select the whole text when it is next shown, so typing replaces it. |
 | `select(from, to)` | Select a byte range: a file's name without its extension, say. |
@@ -334,12 +334,12 @@ on `dismiss`, which is everywhere outside the menu.
 
 ```cpp
 std::optional<vui::point_t> menu_at;
-ui::context_menu_t menu;
+vui::context_menu_t menu;
 
 // in view(), last among the children of the outermost box:
 if (menu_at)
-  nodes.push_back(ui::at_t{.x = float(menu_at->x), .y = float(menu_at->y),
-                           .children = {ui::mount(menu, {.items = items}).on_top(menu.dismiss)}});
+  nodes.push_back(vui::at_t{.x = float(menu_at->x), .y = float(menu_at->y),
+                            .children = {vui::mount(menu, {.items = items}).on_top(menu.dismiss)}});
 ```
 
 | Item field | Meaning |
@@ -390,11 +390,11 @@ handle shuts and opens it, and its edge is dragged to change its width. Both ask
 `changed`, and the parent applies `open` and `width`.
 
 ```cpp
-ui::box_t{.size = {1, 1}, .events = area, .grow = 1,
-          .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true,
-          .children = {picture,
-                       ui::mount(drawer, {.content = ui::mount(controls), .open = open, .width = width,
-                                          .height = area.laid_out().height})}}
+vui::box_t{.size = {1, 1}, .events = area, .grow = 1,
+           .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true,
+           .children = {picture,
+                        vui::mount(drawer, {.content = vui::mount(controls), .open = open, .width = width,
+                                            .height = area.laid_out().height})}}
 ```
 
 Put it last in a box that clips and places its children at its top left. It is drawn over what
@@ -403,7 +403,7 @@ what you place beside it.
 
 ## File dialogs
 
-### `ui::file_dialog`
+### `vui::file_dialog`
 
 <!-- from: src/vui/ui/widgets.h -->
 ```cpp
@@ -417,9 +417,9 @@ paths, or none if the user cancelled. The options are a
 
 <!-- from: examples/ui_widgets.cpp -->
 ```cpp
-ui::behaviour_t ask(ui::scope_t &scope, vui::file_dialog_t options)
+vui::behaviour_t ask(vui::scope_t &scope, vui::file_dialog_t options)
 {
-  auto paths = co_await ui::file_dialog(scope.window(), std::move(options), !drawn_dialog);
+  auto paths = co_await vui::file_dialog(scope.window(), std::move(options), !drawn_dialog);
   if (!paths)
     status = "No dialog: " + paths.error().msg;
   else if (paths->empty())

@@ -3530,3 +3530,58 @@ Tested: nothing new, since nothing does anything new. The suite passes on Window
 the documentation builds, which checks every line it quotes against the sources. Not verified:
 Linux and macOS, which this was not built on; `test/test_wayland.cpp` and `test/test_cocoa.mm`
 had the name replaced like the rest.
+
+## G123. One public namespace: `vui::ui`, `vulkan`, `metal` and `d3d12` are gone
+
+The toolkit was in `vui::ui` and the graphics entry points in `vui::vulkan`, `vui::metal` and
+`vui::d3d12`. Every example began with `namespace ui = vui::ui;` and then had two prefixes to
+keep apart: `vui::key_event_t` but `ui::press_event_t`. Everything a program names is now in
+`vui`.
+
+Three names stood in the way, because both layers had them:
+
+- **`button_t`** was the pointer's buttons and the button widget. The enum is
+  `pointer_button_t`, beside the `pointer_button_event_t` that carries it. The widget keeps the
+  name.
+- **`subscription_t`** was a window's subscription to a pack of event types and the toolkit's to
+  one type on some sources. They cannot be one: `subscription_t<key_event_t>` already meant
+  both, and they differ in what they wait on, in when they end (the window closing, the scope
+  being cancelled) and in what they offer (`dropped()` is only the window's). The window's is
+  `window_subscription_t`. A program hardly writes its name: it writes
+  `auto keys = window.subscribe<...>()`.
+- **`drop_event_t`** was two structs with the same fields, but that the toolkit's also had
+  `source` and `from_here`. They are one, in `vui/events.h`, with those two last: null and false
+  from a window, set by the toolkit. `events.h` declares `class input_source_t;` for it. The
+  fields keep the window's order, so the backends build it as they did; a program that built
+  the toolkit's by position, `source` first, must change, and none here did.
+
+The graphics functions carry their namespace as a prefix, as `vulkan_texture`, `d3d11_device_t`
+and the others in the toolkit already did:
+
+| Was | Is |
+| --- | --- |
+| `vulkan::get_instance_proc_addr_t` | `vulkan_get_instance_proc_addr_t` |
+| `vulkan::required_instance_extensions` | `vulkan_required_instance_extensions` |
+| `vulkan::create_surface` | `vulkan_create_surface` |
+| `vulkan::device_uuid` | `vulkan_device_uuid` |
+| `metal::create_layer` | `metal_create_layer` |
+| `d3d12::swap_chain_config_t` | `d3d12_swap_chain_config_t` |
+| `d3d12::create_swap_chain` | `d3d12_create_swap_chain` |
+| `d3d12::resize_swap_chain` | `d3d12_resize_swap_chain` |
+
+`vui::ui::detail` is `vui::detail`, where the window layer's `detail` already was; the one
+name both had, `subscription_awaitable_t`, is `window_subscription_awaitable_t` for the
+window's.
+
+What did not change: the headers are still `<vui/vui.h>` and `<vui/ui/ui.h>`, the libraries
+still `vui` and `vui_ui`, and the CMake targets still `vui::vui` and `vui::ui`, which is CMake's
+notation and no namespace. The decisions before this one keep the names they were written
+with.
+
+Tested: nothing new. On Windows the whole tree builds and the suite passes as before; the web
+build compiles and links; the documentation builds, which checks every line it quotes. On
+Linux every source but the two backends was compiled without linking by g++ 16, which is as far
+as a machine without the X11 and Wayland headers goes. Not verified: `src/backend_x11.cpp`,
+`src/backend_wayland.cpp`, and everything of macOS (`src/backend_cocoa.mm`, `src/ui_metal.mm`,
+`test/test_cocoa.mm`, `test/test_ui_metal.mm`, `examples/metal_clear.mm`), where the names
+were replaced by the same rules and nothing compiled them.

@@ -25,7 +25,7 @@ struct app_t
   events_plot_t events;
   temperature_plot_t temperature;
   spectrum_plot_t spectrum;
-  std::shared_ptr<const ui::path_t> icon = star();
+  std::shared_ptr<const vui::path_t> icon = star();
 ```
 
 The root holds its children as members and mounts them in rows and columns. It has no
@@ -40,17 +40,17 @@ struct clock_bar_t
 {
   int seconds = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .children = {
-                       ui::box_t{.size = {4 + 4 * (seconds % 60), 20}, .color = blue, .radius = 10},
-                       ui::text_t{.text = std::to_string(seconds) + " s", .size = 14, .color = ink},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .children = {
+                        vui::box_t{.size = {4 + 4 * (seconds % 60), 20}, .color = blue, .radius = 10},
+                        vui::text_t{.text = std::to_string(seconds) + " s", .size = 14, .color = ink},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     while (co_await vio::sleep(scope.loop(), 1s, scope.token()))
       ++seconds;
@@ -68,10 +68,10 @@ Only the clock's view runs each second. The counters and the plots are not touch
 
 <!-- from: examples/ui_counter.cpp -->
 ```cpp
-ui::node_t view() const
+vui::node_t view() const
 {
   auto layers = rules({0.0, 0.5, 1.0}, 0, 1);
-  layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(samples, now, span, 0, 1), .width = 1.5f, .color = cyan, .fill = {0.3f, 0.8f, 0.95f, 0.25f}});
+  layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(samples, now, span, 0, 1), .width = 1.5f, .color = cyan, .fill = {0.3f, 0.8f, 0.95f, 0.25f}});
   const double last = samples.empty() ? 0 : samples.back().value;
   return plot_panel("intensity", fixed(last, 2), cyan, std::move(layers), int(span));
 }
@@ -101,8 +101,8 @@ dots, a `polyline_t` with `width = 0` and a `marker`, under a line for their mov
 
 <!-- from: examples/ui_counter.cpp -->
 ```cpp
-layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = std::move(dots), .width = 0, .color = {1.0f, 0.6f, 0.2f, 0.8f}, .marker = 4});
-layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(average, now, span, low, high), .width = 2, .color = ink});
+layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = std::move(dots), .width = 0, .color = {1.0f, 0.6f, 0.2f, 0.8f}, .marker = 4});
+layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(average, now, span, low, high), .width = 2, .color = ink});
 ```
 
 ## A heatmap, text and an icon
@@ -115,8 +115,8 @@ texts beside each other share a baseline:
 
 <!-- from: examples/ui_counter.cpp -->
 ```cpp
-ui::row_t{.gap = 8,
-          .align = ui::align_t::baseline,
+vui::row_t{.gap = 8,
+           .align = vui::align_t::baseline,
 ```
 
 The star in the title is an [`icon_t`](../reference/nodes.md#icon_t-and-path_t), made once from

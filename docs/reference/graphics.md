@@ -5,7 +5,7 @@ into: a GL context, a Vulkan surface, a Metal layer or a Direct3D 12 swap chain 
 
 `#include <vui/context.h>`
 
-A toolkit program needs none of this. [`ui::run`](run.md#uirun) makes its own renderer.
+A toolkit program needs none of this. [`vui::run`](run.md#vuirun) makes its own renderer.
 
 vui links no graphics library and includes none of their headers. Handles cross as `void *` or
 integers, and you cast them to the API's own types.
@@ -117,34 +117,32 @@ With EGL these are the `EGLDisplay`, `EGLContext`, `EGLSurface` and `EGLConfig`.
 
 <!-- from: src/vui/context.h -->
 ```cpp
-namespace vulkan
-{
-using get_instance_proc_addr_t = void (*(*)(void *instance, const char *name))();
+using vulkan_get_instance_proc_addr_t = void (*(*)(void *instance, const char *name))();
 
-std::vector<const char *> required_instance_extensions(const display_t &display);
-std::vector<const char *> required_instance_extensions(platform_t platform);
-std::expected<std::uint64_t, vio::error_t> create_surface(window_t &window, void *instance, get_instance_proc_addr_t get_instance_proc_addr, const void *allocator = nullptr);
-}
+std::vector<const char *> vulkan_required_instance_extensions(const display_t &display);
+std::vector<const char *> vulkan_required_instance_extensions(platform_t platform);
+std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &window, void *instance, vulkan_get_instance_proc_addr_t get_instance_proc_addr, const void *allocator = nullptr);
 ```
 
 You make the instance and the device; those choices are yours. vui does the two parts that
 depend on the window system:
 
-1. `required_instance_extensions` names the instance extensions a window needs. Add them to
-   your `VkInstanceCreateInfo`.
-2. `create_surface` makes the `VkSurfaceKHR` for a window. It returns the handle as a 64-bit
-   integer.
+1. `vulkan_required_instance_extensions` names the instance extensions a window needs. Add them
+   to your `VkInstanceCreateInfo`.
+2. `vulkan_create_surface` makes the `VkSurfaceKHR` for a window. It returns the handle as a
+   64-bit integer.
 
 ```cpp
-auto extensions = vui::vulkan::required_instance_extensions(display);
+auto extensions = vui::vulkan_required_instance_extensions(display);
 // ... create the VkInstance with them ...
-auto surface = vui::vulkan::create_surface(window, instance,
-    reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(&vkGetInstanceProcAddr));
+auto surface = vui::vulkan_create_surface(window, instance,
+    reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(&vkGetInstanceProcAddr));
 if (surface)
   use(static_cast<VkSurfaceKHR>(*surface));
 ```
 
-`create_surface` takes `vkGetInstanceProcAddr` so that vui need not link the Vulkan loader.
+`vulkan_create_surface` takes `vkGetInstanceProcAddr` so that vui need not link the Vulkan
+loader.
 Rebuild your swapchain on each [`resize_event_t`](events.md#resize_event_t), with
 `frame->framebuffer` as its extent.
 [`examples/vulkan_clear.cpp`](../../examples/vulkan_clear.cpp) is a whole program.
@@ -153,10 +151,7 @@ Rebuild your swapchain on each [`resize_event_t`](events.md#resize_event_t), wit
 
 <!-- from: src/vui/context.h -->
 ```cpp
-namespace metal
-{
-std::expected<void *, vio::error_t> create_layer(window_t &window);
-}
+std::expected<void *, vio::error_t> metal_create_layer(window_t &window);
 ```
 
 Gives the window a `CAMetalLayer` and returns it. Set its device and pixel format, then take a
@@ -167,26 +162,23 @@ drawable from it each frame. vui keeps the layer's size in step with the window.
 
 <!-- from: src/vui/context.h -->
 ```cpp
-namespace d3d12
-{
-struct swap_chain_config_t
+struct d3d12_swap_chain_config_t
 {
   unsigned buffer_count = 2;
   unsigned format = 28;
   bool allow_tearing = false;
 };
 
-std::expected<void *, vio::error_t> create_swap_chain(window_t &window, void *command_queue, const swap_chain_config_t &config = {});
-std::expected<void, vio::error_t> resize_swap_chain(void *swap_chain, extent_t framebuffer);
-}
+std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, void *command_queue, const d3d12_swap_chain_config_t &config = {});
+std::expected<void, vio::error_t> d3d12_resize_swap_chain(void *swap_chain, extent_t framebuffer);
 ```
 
-You make the device and the command queue. `create_swap_chain` makes a flip-model
+You make the device and the command queue. `d3d12_create_swap_chain` makes a flip-model
 `IDXGISwapChain3` for the window on that queue and returns it. `format` is a `DXGI_FORMAT`; 28 is
 `DXGI_FORMAT_R8G8B8A8_UNORM`.
 
-On a resize, release your references to the back buffers, then call `resize_swap_chain` with the
-new framebuffer size. Windows only;
+On a resize, release your references to the back buffers, then call `d3d12_resize_swap_chain`
+with the new framebuffer size. Windows only;
 [`examples/d3d12_clear.cpp`](../../examples/d3d12_clear.cpp) is a whole program.
 
 ## Sharing a device with OpenCL or CUDA
@@ -206,10 +198,10 @@ OpenCL context share this GL context's objects (`cl_khr_gl_sharing`). `device_uu
 
 <!-- from: src/vui/context.h -->
 ```cpp
-std::expected<std::array<std::uint8_t, 16>, vio::error_t> device_uuid(void *instance, void *physical_device, get_instance_proc_addr_t get_instance_proc_addr);
+std::expected<std::array<std::uint8_t, 16>, vio::error_t> vulkan_device_uuid(void *instance, void *physical_device, vulkan_get_instance_proc_addr_t get_instance_proc_addr);
 ```
 
-`vulkan::device_uuid` is the same id for a `VkPhysicalDevice`. CUDA reports this id for each of
+`vulkan_device_uuid` is the same id for a `VkPhysicalDevice`. CUDA reports this id for each of
 its devices, so comparing them finds the one to use.
 
 <!-- from: src/vui/context.h -->

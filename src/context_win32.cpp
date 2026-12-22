@@ -328,9 +328,7 @@ std::expected<std::unique_ptr<gl_impl_t>, int> make_wgl_context(window_impl_t &w
 }
 } // namespace detail
 
-namespace d3d12
-{
-std::expected<void *, vio::error_t> create_swap_chain(window_t &window, void *command_queue, const swap_chain_config_t &config)
+std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, void *command_queue, const d3d12_swap_chain_config_t &config)
 {
   if (!window)
     return std::unexpected(vio::make_error(vio::errc::canceled));
@@ -370,7 +368,7 @@ std::expected<void *, vio::error_t> create_swap_chain(window_t &window, void *co
   return static_cast<void *>(result);
 }
 
-std::expected<void, vio::error_t> resize_swap_chain(void *swap_chain, extent_t framebuffer)
+std::expected<void, vio::error_t> d3d12_resize_swap_chain(void *swap_chain, extent_t framebuffer)
 {
   if (!swap_chain || framebuffer.width <= 0 || framebuffer.height <= 0)
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
@@ -381,7 +379,6 @@ std::expected<void, vio::error_t> resize_swap_chain(void *swap_chain, extent_t f
     return std::unexpected(vio::make_error(vio::errc::io_error));
   return {};
 }
-} // namespace d3d12
 
 std::expected<std::array<std::uint8_t, 8>, vio::error_t> adapter_luid(window_t &window)
 {

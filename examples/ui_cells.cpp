@@ -41,7 +41,6 @@ Copyright (c) 2026 Jørgen Lind
 #include <vui/ui/ui.h>
 #include <vui/vui.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
@@ -50,15 +49,15 @@ constexpr int columns = 88;
 constexpr int rows = 20;
 constexpr float font_size = 15;
 
-constexpr ui::color_t background{0.07f, 0.08f, 0.10f, 1};
-constexpr ui::color_t foreground{0.85f, 0.86f, 0.88f, 1};
+constexpr vui::color_t background{0.07f, 0.08f, 0.10f, 1};
+constexpr vui::color_t foreground{0.85f, 0.86f, 0.88f, 1};
 
 // The sixteen colours of xterm.
-constexpr ui::color_t ansi[16] = {{0, 0, 0, 1},          {0.80f, 0.19f, 0.19f, 1}, {0.05f, 0.74f, 0.47f, 1}, {0.90f, 0.90f, 0.06f, 1}, {0.14f, 0.45f, 0.78f, 1}, {0.74f, 0.25f, 0.74f, 1},
-                                  {0.07f, 0.66f, 0.80f, 1}, {0.90f, 0.90f, 0.90f, 1}, {0.40f, 0.40f, 0.40f, 1}, {0.95f, 0.30f, 0.30f, 1}, {0.14f, 0.82f, 0.55f, 1}, {0.96f, 0.96f, 0.26f, 1},
-                                  {0.23f, 0.56f, 0.92f, 1}, {0.84f, 0.44f, 0.84f, 1}, {0.16f, 0.72f, 0.86f, 1}, {1, 1, 1, 1}};
+constexpr vui::color_t ansi[16] = {{0, 0, 0, 1},          {0.80f, 0.19f, 0.19f, 1}, {0.05f, 0.74f, 0.47f, 1}, {0.90f, 0.90f, 0.06f, 1}, {0.14f, 0.45f, 0.78f, 1}, {0.74f, 0.25f, 0.74f, 1},
+                                   {0.07f, 0.66f, 0.80f, 1}, {0.90f, 0.90f, 0.90f, 1}, {0.40f, 0.40f, 0.40f, 1}, {0.95f, 0.30f, 0.30f, 1}, {0.14f, 0.82f, 0.55f, 1}, {0.96f, 0.96f, 0.26f, 1},
+                                   {0.23f, 0.56f, 0.92f, 1}, {0.84f, 0.44f, 0.84f, 1}, {0.16f, 0.72f, 0.86f, 1}, {1, 1, 1, 1}};
 
-ui::color_t cube(int index)
+vui::color_t cube(int index)
 {
   const auto level = [](int v) { return v == 0 ? 0.0f : (55.0f + 40.0f * float(v)) / 255.0f; };
   return {level(index / 36), level(index / 6 % 6), level(index % 6), 1};
@@ -89,12 +88,12 @@ std::u32string decode(std::string_view text)
 
 struct style_t
 {
-  ui::color_t fg = foreground;
-  ui::color_t bg = {0, 0, 0, 0};
-  ui::font_style_t face = ui::font_style_t::regular;
+  vui::color_t fg = foreground;
+  vui::color_t bg = {0, 0, 0, 0};
+  vui::font_style_t face = vui::font_style_t::regular;
   bool underline = false;
-  ui::line_style_t underline_style = ui::line_style_t::solid;
-  ui::color_t underline_color = {0, 0, 0, 0};
+  vui::line_style_t underline_style = vui::line_style_t::solid;
+  vui::color_t underline_color = {0, 0, 0, 0};
   bool strike = false;
   bool overline = false;
 };
@@ -128,19 +127,19 @@ struct grid_t
 grid_t sample()
 {
   grid_t grid;
-  style_t title{.fg = {1, 1, 1, 1}, .face = ui::font_style_t::bold};
+  style_t title{.fg = {1, 1, 1, 1}, .face = vui::font_style_t::bold};
   grid.write(1, 0, "vui cells", title);
   grid.write(11, 0, "-- one canvas: a prim per cell colour and per glyph, nothing shaped", {.fg = ansi[8]});
 
   int c = grid.write(1, 2, "Regular ", {});
-  c = grid.write(c, 2, "Bold ", {.fg = {1, 1, 1, 1}, .face = ui::font_style_t::bold});
-  c = grid.write(c, 2, "Italic ", {.fg = ansi[14], .face = ui::font_style_t::italic});
-  c = grid.write(c, 2, "Bold italic ", {.fg = ansi[11], .face = ui::font_style_t::bold_italic});
+  c = grid.write(c, 2, "Bold ", {.fg = {1, 1, 1, 1}, .face = vui::font_style_t::bold});
+  c = grid.write(c, 2, "Italic ", {.fg = ansi[14], .face = vui::font_style_t::italic});
+  c = grid.write(c, 2, "Bold italic ", {.fg = ansi[11], .face = vui::font_style_t::bold_italic});
   grid.write(c + 1, 2, "0O 1lI| {}[]() <= != -> ~", {});
 
   for (int i = 0; i < 16; ++i)
   {
-    style_t swatch{.fg = i == 0 || i == 8 ? ui::color_t{1, 1, 1, 1} : ui::color_t{0, 0, 0, 1}, .bg = ansi[i]};
+    style_t swatch{.fg = i == 0 || i == 8 ? vui::color_t{1, 1, 1, 1} : vui::color_t{0, 0, 0, 1}, .bg = ansi[i]};
     char label[8];
     std::snprintf(label, sizeof label, " %2d  ", i);
     grid.write(1 + i * 5, 4, label, swatch);
@@ -154,10 +153,10 @@ grid_t sample()
   }
 
   c = grid.write(1, 10, "underline", {.underline = true});
-  c = grid.write(c + 2, 10, "double", {.underline = true, .underline_style = ui::line_style_t::double_line});
-  c = grid.write(c + 2, 10, "curly misspelt", {.underline = true, .underline_style = ui::line_style_t::curly, .underline_color = ansi[9]});
-  c = grid.write(c + 2, 10, "dotted", {.underline = true, .underline_style = ui::line_style_t::dotted});
-  c = grid.write(c + 2, 10, "dashed", {.underline = true, .underline_style = ui::line_style_t::dashed});
+  c = grid.write(c + 2, 10, "double", {.underline = true, .underline_style = vui::line_style_t::double_line});
+  c = grid.write(c + 2, 10, "curly misspelt", {.underline = true, .underline_style = vui::line_style_t::curly, .underline_color = ansi[9]});
+  c = grid.write(c + 2, 10, "dotted", {.underline = true, .underline_style = vui::line_style_t::dotted});
+  c = grid.write(c + 2, 10, "dashed", {.underline = true, .underline_style = vui::line_style_t::dashed});
   c = grid.write(c + 2, 10, "struck out", {.fg = ansi[8], .strike = true});
   grid.write(c + 2, 10, "overline", {.overline = true});
 
@@ -168,29 +167,29 @@ grid_t sample()
   grid.write(c, 12, "\U0001f600\U0001f680\U0001f308", {});
   grid.write(11, 13, "\u2514\u2500\u2500\u2534\u2500\u2500\u2518", {.fg = ansi[6]});
 
-  c = grid.write(1, 15, "user@host", {.fg = ansi[10], .face = ui::font_style_t::bold});
+  c = grid.write(1, 15, "user@host", {.fg = ansi[10], .face = vui::font_style_t::bold});
   c = grid.write(c, 15, ":", {});
-  c = grid.write(c, 15, "~/src/yat", {.fg = ansi[12], .face = ui::font_style_t::bold});
+  c = grid.write(c, 15, "~/src/yat", {.fg = ansi[12], .face = vui::font_style_t::bold});
   c = grid.write(c, 15, "$ ls --color", {});
   c = grid.write(1, 16, "CMakeLists.txt  ", {});
-  c = grid.write(c, 16, "app/  core/  tests/  ", {.fg = ansi[12], .face = ui::font_style_t::bold});
-  c = grid.write(c, 16, "build.sh", {.fg = ansi[10], .face = ui::font_style_t::bold});
-  c = grid.write(1, 17, "user@host", {.fg = ansi[10], .face = ui::font_style_t::bold});
+  c = grid.write(c, 16, "app/  core/  tests/  ", {.fg = ansi[12], .face = vui::font_style_t::bold});
+  c = grid.write(c, 16, "build.sh", {.fg = ansi[10], .face = vui::font_style_t::bold});
+  c = grid.write(1, 17, "user@host", {.fg = ansi[10], .face = vui::font_style_t::bold});
   c = grid.write(c, 17, ":", {});
-  c = grid.write(c, 17, "~/src/yat", {.fg = ansi[12], .face = ui::font_style_t::bold});
+  c = grid.write(c, 17, "~/src/yat", {.fg = ansi[12], .face = vui::font_style_t::bold});
   grid.write(c, 17, "$ ", {});
   return grid;
 }
 
 // The grid as one paint: every background, then every glyph, then every decoration, so a glyph's
 // descender is never covered by the next row's background.
-std::shared_ptr<const ui::paint_t> paint(const grid_t &grid, const ui::font_t &font, const ui::font_t::cell_metrics_t &cell)
+std::shared_ptr<const vui::paint_t> paint(const grid_t &grid, const vui::font_t &font, const vui::font_t::cell_metrics_t &cell)
 {
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   paint->reserve(grid.cells.size() * 2);
   std::uint16_t faces[4];
   for (int i = 0; i < 4; ++i)
-    faces[i] = paint->font(font.styled(ui::font_style_t(i)), font_size);
+    faces[i] = paint->font(font.styled(vui::font_style_t(i)), font_size);
   const auto at = [&](int column, int row) { return std::pair{float(column) * cell.width, float(row) * cell.height}; };
   for (int row = 0; row < rows; ++row)
   {
@@ -224,9 +223,9 @@ std::shared_ptr<const ui::paint_t> paint(const grid_t &grid, const ui::font_t &f
       if (c.style.underline)
         paint->line(c.style.underline_style, x, y + cell.underline, cell.width, cell.underline_thickness, c.style.underline_color.a > 0 ? c.style.underline_color : c.style.fg);
       if (c.style.strike)
-        paint->line(ui::line_style_t::solid, x, y + cell.strikeout, cell.width, cell.strikeout_thickness, c.style.fg);
+        paint->line(vui::line_style_t::solid, x, y + cell.strikeout, cell.width, cell.strikeout_thickness, c.style.fg);
       if (c.style.overline)
-        paint->line(ui::line_style_t::solid, x, y, cell.width, cell.underline_thickness, c.style.fg);
+        paint->line(vui::line_style_t::solid, x, y, cell.width, cell.underline_thickness, c.style.fg);
     }
   }
   // A selection over part of the listing, translucent so the cells show through.
@@ -237,32 +236,32 @@ std::shared_ptr<const ui::paint_t> paint(const grid_t &grid, const ui::font_t &f
 
 struct terminal_t
 {
-  ui::font_t font;
+  vui::font_t font;
   grid_t grid = sample();
-  ui::font_t::cell_metrics_t cell;
-  std::shared_ptr<const ui::paint_t> cells;
+  vui::font_t::cell_metrics_t cell;
+  std::shared_ptr<const vui::paint_t> cells;
   bool cursor_on = true;
   std::string status = "Press keys or any mouse button over the grid; Tab stays here.";
-  ui::input_source_t input{ui::raw_input};
+  vui::input_source_t input{vui::raw_input};
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    auto cursor = std::make_shared<ui::paint_t>();
+    auto cursor = std::make_shared<vui::paint_t>();
     if (cursor_on)
       cursor->rect(cell.width * 21, cell.height * 17, cell.width, cell.height, {0.85f, 0.86f, 0.88f, 0.85f});
     const vui::extent_t size{int(std::ceil(cell.width * columns)), int(std::ceil(cell.height * rows))};
-    return ui::column_t{.gap = 8,
-                        .padding = 12,
-                        .children = {
-                          ui::box_t{.color = background,
-                                    .border_width = input.focused() ? 1.0f : 0.0f,
-                                    .border_color = {0.3f, 0.5f, 1.0f, 1},
-                                    .events = input,
-                                    .cursor = vui::cursor_t::text,
-                                    .padding = 6,
-                                    .children = {ui::box_t{.color = {0, 0, 0, 0}, .children = {ui::canvas_t{size, cells}, ui::canvas_t{size, cursor}}}}},
-                          ui::text_t{.text = status, .size = 13, .color = {0.6f, 0.62f, 0.66f, 1}},
-                        }};
+    return vui::column_t{.gap = 8,
+                         .padding = 12,
+                         .children = {
+                           vui::box_t{.color = background,
+                                      .border_width = input.focused() ? 1.0f : 0.0f,
+                                      .border_color = {0.3f, 0.5f, 1.0f, 1},
+                                      .events = input,
+                                      .cursor = vui::cursor_t::text,
+                                      .padding = 6,
+                                      .children = {vui::box_t{.color = {0, 0, 0, 0}, .children = {vui::canvas_t{size, cells}, vui::canvas_t{size, cursor}}}}},
+                           vui::text_t{.text = status, .size = 13, .color = {0.6f, 0.62f, 0.66f, 1}},
+                         }};
   }
 
   void repaint(float scale)
@@ -271,15 +270,15 @@ struct terminal_t
     cells = paint(grid, font, cell);
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     repaint(scope.scale());
-    ui::request_focus(scope, input);
-    auto blink = ui::every(scope, 530ms);
-    auto keys = ui::subscribe<ui::typing_event_t>(input);
-    auto mice = ui::subscribe<ui::mouse_event_t>(input);
-    auto wheels = ui::subscribe<ui::wheel_event_t>(input);
-    auto events = ui::merge(scope, blink, keys, mice, wheels);
+    vui::request_focus(scope, input);
+    auto blink = vui::every(scope, 530ms);
+    auto keys = vui::subscribe<vui::typing_event_t>(input);
+    auto mice = vui::subscribe<vui::mouse_event_t>(input);
+    auto wheels = vui::subscribe<vui::wheel_event_t>(input);
+    auto events = vui::merge(scope, blink, keys, mice, wheels);
     float scale = scope.scale();
     while (auto event = co_await events)
     {
@@ -311,7 +310,7 @@ struct terminal_t
       case 2:
       {
         const auto &mouse = std::get<2>(*event);
-        const char *phase = mouse.phase == ui::mouse_phase_t::press ? "press" : mouse.phase == ui::mouse_phase_t::release ? "release" : "move";
+        const char *phase = mouse.phase == vui::mouse_phase_t::press ? "press" : mouse.phase == vui::mouse_phase_t::release ? "release" : "move";
         const auto bounds = input.bounds();
         std::snprintf(line, sizeof line, "mouse %s, button %d, cell %d,%d, modifiers %d", phase, int(mouse.button), int((mouse.position.x - bounds.x - 6) / cell.width), int((mouse.position.y - bounds.y - 6) / cell.height),
                       int(mouse.modifiers));
@@ -337,7 +336,7 @@ int main(int argc, char **argv)
   return vio::run(
     [limit, font_file](vio::event_loop_t &loop) -> vio::task_t<int>
     {
-      auto font = font_file.empty() ? ui::font_t::system_monospace() : ui::font_t::from_file(font_file);
+      auto font = font_file.empty() ? vui::font_t::system_monospace() : vui::font_t::from_file(font_file);
       if (!font)
       {
         std::fprintf(stderr, "no font: %s\n", font.error().c_str());
@@ -370,7 +369,7 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      co_await ui::run(*window, terminal_t{*font});
+      co_await vui::run(*window, terminal_t{*font});
       co_await std::move(closing);
       co_return 0;
     });

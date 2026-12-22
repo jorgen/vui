@@ -48,7 +48,6 @@
 
 #include "shell.h"
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
@@ -57,30 +56,30 @@ using clock_t_ = std::chrono::steady_clock;
 
 // ---- look
 
-constexpr ui::color_t clear{0, 0, 0, 0};
-constexpr ui::color_t panel{0.155f, 0.155f, 0.18f, 1};
-constexpr ui::color_t raised{0.2f, 0.2f, 0.235f, 1};
-constexpr ui::color_t well{0.11f, 0.11f, 0.13f, 1};
-constexpr ui::color_t folder_color{0.98f, 0.76f, 0.33f, 1};
-constexpr ui::color_t file_color{0.62f, 0.7f, 0.82f, 1};
-constexpr ui::color_t drive_color{0.55f, 0.8f, 0.95f, 1};
-constexpr ui::color_t ok_color{0.45f, 0.85f, 0.55f, 1};
-constexpr ui::color_t error_color{1.0f, 0.45f, 0.42f, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t panel{0.155f, 0.155f, 0.18f, 1};
+constexpr vui::color_t raised{0.2f, 0.2f, 0.235f, 1};
+constexpr vui::color_t well{0.11f, 0.11f, 0.13f, 1};
+constexpr vui::color_t folder_color{0.98f, 0.76f, 0.33f, 1};
+constexpr vui::color_t file_color{0.62f, 0.7f, 0.82f, 1};
+constexpr vui::color_t drive_color{0.55f, 0.8f, 0.95f, 1};
+constexpr vui::color_t ok_color{0.45f, 0.85f, 0.55f, 1};
+constexpr vui::color_t error_color{1.0f, 0.45f, 0.42f, 1};
 
-ui::color_t faded(ui::color_t c, float a)
+vui::color_t faded(vui::color_t c, float a)
 {
   c.a = a;
   return c;
 }
 
-ui::node_t text(std::string s, float size, ui::color_t color, bool mono = false)
+vui::node_t text(std::string s, float size, vui::color_t color, bool mono = false)
 {
-  return ui::label({.text = std::move(s), .monospace = mono, .size = size, .color = color});
+  return vui::label({.text = std::move(s), .monospace = mono, .size = size, .color = color});
 }
 
-ui::node_t muted(std::string s, float size = 12)
+vui::node_t muted(std::string s, float size = 12)
 {
-  return text(std::move(s), size, ui::theme().text_muted);
+  return text(std::move(s), size, vui::theme().text_muted);
 }
 
 std::string fixed(double v, int decimals)
@@ -422,15 +421,15 @@ std::string free_name(const std::string &folder, const std::string &base, const 
 
 // ---- icons, as paths in the unit square
 
-std::shared_ptr<const ui::path_t> make_path(const std::function<void(ui::path_t &)> &draw)
+std::shared_ptr<const vui::path_t> make_path(const std::function<void(vui::path_t &)> &draw)
 {
-  auto p = std::make_shared<ui::path_t>();
+  auto p = std::make_shared<vui::path_t>();
   draw(*p);
   return p;
 }
 
 // A ring from `from` to `to` degrees, as a closed band: what a refresh arrow is made of.
-void arc(ui::path_t &p, float cx, float cy, float r_out, float r_in, float from, float to)
+void arc(vui::path_t &p, float cx, float cy, float r_out, float r_in, float from, float to)
 {
   constexpr int steps = 24;
   const auto at = [&](float r, float deg, bool first)
@@ -450,40 +449,40 @@ void arc(ui::path_t &p, float cx, float cy, float r_out, float r_in, float from,
 
 struct icons_t
 {
-  std::shared_ptr<const ui::path_t> back = make_path([](ui::path_t &p) { p.move_to(0.62f, 0.18f).line_to(0.72f, 0.28f).line_to(0.5f, 0.5f).line_to(0.72f, 0.72f).line_to(0.62f, 0.82f).line_to(0.3f, 0.5f).close(); });
-  std::shared_ptr<const ui::path_t> forward = make_path([](ui::path_t &p) { p.move_to(0.38f, 0.18f).line_to(0.7f, 0.5f).line_to(0.38f, 0.82f).line_to(0.28f, 0.72f).line_to(0.5f, 0.5f).line_to(0.28f, 0.28f).close(); });
-  std::shared_ptr<const ui::path_t> up = make_path([](ui::path_t &p) { p.move_to(0.5f, 0.16f).line_to(0.82f, 0.48f).line_to(0.72f, 0.58f).line_to(0.57f, 0.43f).line_to(0.57f, 0.84f).line_to(0.43f, 0.84f).line_to(0.43f, 0.43f).line_to(0.28f, 0.58f).line_to(0.18f, 0.48f).close(); });
-  std::shared_ptr<const ui::path_t> home = make_path(
-    [](ui::path_t &p)
+  std::shared_ptr<const vui::path_t> back = make_path([](vui::path_t &p) { p.move_to(0.62f, 0.18f).line_to(0.72f, 0.28f).line_to(0.5f, 0.5f).line_to(0.72f, 0.72f).line_to(0.62f, 0.82f).line_to(0.3f, 0.5f).close(); });
+  std::shared_ptr<const vui::path_t> forward = make_path([](vui::path_t &p) { p.move_to(0.38f, 0.18f).line_to(0.7f, 0.5f).line_to(0.38f, 0.82f).line_to(0.28f, 0.72f).line_to(0.5f, 0.5f).line_to(0.28f, 0.28f).close(); });
+  std::shared_ptr<const vui::path_t> up = make_path([](vui::path_t &p) { p.move_to(0.5f, 0.16f).line_to(0.82f, 0.48f).line_to(0.72f, 0.58f).line_to(0.57f, 0.43f).line_to(0.57f, 0.84f).line_to(0.43f, 0.84f).line_to(0.43f, 0.43f).line_to(0.28f, 0.58f).line_to(0.18f, 0.48f).close(); });
+  std::shared_ptr<const vui::path_t> home = make_path(
+    [](vui::path_t &p)
     {
       p.even_odd = true;
       p.move_to(0.5f, 0.14f).line_to(0.88f, 0.48f).line_to(0.78f, 0.48f).line_to(0.78f, 0.86f).line_to(0.22f, 0.86f).line_to(0.22f, 0.48f).line_to(0.12f, 0.48f).close();
       p.move_to(0.42f, 0.86f).line_to(0.42f, 0.62f).line_to(0.58f, 0.62f).line_to(0.58f, 0.86f).close();
     });
-  std::shared_ptr<const ui::path_t> refresh = make_path(
-    [](ui::path_t &p)
+  std::shared_ptr<const vui::path_t> refresh = make_path(
+    [](vui::path_t &p)
     {
       arc(p, 0.5f, 0.5f, 0.34f, 0.22f, -30, 250);
       p.move_to(0.79f, 0.12f).line_to(0.84f, 0.46f).line_to(0.52f, 0.36f).close();
     });
-  std::shared_ptr<const ui::path_t> folder = make_path([](ui::path_t &p) { p.move_to(0.08f, 0.24f).line_to(0.4f, 0.24f).line_to(0.48f, 0.33f).line_to(0.92f, 0.33f).line_to(0.92f, 0.82f).line_to(0.08f, 0.82f).close(); });
-  std::shared_ptr<const ui::path_t> file = make_path(
-    [](ui::path_t &p)
+  std::shared_ptr<const vui::path_t> folder = make_path([](vui::path_t &p) { p.move_to(0.08f, 0.24f).line_to(0.4f, 0.24f).line_to(0.48f, 0.33f).line_to(0.92f, 0.33f).line_to(0.92f, 0.82f).line_to(0.08f, 0.82f).close(); });
+  std::shared_ptr<const vui::path_t> file = make_path(
+    [](vui::path_t &p)
     {
       p.even_odd = true;
       p.move_to(0.2f, 0.1f).line_to(0.6f, 0.1f).line_to(0.82f, 0.32f).line_to(0.82f, 0.9f).line_to(0.2f, 0.9f).close();
       p.move_to(0.58f, 0.14f).line_to(0.58f, 0.34f).line_to(0.78f, 0.34f).close();
     });
-  std::shared_ptr<const ui::path_t> drive = make_path(
-    [](ui::path_t &p)
+  std::shared_ptr<const vui::path_t> drive = make_path(
+    [](vui::path_t &p)
     {
       p.even_odd = true;
       p.move_to(0.1f, 0.32f).line_to(0.9f, 0.32f).line_to(0.9f, 0.72f).line_to(0.1f, 0.72f).close();
       p.move_to(0.7f, 0.48f).line_to(0.78f, 0.48f).line_to(0.78f, 0.56f).line_to(0.7f, 0.56f).close();
     });
-  std::shared_ptr<const ui::path_t> chevron = make_path([](ui::path_t &p) { p.move_to(0.36f, 0.2f).line_to(0.66f, 0.5f).line_to(0.36f, 0.8f).line_to(0.28f, 0.72f).line_to(0.5f, 0.5f).line_to(0.28f, 0.28f).close(); });
-  std::shared_ptr<const ui::path_t> sort_up = make_path([](ui::path_t &p) { p.move_to(0.14f, 0.64f).line_to(0.5f, 0.28f).line_to(0.86f, 0.64f).line_to(0.75f, 0.75f).line_to(0.5f, 0.5f).line_to(0.25f, 0.75f).close(); });
-  std::shared_ptr<const ui::path_t> sort_down = make_path([](ui::path_t &p) { p.move_to(0.14f, 0.36f).line_to(0.25f, 0.25f).line_to(0.5f, 0.5f).line_to(0.75f, 0.25f).line_to(0.86f, 0.36f).line_to(0.5f, 0.72f).close(); });
+  std::shared_ptr<const vui::path_t> chevron = make_path([](vui::path_t &p) { p.move_to(0.36f, 0.2f).line_to(0.66f, 0.5f).line_to(0.36f, 0.8f).line_to(0.28f, 0.72f).line_to(0.5f, 0.5f).line_to(0.28f, 0.28f).close(); });
+  std::shared_ptr<const vui::path_t> sort_up = make_path([](vui::path_t &p) { p.move_to(0.14f, 0.64f).line_to(0.5f, 0.28f).line_to(0.86f, 0.64f).line_to(0.75f, 0.75f).line_to(0.5f, 0.5f).line_to(0.25f, 0.75f).close(); });
+  std::shared_ptr<const vui::path_t> sort_down = make_path([](vui::path_t &p) { p.move_to(0.14f, 0.36f).line_to(0.25f, 0.25f).line_to(0.5f, 0.5f).line_to(0.75f, 0.25f).line_to(0.86f, 0.36f).line_to(0.5f, 0.72f).close(); });
 };
 
 const icons_t &icons()
@@ -494,7 +493,7 @@ const icons_t &icons()
 
 // ---- workers: a thread with a queue of jobs
 
-using apply_t = std::function<void(ui::scope_t &)>;
+using apply_t = std::function<void(vui::scope_t &)>;
 using pipe_t = vio::event_pipe_t<apply_t>;
 
 class worker_t
@@ -637,13 +636,13 @@ public:
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::event_source_t<long> selected;
-  ui::event_source_t<long> activated;
-  ui::event_source_t<table_context_t> context;
+  vui::event_source_t<long> selected;
+  vui::event_source_t<long> activated;
+  vui::event_source_t<table_context_t> context;
   // The selection dragged far enough to be dragged somewhere (G71), and a drag of it that ended in
   // a move, which took the items out of this folder.
-  ui::event_source_t<long> drag_out;
-  ui::event_source_t<long> moved_out;
+  vui::event_source_t<long> drag_out;
+  vui::event_source_t<long> moved_out;
   // Extensions the visible rows need a name for, which the parent should look up.
   std::function<void(const std::string &)> want_type;
   // What a folder in this listing holds, once it has been counted or while it is.
@@ -688,15 +687,15 @@ public:
     return index < _marked.size() && _marked[index];
   }
   // Sizes of folders came in: shown at once, and the order follows them when sorted by size.
-  void folder_sizes_changed(ui::scope_t &scope)
+  void folder_sizes_changed(vui::scope_t &scope)
   {
     if (_sort == 3)
       dirty();
-    ui::invalidate(scope, *this);
+    vui::invalidate(scope, *this);
   }
 
   // Ctrl+A.
-  void select_all(ui::scope_t &scope)
+  void select_all(vui::scope_t &scope)
   {
     const auto &o = order();
     if (o.empty())
@@ -705,8 +704,8 @@ public:
       _marked[i] = 1;
     if (_selected < 0)
       _selected = long(o.front());
-    ui::emit(selected, _selected, scope);
-    ui::invalidate(scope, *this);
+    vui::emit(selected, _selected, scope);
+    vui::invalidate(scope, *this);
   }
   [[nodiscard]] std::size_t shown() const
   {
@@ -716,15 +715,15 @@ public:
   {
     return _sort_cost;
   }
-  [[nodiscard]] ui::input_source_t &body() noexcept
+  [[nodiscard]] vui::input_source_t &body() noexcept
   {
     return _body;
   }
-  [[nodiscard]] ui::rect_t body_bounds() const noexcept
+  [[nodiscard]] vui::rect_t body_bounds() const noexcept
   {
     return _body.bounds();
   }
-  [[nodiscard]] ui::rect_t grip_bounds(std::size_t c) const noexcept
+  [[nodiscard]] vui::rect_t grip_bounds(std::size_t c) const noexcept
   {
     return _grips[c].bounds();
   }
@@ -739,7 +738,7 @@ public:
 
   // A new folder: what is known of it so far, nothing selected, at the top. `select` names what to
   // select once it appears: the folder just left, when going up.
-  void reset(ui::scope_t &scope, std::vector<shell::entry_t> entries, std::string select = {})
+  void reset(vui::scope_t &scope, std::vector<shell::entry_t> entries, std::string select = {})
   {
     _entries = std::move(entries);
     refold();
@@ -751,9 +750,9 @@ public:
     _pending_select = std::move(select);
     take_pending_select(scope);
     dirty();
-    ui::invalidate(scope, *this);
+    vui::invalidate(scope, *this);
   }
-  void append(ui::scope_t &scope, std::vector<shell::entry_t> &&batch)
+  void append(vui::scope_t &scope, std::vector<shell::entry_t> &&batch)
   {
     _entries.insert(_entries.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
     for (std::size_t i = _folded.size(); i < _entries.size(); ++i)
@@ -761,11 +760,11 @@ public:
     _marked.resize(_entries.size(), 0);
     take_pending_select(scope);
     // Not dirty: order() merges the new rows into what it has.
-    ui::invalidate(scope, *this);
+    vui::invalidate(scope, *this);
   }
   // Rows that have gone -- moved to the Recycle Bin -- leave the selection on the row that took the
   // place of the first, as Explorer does.
-  void remove(ui::scope_t &scope, const std::vector<std::string> &names)
+  void remove(vui::scope_t &scope, const std::vector<std::string> &names)
   {
     const std::unordered_set<std::string> gone(names.begin(), names.end());
     long position = -1;
@@ -805,12 +804,12 @@ public:
       _marked[std::size_t(_selected)] = 1;
       _anchor = _selected;
     }
-    ui::emit(selected, _selected, scope);
-    ui::invalidate(scope, *this);
+    vui::emit(selected, _selected, scope);
+    vui::invalidate(scope, *this);
   }
 
   // A fresh listing of the folder already shown: keep the selection by name, and the scroll.
-  void replace(ui::scope_t &scope, std::vector<shell::entry_t> entries)
+  void replace(vui::scope_t &scope, std::vector<shell::entry_t> entries)
   {
     std::unordered_set<std::string> keep;
     for (std::size_t i = 0; i < _entries.size(); ++i)
@@ -837,38 +836,38 @@ public:
     // A name asked for that the cached listing did not have yet: a file just renamed.
     take_pending_select(scope);
     dirty();
-    ui::invalidate(scope, *this);
+    vui::invalidate(scope, *this);
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     const auto &o = order();
-    ui::row_t header{.align = ui::align_t::center};
+    vui::row_t header{.align = vui::align_t::center};
     for (std::size_t c = 0; c < columns.size(); ++c)
     {
-      ui::row_t label{.gap = 4, .align = ui::align_t::center, .children = {text(columns[c].title, 12, int(c) == _sort ? t.text : t.text_muted)}};
+      vui::row_t label{.gap = 4, .align = vui::align_t::center, .children = {text(columns[c].title, 12, int(c) == _sort ? t.text : t.text_muted)}};
       if (int(c) == _sort)
-        label.children.push_back(ui::icon_t{.path = _descending ? icons().sort_down : icons().sort_up, .size = 10, .color = t.text});
-      header.children.push_back(ui::box_t{.size = {width_of(c), 28},
-                                          .color = _headers[c].hovered() ? raised : clear,
-                                          .radius = 4,
-                                          .events = _headers[c],
-                                          .grow = grows(c) ? 1.0f : 0.0f,
-                                          .padding = {10, 0},
-                                          .align_x = columns[c].right ? ui::align_t::end : ui::align_t::start,
-                                          .clip = !grows(c),
-                                          .children = {std::move(label)}});
+        label.children.push_back(vui::icon_t{.path = _descending ? icons().sort_down : icons().sort_up, .size = 10, .color = t.text});
+      header.children.push_back(vui::box_t{.size = {width_of(c), 28},
+                                           .color = _headers[c].hovered() ? raised : clear,
+                                           .radius = 4,
+                                           .events = _headers[c],
+                                           .grow = grows(c) ? 1.0f : 0.0f,
+                                           .padding = {10, 0},
+                                           .align_x = columns[c].right ? vui::align_t::end : vui::align_t::start,
+                                           .clip = !grows(c),
+                                           .children = {std::move(label)}});
       // Each column's right edge, dragged to size it; a double click puts it back: Name to filling
       // what the others leave, the others to their own widths.
-      header.children.push_back(ui::box_t{.size = {grip_width, 28},
-                                          .color = clear,
-                                          .events = _grips[c],
-                                          .cursor = vui::cursor_t::resize_horizontal,
-                                          .children = {ui::box_t{.size = {2, 16}, .color = _grips[c].held() || _grips[c].hovered() ? t.border_hovered : t.border, .radius = 1}}});
+      header.children.push_back(vui::box_t{.size = {grip_width, 28},
+                                           .color = clear,
+                                           .events = _grips[c],
+                                           .cursor = vui::cursor_t::resize_horizontal,
+                                           .children = {vui::box_t{.size = {2, 16}, .color = _grips[c].held() || _grips[c].hovered() ? t.border_hovered : t.border, .radius = 1}}});
     }
     if (_widths[0] > 0)
-      header.children.push_back(ui::box_t{.color = clear, .grow = 1});
+      header.children.push_back(vui::box_t{.color = clear, .grow = 1});
 
     const auto bounds = _body.bounds();
     const float height = std::max(float(bounds.height), row_height);
@@ -876,58 +875,58 @@ public:
     const float top = clamped(height);
     const auto first = std::size_t(top / row_height);
     const auto last = std::min(o.size(), first + std::size_t(height / row_height) + 2);
-    ui::box_t body{.size = {300, 52},
-                   .color = well,
-                   .radius = 6,
-                   .border_width = _drop_row == whole ? 2.0f : 0.0f,
-                   .border_color = t.accent,
-                   .events = _body,
-                   .grow = 1,
-                   .align_x = ui::align_t::start,
-                   .align_y = ui::align_t::start,
-                   .clip = true};
+    vui::box_t body{.size = {300, 52},
+                    .color = well,
+                    .radius = 6,
+                    .border_width = _drop_row == whole ? 2.0f : 0.0f,
+                    .border_color = t.accent,
+                    .events = _body,
+                    .grow = 1,
+                    .align_x = vui::align_t::start,
+                    .align_y = vui::align_t::start,
+                    .clip = true};
     for (std::size_t i = first; i < last; ++i)
     {
       const auto index = o[i];
       const auto &e = _entries[index];
       const bool chosen = is_selected(index);
-      ui::row_t cells{.align = ui::align_t::center};
+      vui::row_t cells{.align = vui::align_t::center};
       for (std::size_t c = 0; c < columns.size(); ++c)
       {
         cells.children.push_back(cell(c, e));
-        cells.children.push_back(ui::box_t{.size = {grip_width, int(row_height)}, .color = clear});
+        cells.children.push_back(vui::box_t{.size = {grip_width, int(row_height)}, .color = clear});
       }
       if (_widths[0] > 0)
-        cells.children.push_back(ui::box_t{.color = clear, .grow = 1});
-      body.children.push_back(ui::at_t{.x = 0,
-                                       .y = float(i) * row_height - top,
-                                       .children = {ui::box_t{.size = {int(width), int(row_height)},
-                                                              .color = long(index) == _drop_row ? faded(t.accent, 0.55f) : chosen ? faded(t.accent, _body.focused() ? 0.42f : 0.25f) : (int(i) == _hovered ? ui::color_t{1, 1, 1, 0.045f} : clear),
-                                                              .align_x = ui::align_t::stretch,
-                                                              .children = {std::move(cells)}}}});
+        cells.children.push_back(vui::box_t{.color = clear, .grow = 1});
+      body.children.push_back(vui::at_t{.x = 0,
+                                        .y = float(i) * row_height - top,
+                                        .children = {vui::box_t{.size = {int(width), int(row_height)},
+                                                                .color = long(index) == _drop_row ? faded(t.accent, 0.55f) : chosen ? faded(t.accent, _body.focused() ? 0.42f : 0.25f) : (int(i) == _hovered ? vui::color_t{1, 1, 1, 0.045f} : clear),
+                                                                .align_x = vui::align_t::stretch,
+                                                                .children = {std::move(cells)}}}});
     }
     if (o.empty())
-      body.children.push_back(ui::at_t{.x = 16, .y = 14, .children = {muted(_entries.empty() ? "This folder is empty." : (props.filter.empty() ? "Only hidden items here: tick Hidden to see them." : "Nothing here matches the filter."), 13)}});
+      body.children.push_back(vui::at_t{.x = 16, .y = 14, .children = {muted(_entries.empty() ? "This folder is empty." : (props.filter.empty() ? "Only hidden items here: tick Hidden to see them." : "Nothing here matches the filter."), 13)}});
     const float content = float(o.size()) * row_height;
     if (content > height && bounds.height > 0)
     {
       const float thumb = std::max(24.0f, height * height / content);
       const float y = top / std::max(limit(height), 1.0f) * (height - thumb);
-      body.children.push_back(ui::at_t{.x = width - 9, .y = y, .children = {ui::box_t{.size = {6, int(thumb)}, .color = _thumb.held() || _thumb.hovered() ? t.border_hovered : t.scrollbar, .radius = 3, .events = _thumb}}});
+      body.children.push_back(vui::at_t{.x = width - 9, .y = y, .children = {vui::box_t{.size = {6, int(thumb)}, .color = _thumb.held() || _thumb.hovered() ? t.border_hovered : t.scrollbar, .radius = 3, .events = _thumb}}});
     }
-    return ui::column_t{.gap = 4, .align = ui::align_t::stretch, .children = {std::move(header), std::move(body)}};
+    return vui::column_t{.gap = 4, .align = vui::align_t::stretch, .children = {std::move(header), std::move(body)}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto heads = ui::subscribe<ui::press_event_t>(_headers);
-    auto keys = ui::subscribe<ui::typing_event_t>(_body);
-    auto drags = ui::subscribe<ui::drag_event_t>(_body, _thumb);
-    auto wheels = ui::subscribe<ui::wheel_event_t>(_body, _thumb);
-    auto hovers = ui::subscribe<ui::hover_event_t>(_body);
-    auto menus = ui::subscribe<ui::context_event_t>(_body);
-    auto grips = ui::subscribe<ui::drag_event_t>(_grips);
-    auto events = ui::merge(scope, heads, keys, drags, wheels, hovers, menus, grips);
+    auto heads = vui::subscribe<vui::press_event_t>(_headers);
+    auto keys = vui::subscribe<vui::typing_event_t>(_body);
+    auto drags = vui::subscribe<vui::drag_event_t>(_body, _thumb);
+    auto wheels = vui::subscribe<vui::wheel_event_t>(_body, _thumb);
+    auto hovers = vui::subscribe<vui::hover_event_t>(_body);
+    auto menus = vui::subscribe<vui::context_event_t>(_body);
+    auto grips = vui::subscribe<vui::drag_event_t>(_grips);
+    auto events = vui::merge(scope, heads, keys, drags, wheels, hovers, menus, grips);
     while (auto event = co_await events)
     {
       const float height = std::max(float(_body.bounds().height), row_height);
@@ -957,29 +956,29 @@ public:
         {
           const float content = float(order().size()) * row_height;
           const float thumb = std::max(24.0f, height * height / std::max(content, 1.0f));
-          if (drag.phase == ui::drag_phase_t::begin)
+          if (drag.phase == vui::drag_phase_t::begin)
             _grab = float(drag.position.y) - float(_body.bounds().y) - clamped(height) / std::max(limit(height), 1.0f) * (height - thumb);
-          else if (drag.phase == ui::drag_phase_t::move && height > thumb)
+          else if (drag.phase == vui::drag_phase_t::move && height > thumb)
             _scroll = (float(drag.position.y) - float(_body.bounds().y) - _grab) / (height - thumb) * limit(height);
           break;
         }
         // Far enough from where it was pressed, a press on a row drags the selection (G71).
-        if (drag.phase == ui::drag_phase_t::move)
+        if (drag.phase == vui::drag_phase_t::move)
         {
           if (_press_row >= 0 && !_dragging_out && std::hypot(drag.position.x - _press_at.x, drag.position.y - _press_at.y) > drag_distance)
           {
             _dragging_out = true;
             _deferred = -1;
-            ui::emit(drag_out, _selected, scope);
+            vui::emit(drag_out, _selected, scope);
           }
           break;
         }
-        if (drag.phase == ui::drag_phase_t::end)
+        if (drag.phase == vui::drag_phase_t::end)
         {
           if (_deferred >= 0 && !_dragging_out)
             select_at(std::size_t(_deferred), scope, select_t::only);
           if (_dragging_out && drag.dropped == vui::drop_action_t::move)
-            ui::emit(moved_out, _selected, scope);
+            vui::emit(moved_out, _selected, scope);
           _press_row = -1;
           _deferred = -1;
           _dragging_out = false;
@@ -1004,7 +1003,7 @@ public:
           else
             select_at(std::size_t(at), scope, how);
           if (drag.clicks == 2 && how == select_t::only)
-            ui::emit(activated, _selected, scope);
+            vui::emit(activated, _selected, scope);
         }
         else if (how == select_t::only)
           select_none(scope);
@@ -1036,7 +1035,7 @@ public:
             _selected = long(order()[std::size_t(at)]);
           index = _selected;
         }
-        ui::emit(context, table_context_t{index, menu.position}, scope);
+        vui::emit(context, table_context_t{index, menu.position}, scope);
         break;
       }
       }
@@ -1045,24 +1044,24 @@ public:
   }
 
   // A column's edge dragged, or double-clicked to put the column back.
-  void grip_drag(const ui::drag_event_t &drag)
+  void grip_drag(const vui::drag_event_t &drag)
   {
     const auto c = std::size_t(drag.source - &_grips[0]);
-    if (drag.phase == ui::drag_phase_t::begin && drag.clicks == 2)
+    if (drag.phase == vui::drag_phase_t::begin && drag.clicks == 2)
     {
       _widths[c] = c == 0 ? 0.0f : float(columns[c].width);
       _grip_column = -1;
     }
-    else if (drag.phase == ui::drag_phase_t::begin)
+    else if (drag.phase == vui::drag_phase_t::begin)
     {
       _grip_from = float(drag.position.x);
       _grip_width = float(column_width(c));
       _grip_column = int(c);
     }
     // The release counts as the last move: moves can be dropped on the way, the release never is.
-    else if (_grip_column == int(c) && (drag.phase == ui::drag_phase_t::move || float(drag.position.x) != _grip_from))
+    else if (_grip_column == int(c) && (drag.phase == vui::drag_phase_t::move || float(drag.position.x) != _grip_from))
     {
-      if (drag.phase == ui::drag_phase_t::end)
+      if (drag.phase == vui::drag_phase_t::end)
         _grip_column = -1;
       const float wanted = _grip_width + float(drag.position.x) - _grip_from;
       if (c == 0)
@@ -1088,17 +1087,17 @@ public:
   }
   // Where a drag would drop, shown: an entry's row, `whole` for the folder itself, -1 for nowhere.
   static constexpr long whole = -2;
-  void set_drop_row(ui::scope_t &scope, long row)
+  void set_drop_row(vui::scope_t &scope, long row)
   {
     if (row == _drop_row)
       return;
     _drop_row = row;
-    ui::invalidate(scope, *this);
+    vui::invalidate(scope, *this);
   }
 
   // Where the name in the row showing `name` is, in window layout units, for the field that renames
   // it: from just after the icon to the end of the Name column. Empty when no row shows it.
-  [[nodiscard]] ui::rect_t name_rect(const std::string &name) const
+  [[nodiscard]] vui::rect_t name_rect(const std::string &name) const
   {
     const auto b = _body.bounds();
     const auto &o = order();
@@ -1189,22 +1188,22 @@ private:
     return ext.empty() ? "File" : ext.substr(1) + " file";
   }
 
-  ui::node_t cell(std::size_t c, const shell::entry_t &e) const
+  vui::node_t cell(std::size_t c, const shell::entry_t &e) const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     const auto &column = columns[c];
     // Clipped, so a column made narrow cuts its text rather than spilling into the next.
-    ui::box_t box{.size = {width_of(c), int(row_height)}, .color = clear, .grow = grows(c) ? 1.0f : 0.0f, .padding = {10, 0}, .align_x = column.right ? ui::align_t::end : ui::align_t::start, .clip = !grows(c)};
+    vui::box_t box{.size = {width_of(c), int(row_height)}, .color = clear, .grow = grows(c) ? 1.0f : 0.0f, .padding = {10, 0}, .align_x = column.right ? vui::align_t::end : vui::align_t::start, .clip = !grows(c)};
     const auto ink = e.hidden ? t.text_muted : t.text;
     switch (c)
     {
     case 0:
       box.clip = true;
       box.size.width = _widths[0] > 0 ? int(_widths[0]) : 140;
-      box.children.push_back(ui::row_t{.gap = 8,
-                                       .align = ui::align_t::center,
-                                       .children = {ui::icon_t{.path = e.directory ? icons().folder : icons().file, .size = 16, .color = faded(e.directory ? folder_color : file_color, e.hidden ? 0.5f : 1.0f)},
-                                                    text(e.name, 13, ink)}});
+      box.children.push_back(vui::row_t{.gap = 8,
+                                        .align = vui::align_t::center,
+                                        .children = {vui::icon_t{.path = e.directory ? icons().folder : icons().file, .size = 16, .color = faded(e.directory ? folder_color : file_color, e.hidden ? 0.5f : 1.0f)},
+                                                     text(e.name, 13, ink)}});
       break;
     case 1:
       box.children.push_back(text(when(e.modified), 12, t.text_muted));
@@ -1341,7 +1340,7 @@ private:
     return select_t::only;
   }
 
-  void select_at(std::size_t position, ui::scope_t &scope, select_t how = select_t::only)
+  void select_at(std::size_t position, vui::scope_t &scope, select_t how = select_t::only)
   {
     const auto &o = order();
     const long index = long(o[position]);
@@ -1381,20 +1380,20 @@ private:
     }
     }
     _selected = index;
-    ui::emit(selected, _selected, scope);
+    vui::emit(selected, _selected, scope);
   }
 
-  void select_none(ui::scope_t &scope)
+  void select_none(vui::scope_t &scope)
   {
     if (selected_indices().empty())
       return;
     std::fill(_marked.begin(), _marked.end(), 0);
     _selected = -1;
     _anchor = -1;
-    ui::emit(selected, _selected, scope);
+    vui::emit(selected, _selected, scope);
   }
 
-  void take_pending_select(ui::scope_t &scope)
+  void take_pending_select(vui::scope_t &scope)
   {
     if (_pending_select.empty())
       return;
@@ -1407,7 +1406,7 @@ private:
         std::fill(_marked.begin(), _marked.end(), 0);
         _marked[i] = 1;
         _pending_select.clear();
-        ui::emit(selected, _selected, scope);
+        vui::emit(selected, _selected, scope);
         return;
       }
     }
@@ -1422,7 +1421,7 @@ private:
       _scroll = y + row_height - height;
   }
 
-  void typed(const std::variant<vui::key_event_t, vui::text_event_t> &input, ui::scope_t &scope, float height)
+  void typed(const std::variant<vui::key_event_t, vui::text_event_t> &input, vui::scope_t &scope, float height)
   {
     if (props.passive)
       return;
@@ -1484,7 +1483,7 @@ private:
     case vui::key_t::enter:
     case vui::key_t::keypad_enter:
       if (_selected >= 0)
-        ui::emit(activated, _selected, scope);
+        vui::emit(activated, _selected, scope);
       return;
     default:
       return;
@@ -1494,12 +1493,12 @@ private:
   }
 
   std::vector<shell::entry_t> _entries;
-  std::array<ui::input_source_t, 4> _headers;
-  ui::input_source_t _body{ui::text_input};
-  ui::input_source_t _thumb;
+  std::array<vui::input_source_t, 4> _headers;
+  vui::input_source_t _body{vui::text_input};
+  vui::input_source_t _thumb;
   // Each column's right edge, and its width: Name's is 0 while it fills what the others leave.
   // Which edge is being dragged, from where, and the width it had then.
-  std::array<ui::input_source_t, 4> _grips;
+  std::array<vui::input_source_t, 4> _grips;
   std::array<float, 4> _widths{0, float(columns[1].width), float(columns[2].width), float(columns[3].width)};
   int _grip_column = -1;
   // A press on a row, for dragging it (G71): where, on which row, a selection kept for the drag,
@@ -1550,37 +1549,37 @@ public:
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::event_source_t<bool> answered;
+  vui::event_source_t<bool> answered;
   // Everywhere outside the dialog: a press there is No.
-  ui::input_source_t dismiss;
+  vui::input_source_t dismiss;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    const auto &t = ui::theme();
-    return ui::box_t{.size = {400, 0},
-                     .color = t.menu,
-                     .radius = 10,
-                     .border_width = 1,
-                     .border_color = t.border,
-                     .shadow = {.x = 0, .y = 8, .blur = 24, .color = {0, 0, 0, 0.6f}},
-                     .padding = 20,
-                     .align_x = ui::align_t::stretch,
-                     .children = {ui::column_t{.gap = 12,
-                                               .align = ui::align_t::stretch,
-                                               .children = {text(props.title, 16, t.text), ui::label({.text = props.message, .muted = !props.danger, .size = 13, .color = props.danger ? error_color : ui::color_t{0, 0, 0, 0}}),
-                                                            ui::row_t{.gap = 10,
-                                                                      .children = {ui::spacer_t{}, ui::mount(_no, {.label = "Cancel"}), ui::mount(_yes, {.label = props.confirm, .primary = true})}}}}}};
+    const auto &t = vui::theme();
+    return vui::box_t{.size = {400, 0},
+                      .color = t.menu,
+                      .radius = 10,
+                      .border_width = 1,
+                      .border_color = t.border,
+                      .shadow = {.x = 0, .y = 8, .blur = 24, .color = {0, 0, 0, 0.6f}},
+                      .padding = 20,
+                      .align_x = vui::align_t::stretch,
+                      .children = {vui::column_t{.gap = 12,
+                                                 .align = vui::align_t::stretch,
+                                                 .children = {text(props.title, 16, t.text), vui::label({.text = props.message, .muted = !props.danger, .size = 13, .color = props.danger ? error_color : vui::color_t{0, 0, 0, 0}}),
+                                                              vui::row_t{.gap = 10,
+                                                                         .children = {vui::spacer_t{}, vui::mount(_no, {.label = "Cancel"}), vui::mount(_yes, {.label = props.confirm, .primary = true})}}}}}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(_yes.press, _no.press);
+    auto presses = vui::subscribe<vui::press_event_t>(_yes.press, _no.press);
     while (auto press = co_await presses)
-      ui::emit(answered, press->source == &_yes.press, scope);
+      vui::emit(answered, press->source == &_yes.press, scope);
   }
 
 private:
-  ui::button_t _yes, _no;
+  vui::button_t _yes, _no;
 };
 
 // ---- the window
@@ -1623,7 +1622,7 @@ struct explorer_t;
 struct ui_test_hook_t
 {
   explorer_t *explorer = nullptr;
-  ui::scope_t *scope = nullptr;
+  vui::scope_t *scope = nullptr;
 };
 inline ui_test_hook_t ui_test_hook;
 
@@ -1641,8 +1640,8 @@ struct explorer_t
 
   // The side panels' widths, and their inner edges, dragged to size them (G73).
   panel_widths_t panels;
-  ui::input_source_t sidebar_grip, details_grip;
-  const ui::input_source_t *panel_grabbed = nullptr;
+  vui::input_source_t sidebar_grip, details_grip;
+  const vui::input_source_t *panel_grabbed = nullptr;
   float panel_grab_x = 0;
   int panel_grab_width = 0, panel_grab_room = 0;
 
@@ -1681,8 +1680,8 @@ struct explorer_t
   std::string preview_note;
   // The selection's thumbnail, when the system has one (G57), and the last few kept by path and
   // modification time, so going back to a file shows it at once.
-  std::shared_ptr<const ui::image_data_t> preview_image;
-  std::unordered_map<std::string, std::shared_ptr<const ui::image_data_t>> thumbnails;
+  std::shared_ptr<const vui::image_data_t> preview_image;
+  std::unordered_map<std::string, std::shared_ptr<const vui::image_data_t>> thumbnails;
   std::deque<std::string> thumbnail_order;
   // A PDF's pages (G61): which file the preview shows, how many pages it has once that is known, and
   // which one is drawn. Its pages share the thumbnail cache, keyed by page.
@@ -1690,7 +1689,7 @@ struct explorer_t
   std::string preview_key;
   int pdf_pages = 0;
   int pdf_page = 0;
-  ui::input_source_t pdf_previous, pdf_next;
+  vui::input_source_t pdf_previous, pdf_next;
 
   // The path bar while it is a field: what is typed in it, and whether it has had focus yet -- losing
   // focus after that puts the breadcrumbs back. Mutable because the view is where focus is seen.
@@ -1722,27 +1721,27 @@ struct explorer_t
   // A name being edited in place (G69): the entry's name as it was, and the text in the field.
   std::optional<std::string> renaming;
   std::string rename_text;
-  ui::line_edit_t rename_edit;
+  vui::line_edit_t rename_edit;
   // Everywhere outside the field while it is open: a press there keeps the new name.
-  ui::input_source_t rename_dismiss;
+  vui::input_source_t rename_dismiss;
   // The field in a box as wide as the Name column, a popup of its own over the row.
   struct rename_field_t
   {
     struct props_t
     {
-      const ui::line_edit_t *edit = nullptr;
+      const vui::line_edit_t *edit = nullptr;
       std::string text;
       int width = 0;
       friend bool operator==(const props_t &, const props_t &) = default;
     };
     props_t props;
-    [[nodiscard]] ui::node_t view() const
+    [[nodiscard]] vui::node_t view() const
     {
-      return ui::box_t{.size = {props.width, 0},
-                       .color = ui::theme().menu,
-                       .radius = 4,
-                       .align_x = ui::align_t::stretch,
-                       .children = {ui::mount(*props.edit, {.text = props.text, .columns = 12})}};
+      return vui::box_t{.size = {props.width, 0},
+                        .color = vui::theme().menu,
+                        .radius = 4,
+                        .align_x = vui::align_t::stretch,
+                        .children = {vui::mount(*props.edit, {.text = props.text, .columns = 12})}};
     }
   };
   rename_field_t rename_field;
@@ -1760,25 +1759,25 @@ struct explorer_t
   std::vector<shell::place_t> drives;
 
   // Widgets.
-  ui::input_source_t back_button, forward_button, up_button, home_button, refresh_button;
-  std::array<ui::input_source_t, 32> crumb_buttons;
-  std::array<ui::input_source_t, 32> place_buttons;
-  ui::line_edit_t filter_edit;
-  ui::checkbox_t hidden_box;
+  vui::input_source_t back_button, forward_button, up_button, home_button, refresh_button;
+  std::array<vui::input_source_t, 32> crumb_buttons;
+  std::array<vui::input_source_t, 32> place_buttons;
+  vui::line_edit_t filter_edit;
+  vui::checkbox_t hidden_box;
   file_table_t table;
-  ui::text_edit_t preview;
-  ui::context_menu_t menu;
+  vui::text_edit_t preview;
+  vui::context_menu_t menu;
   confirm_t confirm;
-  ui::input_source_t path_bar;
+  vui::input_source_t path_bar;
   // The whole window, for the mouse's back and forward buttons wherever the pointer is.
-  ui::input_source_t window_area;
+  vui::input_source_t window_area;
   // Folder sizes by path (G65), counted on a thread of their own and kept for the session.
   std::unordered_map<std::string, folder_size_t> folder_sizes;
   worker_t *sizer = nullptr;
   // The sidebar's room and its list, which scrolls inside it when the window is short.
-  ui::input_source_t sidebar_area, sidebar_content;
+  vui::input_source_t sidebar_area, sidebar_content;
   float sidebar_scroll = 0;
-  ui::line_edit_t path_edit;
+  vui::line_edit_t path_edit;
 
   pipe_t *pipe = nullptr;
   worker_t *lister = nullptr;
@@ -1819,7 +1818,7 @@ struct explorer_t
 
   // Show a folder now -- from memory if it was seen lately -- and read it on the lister, whose rows
   // stream in as they are read when there was nothing to show.
-  void go(ui::scope_t &scope, std::string folder, bool record = true, std::string select = {})
+  void go(vui::scope_t &scope, std::string folder, bool record = true, std::string select = {})
   {
     if (record && !path.empty() && folder != path)
     {
@@ -1844,7 +1843,7 @@ struct explorer_t
     read(scope, mine, from_cache);
   }
 
-  void read(ui::scope_t &, std::uint64_t mine, bool quietly)
+  void read(vui::scope_t &, std::uint64_t mine, bool quietly)
   {
     auto gen = generation;
     auto *p = pipe;
@@ -1866,7 +1865,7 @@ struct explorer_t
                                             return true;
                                           }
                                           p->post_event(
-                                            [this, mine, rows = std::move(batch)](ui::scope_t &scope) mutable
+                                            [this, mine, rows = std::move(batch)](vui::scope_t &scope) mutable
                                             {
                                               if (generation->load() != mine)
                                                 return;
@@ -1879,7 +1878,7 @@ struct explorer_t
         if (gen->load() != mine)
           return;
         p->post_event(
-          [this, mine, quietly, result, gathered](ui::scope_t &scope)
+          [this, mine, quietly, result, gathered](vui::scope_t &scope)
           {
             if (generation->load() != mine)
               return;
@@ -1932,7 +1931,7 @@ struct explorer_t
           if (found.empty())
             return;
           p->post_event(
-            [this, found = std::move(found)](ui::scope_t &scope)
+            [this, found = std::move(found)](vui::scope_t &scope)
             {
               for (const auto &[full, size] : found)
                 folder_sizes[full] = size;
@@ -1966,7 +1965,7 @@ struct explorer_t
 
   // Extract, open or compress with an archive tool, on the jobs thread; the folder is read again when
   // it is done, with what was made selected.
-  void archive_job(ui::scope_t &, action_t action, const archive_offer_t &offer, const std::vector<shell::entry_t> &entries)
+  void archive_job(vui::scope_t &, action_t action, const archive_offer_t &offer, const std::vector<shell::entry_t> &entries)
   {
     if (entries.empty())
       return;
@@ -2015,7 +2014,7 @@ struct explorer_t
         auto r = work();
         const auto took = clock_t_::now() - started;
         p->post_event(
-          [this, r, made, folder, doing, took](ui::scope_t &scope)
+          [this, r, made, folder, doing, took](vui::scope_t &scope)
           {
             if (!r)
             {
@@ -2031,7 +2030,7 @@ struct explorer_t
       });
   }
 
-  void go_back(ui::scope_t &scope)
+  void go_back(vui::scope_t &scope)
   {
     if (back_stack.empty())
       return;
@@ -2041,7 +2040,7 @@ struct explorer_t
     go(scope, to, false);
   }
 
-  void go_forward(ui::scope_t &scope)
+  void go_forward(vui::scope_t &scope)
   {
     if (forward_stack.empty())
       return;
@@ -2077,7 +2076,7 @@ struct explorer_t
     say("Added " + name + " to Places");
   }
 
-  void act_on_place(ui::scope_t &scope, action_t action, std::size_t i)
+  void act_on_place(vui::scope_t &scope, action_t action, std::size_t i)
   {
     const bool is_place = i < places.size();
     const auto chosen = is_place ? places[i] : drives[i - places.size()];
@@ -2126,18 +2125,18 @@ struct explorer_t
 
   // The path bar becomes a field holding the path, all of it selected and focused, so typing or
   // pasting replaces it.
-  void edit_path(ui::scope_t &scope)
+  void edit_path(vui::scope_t &scope)
   {
     menu_at.reset();
     editing_path = true;
     path_had_focus = false;
     typing = path;
     path_edit.select_all();
-    ui::request_focus(scope, path_edit.field());
+    vui::request_focus(scope, path_edit.field());
   }
 
   // Enter in the path bar: a folder is opened, a file opens its folder with it selected.
-  void go_to_typed(ui::scope_t &scope)
+  void go_to_typed(vui::scope_t &scope)
   {
     editing_path = false;
     const auto target = typed_path(typing);
@@ -2154,7 +2153,7 @@ struct explorer_t
     go(scope, target);
   }
 
-  void up(ui::scope_t &scope)
+  void up(vui::scope_t &scope)
   {
     const auto above = shell::parent(path);
     if (above == path)
@@ -2176,7 +2175,7 @@ struct explorer_t
       {
         auto name = shell::type_name("x" + ext);
         p->post_event(
-          [this, ext, name = std::move(name)](ui::scope_t &scope)
+          [this, ext, name = std::move(name)](vui::scope_t &scope)
           {
             types[ext] = name;
             ++types_version;
@@ -2196,7 +2195,7 @@ struct explorer_t
       {
         auto found = shell::handlers(file);
         p->post_event(
-          [this, ext, found = std::move(found)](ui::scope_t &scope)
+          [this, ext, found = std::move(found)](vui::scope_t &scope)
           {
             handlers[ext] = found;
             // An open menu picks the applications up as they arrive.
@@ -2207,16 +2206,16 @@ struct explorer_t
       });
   }
 
-  static std::shared_ptr<const ui::image_data_t> image_of(shell::picture_t picture)
+  static std::shared_ptr<const vui::image_data_t> image_of(shell::picture_t picture)
   {
-    auto data = std::make_shared<ui::image_data_t>();
+    auto data = std::make_shared<vui::image_data_t>();
     data->width = picture.width;
     data->height = picture.height;
     data->rgba = std::move(picture.rgba);
     return data;
   }
 
-  void keep_thumbnail(const std::string &key, const std::shared_ptr<const ui::image_data_t> &data)
+  void keep_thumbnail(const std::string &key, const std::shared_ptr<const vui::image_data_t> &data)
   {
     if (!thumbnails.contains(key))
       thumbnail_order.push_back(key);
@@ -2231,7 +2230,7 @@ struct explorer_t
   // A page of the PDF the preview shows: from the cache when it was drawn before, else drawn on the
   // helper at about twice the pane's size, so it stays sharp on a high-density screen. When the
   // system has no PDF renderer, its thumbnail is what is left.
-  void show_pdf_page(ui::scope_t &scope, int page)
+  void show_pdf_page(vui::scope_t &scope, int page)
   {
     const auto mine = preview_generation;
     const auto file = preview_file;
@@ -2254,7 +2253,7 @@ struct explorer_t
         {
           auto picture = shell::thumbnail(file, 512);
           p->post_event(
-            [this, mine, key, note = drawn.error(), data = picture ? image_of(std::move(*picture)) : nullptr](ui::scope_t &scope)
+            [this, mine, key, note = drawn.error(), data = picture ? image_of(std::move(*picture)) : nullptr](vui::scope_t &scope)
             {
               if (data)
                 keep_thumbnail(key, data);
@@ -2269,10 +2268,10 @@ struct explorer_t
         }
         auto data = image_of(std::move(drawn->picture));
         // The page count rides in the cache as an empty picture as wide as the count.
-        auto count = std::make_shared<ui::image_data_t>();
+        auto count = std::make_shared<vui::image_data_t>();
         count->width = drawn->pages;
         p->post_event(
-          [this, mine, page_key = key + "|page " + std::to_string(drawn->page), pages_key, data, count = std::shared_ptr<const ui::image_data_t>(std::move(count)), at = drawn->page](ui::scope_t &scope)
+          [this, mine, page_key = key + "|page " + std::to_string(drawn->page), pages_key, data, count = std::shared_ptr<const vui::image_data_t>(std::move(count)), at = drawn->page](vui::scope_t &scope)
           {
             keep_thumbnail(page_key, data);
             keep_thumbnail(pages_key, count);
@@ -2286,7 +2285,7 @@ struct explorer_t
       });
   }
 
-  void turn_pdf_page(ui::scope_t &scope, int by)
+  void turn_pdf_page(vui::scope_t &scope, int by)
   {
     if (pdf_pages <= 1)
       return;
@@ -2295,7 +2294,7 @@ struct explorer_t
       show_pdf_page(scope, to);
   }
 
-  void preview_for(ui::scope_t &scope, long index)
+  void preview_for(vui::scope_t &scope, long index)
   {
     const auto mine = ++preview_generation;
     preview_note.clear();
@@ -2335,7 +2334,7 @@ struct explorer_t
             return;
           auto data = image_of(std::move(*picture));
           p->post_event(
-            [this, key, mine, data](ui::scope_t &scope)
+            [this, key, mine, data](vui::scope_t &scope)
             {
               keep_thumbnail(key, data);
               if (preview_generation == mine)
@@ -2356,7 +2355,7 @@ struct explorer_t
         const bool more = !in.eof();
         const bool binary = data.find('\0') != std::string::npos;
         p->post_event(
-          [this, mine, data = std::move(data), more, binary](ui::scope_t &scope)
+          [this, mine, data = std::move(data), more, binary](vui::scope_t &scope)
           {
             if (preview_generation != mine)
               return;
@@ -2385,8 +2384,8 @@ struct explorer_t
   // On `worker`, then `then` on the UI thread once it has succeeded.
   // `then` once it has worked; `always` whether it did or not, as reading the folder again after a
   // copy or move must be: one that failed half way still changed what is there.
-  void launch_on(worker_t *worker, std::function<std::expected<void, std::string>()> what, std::string done, std::function<void(ui::scope_t &)> then,
-                 std::function<void(ui::scope_t &)> always = {})
+  void launch_on(worker_t *worker, std::function<std::expected<void, std::string>()> what, std::string done, std::function<void(vui::scope_t &)> then,
+                 std::function<void(vui::scope_t &)> always = {})
   {
     if (outside_sandbox(path))
       return;
@@ -2396,7 +2395,7 @@ struct explorer_t
       {
         auto r = what();
         p->post_event(
-          [this, r, done, then, always](ui::scope_t &scope)
+          [this, r, done, then, always](vui::scope_t &scope)
           {
             if (r)
             {
@@ -2443,7 +2442,7 @@ struct explorer_t
   // What a drop of `data` into `into` does: nothing into a folder that is dragged, or inside one,
   // nor into the folder it all came from unless Ctrl copies it there; otherwise Ctrl copies, Shift
   // moves, and with neither it moves within a volume and copies across, as Explorer does.
-  [[nodiscard]] static vui::drop_action_t drop_action(const ui::drop_event_t &drop, const std::string &into)
+  [[nodiscard]] static vui::drop_action_t drop_action(const vui::drop_event_t &drop, const std::string &into)
   {
     using action_t_ = vui::drop_action_t;
     if (!drop.data)
@@ -2481,7 +2480,7 @@ struct explorer_t
   }
 
   // The folders among what is dragged.
-  [[nodiscard]] static std::vector<std::string> folders_in(const ui::drop_event_t &drop)
+  [[nodiscard]] static std::vector<std::string> folders_in(const vui::drop_event_t &drop)
   {
     std::vector<std::string> out;
     if (!drop.data)
@@ -2508,21 +2507,21 @@ struct explorer_t
     for (const auto &item : items)
       touches_here = touches_here || (move && within(shell::parent(item), path) && within(path, shell::parent(item)));
     launch_on(jobs, [items, into, move] { return shell::transfer(items, into, move); }, (move ? "Moved " : "Copied ") + counted(items.size(), first) + " to " + (name.empty() ? into : name), {},
-              [this, touches_here](ui::scope_t &scope)
+              [this, touches_here](vui::scope_t &scope)
               {
                 if (touches_here)
                   go(scope, path, false);
               });
   }
 
-  ui::behaviour_t drag_and_drop(ui::scope_t &scope)
+  vui::behaviour_t drag_and_drop(vui::scope_t &scope)
   {
-    auto outs = ui::subscribe<long>(table.drag_out);
-    auto moved = ui::subscribe<long>(table.moved_out);
-    auto list_drops = ui::subscribe<ui::drop_event_t>(table.body());
-    auto place_drops = ui::subscribe<ui::drop_event_t>(sidebar_area);
-    auto place_drags = ui::subscribe<ui::drag_event_t>(place_buttons);
-    auto events = ui::merge(scope, outs, moved, list_drops, place_drops, place_drags);
+    auto outs = vui::subscribe<long>(table.drag_out);
+    auto moved = vui::subscribe<long>(table.moved_out);
+    auto list_drops = vui::subscribe<vui::drop_event_t>(table.body());
+    auto place_drops = vui::subscribe<vui::drop_event_t>(sidebar_area);
+    auto place_drags = vui::subscribe<vui::drag_event_t>(place_buttons);
+    auto events = vui::merge(scope, outs, moved, list_drops, place_drops, place_drags);
     while (auto event = co_await events)
     {
       switch (event->index())
@@ -2534,7 +2533,7 @@ struct explorer_t
         for (const auto &e : table.selected_entries())
           items.push_back(shell::join(path, e.name));
         if (!items.empty())
-          ui::start_drag(scope, std::move(items), vui::drop_action_t::copy | vui::drop_action_t::move | vui::drop_action_t::link);
+          vui::start_drag(scope, std::move(items), vui::drop_action_t::copy | vui::drop_action_t::move | vui::drop_action_t::link);
         break;
       }
       case 1:
@@ -2640,18 +2639,18 @@ struct explorer_t
         // move Documents.
         const auto &drag = std::get<4>(*event);
         const auto i = std::size_t(drag.source - &place_buttons[0]);
-        if (drag.phase == ui::drag_phase_t::begin)
+        if (drag.phase == vui::drag_phase_t::begin)
         {
           place_pressed = i;
           place_pressed_at = drag.position;
         }
-        else if (drag.phase == ui::drag_phase_t::move && place_pressed == i && std::hypot(drag.position.x - place_pressed_at.x, drag.position.y - place_pressed_at.y) > 6)
+        else if (drag.phase == vui::drag_phase_t::move && place_pressed == i && std::hypot(drag.position.x - place_pressed_at.x, drag.position.y - place_pressed_at.y) > 6)
         {
           place_pressed.reset();
           const auto &p = i < places.size() ? places[i] : drives[i - places.size()];
-          ui::start_drag(scope, {p.path}, vui::drop_action_t::link);
+          vui::start_drag(scope, {p.path}, vui::drop_action_t::link);
         }
-        else if (drag.phase == ui::drag_phase_t::end)
+        else if (drag.phase == vui::drag_phase_t::end)
           place_pressed.reset();
         break;
       }
@@ -2661,7 +2660,7 @@ struct explorer_t
 
   // ---- cut, copy, paste and rename (G69)
 
-  [[nodiscard]] static void *owner(ui::scope_t &scope)
+  [[nodiscard]] static void *owner(vui::scope_t &scope)
   {
     return scope.window().native().handle;
   }
@@ -2671,7 +2670,7 @@ struct explorer_t
     return n == 1 ? one : grouped(n) + " items";
   }
 
-  void to_clipboard(ui::scope_t &scope, const std::vector<shell::entry_t> &entries, bool cut)
+  void to_clipboard(vui::scope_t &scope, const std::vector<shell::entry_t> &entries, bool cut)
   {
     if (entries.empty())
       return;
@@ -2684,7 +2683,7 @@ struct explorer_t
       say((cut ? "Cut " : "Copied ") + counted(entries.size(), entries.front().name) + "; Ctrl+V puts " + (entries.size() == 1 ? "it" : "them") + " where you paste");
   }
 
-  void paste(ui::scope_t &scope, const std::string &into)
+  void paste(vui::scope_t &scope, const std::string &into)
   {
     const auto files = shell::files_on_clipboard(owner(scope));
     if (!files)
@@ -2702,19 +2701,19 @@ struct explorer_t
     const auto first = items.front().substr(std::min(items.front().size(), items.front().find_last_of("\\/") + 1));
     const auto name = into.substr(std::min(into.size(), into.find_last_of("\\/") + 1));
     launch_on(jobs, [items, into, cut] { return shell::transfer(items, into, cut); }, (cut ? "Moved " : "Copied ") + counted(items.size(), first) + " to " + (name.empty() ? into : name),
-              [this, cut](ui::scope_t &scope)
+              [this, cut](vui::scope_t &scope)
               {
                 if (cut)
                   shell::clear_clipboard(owner(scope));
               },
-              [this, into](ui::scope_t &scope)
+              [this, into](vui::scope_t &scope)
               {
                 if (into == path || shell::parent(into) == path)
                   go(scope, path, false);
               });
   }
 
-  void start_rename(ui::scope_t &scope, const shell::entry_t &entry)
+  void start_rename(vui::scope_t &scope, const shell::entry_t &entry)
   {
     menu_at.reset();
     renaming = entry.name;
@@ -2722,27 +2721,27 @@ struct explorer_t
     // The name without its extension, as Explorer selects it; all of a folder's, or of ".profile".
     const auto dot = entry.directory ? std::string::npos : entry.name.rfind('.');
     rename_edit.select(0, dot == std::string::npos || dot == 0 ? entry.name.size() : dot);
-    ui::request_focus(scope, rename_edit.field());
+    vui::request_focus(scope, rename_edit.field());
   }
 
-  void finish_rename(ui::scope_t &scope, bool keep)
+  void finish_rename(vui::scope_t &scope, bool keep)
   {
     if (!renaming)
       return;
     const auto old = *renaming;
     renaming.reset();
-    ui::request_focus(scope, table.body());
+    vui::request_focus(scope, table.body());
     auto name = rename_text;
     while (!name.empty() && name.back() == ' ')
       name.pop_back();
     if (!keep || name.empty() || name == old)
       return;
     const auto from = shell::join(path, old);
-    launch_on(helper, [from, name] { return shell::rename_item(from, name); }, "Renamed " + old + " to " + name, [this, name](ui::scope_t &scope) { go(scope, path, false, name); });
+    launch_on(helper, [from, name] { return shell::rename_item(from, name); }, "Renamed " + old + " to " + name, [this, name](vui::scope_t &scope) { go(scope, path, false, name); });
   }
 
   // Yes or no to the question asked.
-  void answer(ui::scope_t &scope, bool yes)
+  void answer(vui::scope_t &scope, bool yes)
   {
     if (confirming_reset)
     {
@@ -2772,7 +2771,7 @@ struct explorer_t
 
   // On the helper: a big folder takes a while to move, and the window should not wait for it. Each
   // item goes on its own, so one that cannot be moved does not keep the others.
-  void trash_confirmed(ui::scope_t &)
+  void trash_confirmed(vui::scope_t &)
   {
     if (!confirming)
       return;
@@ -2800,7 +2799,7 @@ struct explorer_t
             failed = entry.name + ": " + r.error();
         }
         p->post_event(
-          [this, folder, gone, failed, permanent, what, total = entries.size()](ui::scope_t &scope)
+          [this, folder, gone, failed, permanent, what, total = entries.size()](vui::scope_t &scope)
           {
             if (!failed.empty())
               say((permanent ? "Could not delete " : "Could not move ") + failed + (total > 1 ? " (" + grouped(gone.size()) + " of " + grouped(total) + " done)" : std::string()), true);
@@ -2819,7 +2818,7 @@ struct explorer_t
       });
   }
 
-  void activate(ui::scope_t &scope, long index)
+  void activate(vui::scope_t &scope, long index)
   {
     if (index < 0)
       return;
@@ -2835,7 +2834,7 @@ struct explorer_t
 
   // ---- the context menu
 
-  void open_menu(ui::scope_t &scope, std::optional<shell::entry_t> entry, vui::point_t at, bool for_path = false, std::optional<std::size_t> place = std::nullopt)
+  void open_menu(vui::scope_t &scope, std::optional<shell::entry_t> entry, vui::point_t at, bool for_path = false, std::optional<std::size_t> place = std::nullopt)
   {
     menu_for_path = for_path;
     menu_place = place;
@@ -2856,25 +2855,25 @@ struct explorer_t
     build_menu(scope);
   }
 
-  void build_menu(ui::scope_t &scope)
+  void build_menu(vui::scope_t &scope)
   {
     menu_actions.clear();
     menu_sub_actions.clear();
     const bool clipboard_has_files = shell::files_on_clipboard(owner(scope)).has_value();
-    std::vector<ui::menu_item_t> items;
-    const auto add = [&](ui::menu_item_t item, action_t action, std::size_t extra = 0)
+    std::vector<vui::menu_item_t> items;
+    const auto add = [&](vui::menu_item_t item, action_t action, std::size_t extra = 0)
     {
       items.push_back(std::move(item));
       menu_actions.emplace_back(action, extra);
     };
     const auto rule = [&]
     {
-      items.push_back({.kind = ui::menu_item_t::kind_t::separator});
+      items.push_back({.kind = vui::menu_item_t::kind_t::separator});
       menu_actions.emplace_back(action_t::refresh, 0);
     };
     const auto header = [&](std::string label)
     {
-      items.push_back({.label = std::move(label), .kind = ui::menu_item_t::kind_t::header});
+      items.push_back({.label = std::move(label), .kind = vui::menu_item_t::kind_t::header});
       menu_actions.emplace_back(action_t::refresh, 0);
     };
     // The terminal (G67): WezTerm when it is installed, and as administrator where that exists.
@@ -2895,9 +2894,9 @@ struct explorer_t
       rule();
       add({.label = "Copy path"}, action_t::copy_path);
       rule();
-      ui::menu_item_t manage{.label = "Manage Places", .kind = ui::menu_item_t::kind_t::submenu};
+      vui::menu_item_t manage{.label = "Manage Places", .kind = vui::menu_item_t::kind_t::submenu};
       std::vector<std::pair<action_t, std::size_t>> manage_actions;
-      const auto sub_add = [&](ui::menu_item_t item, action_t action)
+      const auto sub_add = [&](vui::menu_item_t item, action_t action)
       {
         manage.items.push_back(std::move(item));
         manage_actions.emplace_back(action, 0);
@@ -2906,7 +2905,7 @@ struct explorer_t
       {
         sub_add({.label = "Move up", .enabled = i > 0}, action_t::place_up);
         sub_add({.label = "Move down", .enabled = i + 1 < places.size()}, action_t::place_down);
-        sub_add({.kind = ui::menu_item_t::kind_t::separator}, action_t::refresh);
+        sub_add({.kind = vui::menu_item_t::kind_t::separator}, action_t::refresh);
         sub_add({.label = "Remove from Places"}, action_t::remove_place);
       }
       sub_add({.label = "Reset to the standard folders"}, action_t::reset_places);
@@ -2971,7 +2970,7 @@ struct explorer_t
           add({.label = "No application is registered for " + ext, .enabled = false}, action_t::refresh);
         else
         {
-          for (std::size_t i = 0; i < found->second.size() && items.size() < ui::context_menu_t::max_items - 16; ++i)
+          for (std::size_t i = 0; i < found->second.size() && items.size() < vui::context_menu_t::max_items - 16; ++i)
             add({.label = found->second[i].name, .detail = found->second[i].is_default ? "default" : ""}, action_t::open_with, i);
         }
       }
@@ -3077,14 +3076,14 @@ struct explorer_t
     }
     menu_items = std::move(items);
   }
-  std::vector<ui::menu_item_t> menu_items;
+  std::vector<vui::menu_item_t> menu_items;
 
-  void act(ui::scope_t &scope, const ui::menu_choice_t &choice)
+  void act(vui::scope_t &scope, const vui::menu_choice_t &choice)
   {
     if (choice.index >= menu_actions.size())
       return;
     auto [action, extra] = menu_actions[choice.index];
-    if (choice.sub != ui::menu_choice_t::top)
+    if (choice.sub != vui::menu_choice_t::top)
     {
       if (extra >= menu_sub_actions.size() || choice.sub >= menu_sub_actions[extra].size())
         return;
@@ -3201,7 +3200,7 @@ struct explorer_t
   }
 
   // What the menu does for a selection of several.
-  void act_on_several(ui::scope_t &scope, action_t action, std::size_t extra, const std::vector<shell::entry_t> &entries)
+  void act_on_several(vui::scope_t &scope, action_t action, std::size_t extra, const std::vector<shell::entry_t> &entries)
   {
     switch (action)
     {
@@ -3236,7 +3235,7 @@ struct explorer_t
   }
 
   // The paths of the entries, a line each; the folder's own when there are none.
-  void copy_paths(ui::scope_t &scope, const std::vector<shell::entry_t> &entries, bool forward_slashes)
+  void copy_paths(vui::scope_t &scope, const std::vector<shell::entry_t> &entries, bool forward_slashes)
   {
     std::string text;
     for (const auto &e : entries)
@@ -3254,19 +3253,19 @@ struct explorer_t
 
   // ---- views
 
-  static ui::node_t icon_button(const ui::input_source_t &source, const std::shared_ptr<const ui::path_t> &icon, bool enabled)
+  static vui::node_t icon_button(const vui::input_source_t &source, const std::shared_ptr<const vui::path_t> &icon, bool enabled)
   {
-    const auto &t = ui::theme();
-    return ui::box_t{.size = {34, 32},
-                     .color = !enabled ? clear : (source.held() ? t.control_held : (source.hovered() ? t.control_hovered : clear)),
-                     .radius = 6,
-                     .events = enabled ? ui::event_ref_t(source) : ui::event_ref_t{},
-                     .children = {ui::icon_t{.path = icon, .size = 18, .color = enabled ? t.text : t.text_disabled}}};
+    const auto &t = vui::theme();
+    return vui::box_t{.size = {34, 32},
+                      .color = !enabled ? clear : (source.held() ? t.control_held : (source.hovered() ? t.control_hovered : clear)),
+                      .radius = 6,
+                      .events = enabled ? vui::event_ref_t(source) : vui::event_ref_t{},
+                      .children = {vui::icon_t{.path = icon, .size = 18, .color = enabled ? t.text : t.text_disabled}}};
   }
 
   // The breadcrumbs, or while editing a field with the path in it. Losing focus once it has had it
   // ends the editing, as a click elsewhere should.
-  ui::node_t path_area(ui::row_t trail) const
+  vui::node_t path_area(vui::row_t trail) const
   {
     if (editing_path)
     {
@@ -3276,27 +3275,27 @@ struct explorer_t
         editing_path = false;
     }
     if (editing_path)
-      return ui::box_t{.size = {200, 36},
-                       .color = clear,
-                       .grow = 1,
-                       .align_x = ui::align_t::stretch,
-                       .align_y = ui::align_t::stretch,
-                       .children = {ui::mount(path_edit, {.text = typing, .placeholder = "Type or paste a path, then Enter", .columns = 20})}};
-    return ui::box_t{.size = {200, 36},
-                     .color = well,
-                     .radius = 8,
-                     .events = path_bar,
-                     .grow = 1,
-                     .padding = {6, 0},
-                     .align_x = ui::align_t::start,
-                     .clip = true,
-                     .children = {std::move(trail)}};
+      return vui::box_t{.size = {200, 36},
+                        .color = clear,
+                        .grow = 1,
+                        .align_x = vui::align_t::stretch,
+                        .align_y = vui::align_t::stretch,
+                        .children = {vui::mount(path_edit, {.text = typing, .placeholder = "Type or paste a path, then Enter", .columns = 20})}};
+    return vui::box_t{.size = {200, 36},
+                      .color = well,
+                      .radius = 8,
+                      .events = path_bar,
+                      .grow = 1,
+                      .padding = {6, 0},
+                      .align_x = vui::align_t::start,
+                      .clip = true,
+                      .children = {std::move(trail)}};
   }
 
-  ui::node_t toolbar() const
+  vui::node_t toolbar() const
   {
-    const auto &t = ui::theme();
-    ui::row_t trail{.gap = 0, .align = ui::align_t::center};
+    const auto &t = vui::theme();
+    vui::row_t trail{.gap = 0, .align = vui::align_t::center};
     const auto parts = shell::crumbs(path);
     // The deepest crumbs, when a path is deeper than there are buttons.
     const std::size_t from = parts.size() > crumb_buttons.size() ? parts.size() - crumb_buttons.size() : 0;
@@ -3304,28 +3303,28 @@ struct explorer_t
     {
       const auto &b = crumb_buttons[i - from];
       if (i > from)
-        trail.children.push_back(ui::icon_t{.path = icons().chevron, .size = 10, .color = t.text_muted});
+        trail.children.push_back(vui::icon_t{.path = icons().chevron, .size = 10, .color = t.text_muted});
       const bool last = i + 1 == parts.size();
-      trail.children.push_back(ui::box_t{.color = b.hovered() ? t.control_hovered : clear,
-                                         .radius = 5,
-                                         .events = b,
-                                         .padding = {7, 4},
-                                         .children = {text(parts[i].name, 13, last ? t.text : t.text_muted)}});
+      trail.children.push_back(vui::box_t{.color = b.hovered() ? t.control_hovered : clear,
+                                          .radius = 5,
+                                          .events = b,
+                                          .padding = {7, 4},
+                                          .children = {text(parts[i].name, 13, last ? t.text : t.text_muted)}});
     }
-    return ui::row_t{.gap = 4,
-                     .align = ui::align_t::center,
-                     .children = {icon_button(back_button, icons().back, !back_stack.empty()), icon_button(forward_button, icons().forward, !forward_stack.empty()),
-                                  icon_button(up_button, icons().up, shell::parent(path) != path), icon_button(home_button, icons().home, true), icon_button(refresh_button, icons().refresh, true),
-                                  ui::box_t{.size = {8, 0}, .color = clear},
-                                  path_area(std::move(trail)),
-                                  ui::box_t{.size = {8, 0}, .color = clear}, ui::mount(filter_edit, {.text = filter, .placeholder = "Filter this folder", .columns = 18}),
-                                  ui::mount(hidden_box, {.label = "Hidden", .checked = show_hidden})}};
+    return vui::row_t{.gap = 4,
+                      .align = vui::align_t::center,
+                      .children = {icon_button(back_button, icons().back, !back_stack.empty()), icon_button(forward_button, icons().forward, !forward_stack.empty()),
+                                   icon_button(up_button, icons().up, shell::parent(path) != path), icon_button(home_button, icons().home, true), icon_button(refresh_button, icons().refresh, true),
+                                   vui::box_t{.size = {8, 0}, .color = clear},
+                                   path_area(std::move(trail)),
+                                   vui::box_t{.size = {8, 0}, .color = clear}, vui::mount(filter_edit, {.text = filter, .placeholder = "Filter this folder", .columns = 18}),
+                                   vui::mount(hidden_box, {.label = "Hidden", .checked = show_hidden})}};
   }
 
-  ui::node_t sidebar() const
+  vui::node_t sidebar() const
   {
-    const auto &t = ui::theme();
-    ui::column_t list{.gap = 2, .align = ui::align_t::stretch};
+    const auto &t = vui::theme();
+    vui::column_t list{.gap = 2, .align = vui::align_t::stretch};
     std::size_t b = 0;
     const auto entry = [&](const shell::place_t &place)
     {
@@ -3335,26 +3334,26 @@ struct explorer_t
       const bool here = place.path == path;
       const auto &icon = place.kind == shell::place_t::kind_t::home ? icons().home : (place.kind == shell::place_t::kind_t::drive ? icons().drive : icons().folder);
       const auto color = place.kind == shell::place_t::kind_t::drive ? drive_color : (place.kind == shell::place_t::kind_t::home ? t.text : folder_color);
-      ui::column_t inside{.gap = 4, .align = ui::align_t::stretch, .children = {ui::row_t{.gap = 10, .align = ui::align_t::center, .children = {ui::icon_t{.path = icon, .size = 16, .color = color}, text(place.name, 13, t.text)}}}};
+      vui::column_t inside{.gap = 4, .align = vui::align_t::stretch, .children = {vui::row_t{.gap = 10, .align = vui::align_t::center, .children = {vui::icon_t{.path = icon, .size = 16, .color = color}, text(place.name, 13, t.text)}}}};
       if (place.total > 0)
       {
         // How full the drive is.
         const float used = float(double(place.total - place.free) / double(place.total));
-        inside.children.push_back(ui::row_t{.align = ui::align_t::stretch,
-                                            .children = {ui::box_t{.size = {0, 4}, .color = used > 0.9f ? error_color : drive_color, .radius = 2, .grow = std::max(used, 0.001f)},
-                                                         ui::box_t{.size = {0, 4}, .color = faded(t.text, 0.12f), .radius = 2, .grow = std::max(1 - used, 0.001f)}}});
+        inside.children.push_back(vui::row_t{.align = vui::align_t::stretch,
+                                             .children = {vui::box_t{.size = {0, 4}, .color = used > 0.9f ? error_color : drive_color, .radius = 2, .grow = std::max(used, 0.001f)},
+                                                          vui::box_t{.size = {0, 4}, .color = faded(t.text, 0.12f), .radius = 2, .grow = std::max(1 - used, 0.001f)}}});
         inside.children.push_back(muted(bytes(place.free) + " free of " + bytes(place.total), 11));
       }
-      list.children.push_back(ui::box_t{.color = here ? faded(t.accent, 0.3f) : (button.hovered() ? t.control_hovered : clear),
-                                        .radius = 6,
-                                        .events = button,
-                                        .padding = {10, 6},
-                                        .align_x = ui::align_t::stretch,
-                                        .children = {std::move(inside)}});
+      list.children.push_back(vui::box_t{.color = here ? faded(t.accent, 0.3f) : (button.hovered() ? t.control_hovered : clear),
+                                         .radius = 6,
+                                         .events = button,
+                                         .padding = {10, 6},
+                                         .align_x = vui::align_t::stretch,
+                                         .children = {std::move(inside)}});
     };
     list.children.push_back(muted("Places", 11));
     // Where a drag of folders would put them (G71).
-    const auto drop_line = [&] { list.children.push_back(ui::box_t{.size = {0, 2}, .color = t.accent, .radius = 1, .align_x = ui::align_t::stretch}); };
+    const auto drop_line = [&] { list.children.push_back(vui::box_t{.size = {0, 2}, .color = t.accent, .radius = 1, .align_x = vui::align_t::stretch}); };
     for (std::size_t i = 0; i < places.size(); ++i)
     {
       if (place_drop_at == i)
@@ -3363,7 +3362,7 @@ struct explorer_t
     }
     if (place_drop_at == places.size())
       drop_line();
-    list.children.push_back(ui::box_t{.size = {0, 10}, .color = clear});
+    list.children.push_back(vui::box_t{.size = {0, 10}, .color = clear});
     list.children.push_back(muted("Drives", 11));
     for (const auto &d : drives)
       entry(d);
@@ -3372,22 +3371,22 @@ struct explorer_t
     const float limit = sidebar_limit();
     const float scrolled = std::min(sidebar_scroll, limit);
     const float room = float(sidebar_area.bounds().height);
-    std::vector<ui::node_t> thumb;
+    std::vector<vui::node_t> thumb;
     if (limit > 0 && room > 0)
     {
       const float length = std::max(24.0f, room * room / (room + limit));
-      thumb.push_back(ui::at_t{.x = float(panels.sidebar - 8), .y = 4 + scrolled / limit * (room - 8 - length), .children = {ui::box_t{.size = {4, int(length)}, .color = t.scrollbar, .radius = 2}}});
+      thumb.push_back(vui::at_t{.x = float(panels.sidebar - 8), .y = 4 + scrolled / limit * (room - 8 - length), .children = {vui::box_t{.size = {4, int(length)}, .color = t.scrollbar, .radius = 2}}});
     }
-    ui::box_t sidebar_box{.size = {panels.sidebar, 80},
-                     .color = panel,
-                     .radius = 10,
-                     .events = sidebar_area,
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .clip = true,
-                     .children = {ui::at_t{.x = 0,
-                                           .y = -scrolled,
-                                           .children = {ui::box_t{.size = {panels.sidebar, 0}, .color = clear, .events = sidebar_content, .padding = 10, .align_x = ui::align_t::stretch, .children = {std::move(list)}}}}}};
+    vui::box_t sidebar_box{.size = {panels.sidebar, 80},
+                      .color = panel,
+                      .radius = 10,
+                      .events = sidebar_area,
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .clip = true,
+                      .children = {vui::at_t{.x = 0,
+                                             .y = -scrolled,
+                                             .children = {vui::box_t{.size = {panels.sidebar, 0}, .color = clear, .events = sidebar_content, .padding = 10, .align_x = vui::align_t::stretch, .children = {std::move(list)}}}}}};
     for (auto &node : thumb)
       sidebar_box.children.push_back(std::move(node));
     return sidebar_box;
@@ -3400,31 +3399,31 @@ struct explorer_t
   }
 
   // A side panel's inner edge: the gap beside it, which shows a line while it is pointed at or held.
-  ui::node_t panel_grip(const ui::input_source_t &grip) const
+  vui::node_t panel_grip(const vui::input_source_t &grip) const
   {
-    const auto &t = ui::theme();
-    return ui::box_t{.size = {12, 0},
-                     .color = clear,
-                     .events = grip,
-                     .cursor = vui::cursor_t::resize_horizontal,
-                     .children = {ui::box_t{.size = {2, 40}, .color = grip.held() || grip.hovered() ? t.border_hovered : clear, .radius = 1}}};
+    const auto &t = vui::theme();
+    return vui::box_t{.size = {12, 0},
+                      .color = clear,
+                      .events = grip,
+                      .cursor = vui::cursor_t::resize_horizontal,
+                      .children = {vui::box_t{.size = {2, 40}, .color = grip.held() || grip.hovered() ? t.border_hovered : clear, .radius = 1}}};
   }
 
   // A side panel's edge dragged to size it, kept as it is let go; a double click puts it back.
-  ui::behaviour_t resize_panels(ui::scope_t &)
+  vui::behaviour_t resize_panels(vui::scope_t &)
   {
-    auto drags = ui::subscribe<ui::drag_event_t>(sidebar_grip, details_grip);
+    auto drags = vui::subscribe<vui::drag_event_t>(sidebar_grip, details_grip);
     while (auto drag = co_await drags)
     {
       const bool left = drag->source == &sidebar_grip;
       int &width = left ? panels.sidebar : panels.details;
-      if (drag->phase == ui::drag_phase_t::begin && drag->clicks == 2)
+      if (drag->phase == vui::drag_phase_t::begin && drag->clicks == 2)
       {
         width = left ? default_panels.sidebar : default_panels.details;
         panel_grabbed = nullptr;
         save_panels(panels);
       }
-      else if (drag->phase == ui::drag_phase_t::begin)
+      else if (drag->phase == vui::drag_phase_t::begin)
       {
         panel_grabbed = drag->source;
         panel_grab_x = float(drag->position.x);
@@ -3438,7 +3437,7 @@ struct explorer_t
         const int lo = left ? min_sidebar : min_details;
         const int hi = std::max(lo, std::min(left ? max_sidebar : max_details, panel_grab_width + panel_grab_room - min_list_width));
         width = std::clamp(panel_grab_width + int(std::lround(left ? moved : -moved)), lo, hi);
-        if (drag->phase == ui::drag_phase_t::end)
+        if (drag->phase == vui::drag_phase_t::end)
         {
           panel_grabbed = nullptr;
           save_panels(panels);
@@ -3447,11 +3446,11 @@ struct explorer_t
     }
   }
 
-  ui::node_t details() const
+  vui::node_t details() const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     const auto *e = table.selected_entry();
-    ui::column_t col{.gap = 8, .align = ui::align_t::stretch};
+    vui::column_t col{.gap = 8, .align = vui::align_t::stretch};
     if (const auto chosen = table.selected_indices(); chosen.size() > 1)
     {
       std::uint64_t files = 0, size = 0;
@@ -3474,19 +3473,19 @@ struct explorer_t
       col.children.push_back(muted(kinds));
       if (files > 0)
         col.children.push_back(muted(bytes(size) + " in the files" + (size >= 1024 ? "  (" + grouped(size) + " bytes)" : "")));
-      return ui::box_t{.size = {panels.details, 0}, .color = panel, .radius = 10, .padding = 14, .align_x = ui::align_t::stretch, .align_y = ui::align_t::start, .children = {std::move(col)}};
+      return vui::box_t{.size = {panels.details, 0}, .color = panel, .radius = 10, .padding = 14, .align_x = vui::align_t::stretch, .align_y = vui::align_t::start, .children = {std::move(col)}};
     }
     if (!e)
     {
       col.children.push_back(text("Nothing selected", 15, t.text));
       col.children.push_back(muted(grouped(table.shown()) + " items in this folder"));
-      return ui::box_t{.size = {panels.details, 0}, .color = panel, .radius = 10, .padding = 14, .align_x = ui::align_t::stretch, .align_y = ui::align_t::start, .children = {std::move(col)}};
+      return vui::box_t{.size = {panels.details, 0}, .color = panel, .radius = 10, .padding = 14, .align_x = vui::align_t::stretch, .align_y = vui::align_t::start, .children = {std::move(col)}};
     }
-    col.children.push_back(ui::row_t{.gap = 10,
-                                     .align = ui::align_t::center,
-                                     .children = {ui::icon_t{.path = e->directory ? icons().folder : icons().file, .size = 28, .color = e->directory ? folder_color : file_color},
-                                                  ui::box_t{.size = {panels.details - 70, 0}, .color = clear, .align_x = ui::align_t::start, .clip = true, .children = {text(e->name, 15, t.text)}}}});
-    const auto line = [&](const char *name, std::string value) { col.children.push_back(ui::row_t{.gap = 8, .children = {ui::box_t{.size = {70, 0}, .color = clear, .align_x = ui::align_t::start, .children = {muted(name)}}, text(std::move(value), 12, t.text)}}); };
+    col.children.push_back(vui::row_t{.gap = 10,
+                                      .align = vui::align_t::center,
+                                      .children = {vui::icon_t{.path = e->directory ? icons().folder : icons().file, .size = 28, .color = e->directory ? folder_color : file_color},
+                                                   vui::box_t{.size = {panels.details - 70, 0}, .color = clear, .align_x = vui::align_t::start, .clip = true, .children = {text(e->name, 15, t.text)}}}});
+    const auto line = [&](const char *name, std::string value) { col.children.push_back(vui::row_t{.gap = 8, .children = {vui::box_t{.size = {70, 0}, .color = clear, .align_x = vui::align_t::start, .children = {muted(name)}}, text(std::move(value), 12, t.text)}}); };
     line("Type", e->directory ? "File folder" : (types.contains(extension_of(e->name)) ? types.at(extension_of(e->name)) : extension_of(e->name)));
     if (!e->directory)
       line("Size", bytes(e->size) + (e->size >= 1024 ? "  (" + grouped(e->size) + " bytes)" : ""));
@@ -3505,39 +3504,39 @@ struct explorer_t
       if (found != handlers.end() && !found->second.empty())
         line("Opens with", found->second.front().name);
     }
-    ui::column_t whole{.gap = 10, .align = ui::align_t::stretch, .children = {ui::box_t{.color = panel, .radius = 10, .padding = 14, .align_x = ui::align_t::stretch, .children = {std::move(col)}}}};
+    vui::column_t whole{.gap = 10, .align = vui::align_t::stretch, .children = {vui::box_t{.color = panel, .radius = 10, .padding = 14, .align_x = vui::align_t::stretch, .children = {std::move(col)}}}};
     if (!e->directory)
     {
-      ui::column_t p{.gap = 6, .align = ui::align_t::stretch, .children = {ui::row_t{.children = {muted("Preview"), ui::spacer_t{}, muted(preview_image ? std::string() : preview_note, 11)}}}};
+      vui::column_t p{.gap = 6, .align = vui::align_t::stretch, .children = {vui::row_t{.children = {muted("Preview"), vui::spacer_t{}, muted(preview_image ? std::string() : preview_note, 11)}}}};
       if (preview_image && preview_image->width > 0 && preview_image->height > 0)
       {
         // Fitted to the pane, its shape kept, never enlarged past twice its pixels.
         const float room_w = float(panels.details - 24), room_h = std::max(360.0f, room_w * 1.4f);
         const float w = float(preview_image->width), h = float(preview_image->height);
         const float fit = std::min({room_w / w, room_h / h, 2.0f});
-        p.children.push_back(ui::box_t{.color = clear,
-                                       .align_x = ui::align_t::center,
-                                       .children = {ui::image_t{.size = {int(w * fit), int(h * fit)}, .data = preview_image, .radius = 6}}});
+        p.children.push_back(vui::box_t{.color = clear,
+                                        .align_x = vui::align_t::center,
+                                        .children = {vui::image_t{.size = {int(w * fit), int(h * fit)}, .data = preview_image, .radius = 6}}});
         if (pdf_pages > 0)
-          p.children.push_back(ui::row_t{.gap = 8,
-                                         .align = ui::align_t::center,
-                                         .children = {icon_button(pdf_previous, icons().back, pdf_page > 0), ui::spacer_t{},
-                                                      muted("Page " + grouped(std::uint64_t(pdf_page + 1)) + " of " + grouped(std::uint64_t(pdf_pages)), 11), ui::spacer_t{},
-                                                      icon_button(pdf_next, icons().forward, pdf_page + 1 < pdf_pages)}});
+          p.children.push_back(vui::row_t{.gap = 8,
+                                          .align = vui::align_t::center,
+                                          .children = {icon_button(pdf_previous, icons().back, pdf_page > 0), vui::spacer_t{},
+                                                       muted("Page " + grouped(std::uint64_t(pdf_page + 1)) + " of " + grouped(std::uint64_t(pdf_pages)), 11), vui::spacer_t{},
+                                                       icon_button(pdf_next, icons().forward, pdf_page + 1 < pdf_pages)}});
         else
           p.children.push_back(muted(grouped(std::uint64_t(preview_image->width)) + " x " + grouped(std::uint64_t(preview_image->height)) + " thumbnail", 11));
       }
       else
-        p.children.push_back(ui::box_t{.color = clear, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(preview, {.read_only = true, .columns = 30, .rows = 8})}});
-      whole.children.push_back(ui::box_t{.color = panel, .radius = 10, .grow = 1, .padding = 12, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(p)}});
+        p.children.push_back(vui::box_t{.color = clear, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(preview, {.read_only = true, .columns = 30, .rows = 8})}});
+      whole.children.push_back(vui::box_t{.color = panel, .radius = 10, .grow = 1, .padding = 12, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(p)}});
     }
     // Clipped with a small height of its own, as the sidebar is: the preview gives up room first.
-    return ui::box_t{.size = {panels.details, 80}, .color = clear, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .clip = true, .children = {std::move(whole)}};
+    return vui::box_t{.size = {panels.details, 80}, .color = clear, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .clip = true, .children = {std::move(whole)}};
   }
 
-  ui::node_t status_bar() const
+  vui::node_t status_bar() const
   {
-    const auto &t = ui::theme();
+    const auto &t = vui::theme();
     std::string facts = grouped(table.shown()) + (table.shown() == 1 ? " item" : " items");
     if (table.shown() != table.entries().size())
       facts += " (of " + grouped(table.entries().size()) + ")";
@@ -3547,34 +3546,34 @@ struct explorer_t
       facts += from_cache ? "  ·  shown from memory, checking for changes..." : "  ·  reading...";
     else
       facts += (navigations > 1 ? "  ·  first rows in " + ms(first_rows) : std::string("  ·  opened at start-up")) + "  ·  read in " + ms(listed_in) + (from_cache ? " (shown from memory at once)" : "") + "  ·  sorted in " + ms(table.sort_cost());
-    return ui::row_t{.gap = 16,
-                     .align = ui::align_t::center,
-                     .children = {muted(facts, 12), ui::spacer_t{}, text(status, 12, status_error ? error_color : ok_color)}};
+    return vui::row_t{.gap = 16,
+                      .align = vui::align_t::center,
+                      .children = {muted(facts, 12), vui::spacer_t{}, text(status, 12, status_error ? error_color : ok_color)}};
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::column_t page{.gap = 12,
-                      .align = ui::align_t::stretch,
-                      .padding = 14,
-                      .children = {toolbar(),
-                                   ui::row_t{.align = ui::align_t::stretch,
-                                             .grow = 1,
-                                             .children = {sidebar(), panel_grip(sidebar_grip), ui::box_t{.color = clear, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(table, {.filter = filter, .show_hidden = show_hidden, .types_version = types_version, .passive = menu_at.has_value() || asking()})}},
-                                                          panel_grip(details_grip), details()}},
-                                   status_bar()}};
+    vui::column_t page{.gap = 12,
+                       .align = vui::align_t::stretch,
+                       .padding = 14,
+                       .children = {toolbar(),
+                                    vui::row_t{.align = vui::align_t::stretch,
+                                               .grow = 1,
+                                               .children = {sidebar(), panel_grip(sidebar_grip), vui::box_t{.color = clear, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(table, {.filter = filter, .show_hidden = show_hidden, .types_version = types_version, .passive = menu_at.has_value() || asking()})}},
+                                                            panel_grip(details_grip), details()}},
+                                    status_bar()}};
     // The menu, over everything, where it was opened.
-    ui::box_t whole{.color = clear, .events = window_area, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(page)}};
+    vui::box_t whole{.color = clear, .events = window_area, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(page)}};
     // The name being edited, in a field over its row.
     if (renaming)
     {
       if (const auto r = table.name_rect(*renaming); r.width > 0)
-        whole.children.push_back(ui::at_t{.x = float(r.x),
-                                          .y = float(r.y - 3),
-                                          .children = {ui::mount(rename_field, {.edit = &rename_edit, .text = rename_text, .width = r.width}).on_top(rename_dismiss)}});
+        whole.children.push_back(vui::at_t{.x = float(r.x),
+                                           .y = float(r.y - 3),
+                                           .children = {vui::mount(rename_field, {.edit = &rename_edit, .text = rename_text, .width = r.width}).on_top(rename_dismiss)}});
     }
     if (menu_at)
-      whole.children.push_back(ui::at_t{.x = float(menu_at->x), .y = float(menu_at->y), .children = {ui::mount(menu, {.items = menu_items}).on_top(menu.dismiss)}});
+      whole.children.push_back(vui::at_t{.x = float(menu_at->x), .y = float(menu_at->y), .children = {vui::mount(menu, {.items = menu_items}).on_top(menu.dismiss)}});
     if (confirming_reset)
     {
       const auto b = table.body_bounds();
@@ -3582,7 +3581,7 @@ struct explorer_t
                              .message = "Every folder you added to Places is removed, and the order goes back to the standard one.",
                              .confirm = "Reset Places",
                              .danger = true};
-      whole.children.push_back(ui::at_t{.x = float(b.x + b.width / 2 - 200), .y = float(b.y + 60), .children = {ui::mount(confirm, std::move(ask)).on_top(confirm.dismiss)}});
+      whole.children.push_back(vui::at_t{.x = float(b.x + b.width / 2 - 200), .y = float(b.y + 60), .children = {vui::mount(confirm, std::move(ask)).on_top(confirm.dismiss)}});
     }
     else if (confirming)
     {
@@ -3612,12 +3611,12 @@ struct explorer_t
                                      : "They can be restored from the " + where + ".";
         ask.confirm = "Move to " + where;
       }
-      whole.children.push_back(ui::at_t{.x = float(b.x + b.width / 2 - 200), .y = float(b.y + 60), .children = {ui::mount(confirm, std::move(ask)).on_top(confirm.dismiss)}});
+      whole.children.push_back(vui::at_t{.x = float(b.x + b.width / 2 - 200), .y = float(b.y + 60), .children = {vui::mount(confirm, std::move(ask)).on_top(confirm.dismiss)}});
     }
     return whole;
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     pipe_t events_from_workers(scope.loop(), [&scope](apply_t &&apply) { apply(scope); });
     ui_test_hook = {this, &scope};
@@ -3649,35 +3648,35 @@ struct explorer_t
         go(scope, start.empty() ? shell::home() : start, false);
     }
 
-    auto presses = ui::subscribe<ui::press_event_t>(back_button, forward_button, up_button, home_button, refresh_button, pdf_previous, pdf_next);
-    auto crumbs = ui::subscribe<ui::press_event_t>(crumb_buttons);
+    auto presses = vui::subscribe<vui::press_event_t>(back_button, forward_button, up_button, home_button, refresh_button, pdf_previous, pdf_next);
+    auto crumbs = vui::subscribe<vui::press_event_t>(crumb_buttons);
     scope.spawn(drag_and_drop(scope));
     scope.spawn(resize_panels(scope));
-    auto places_pressed = ui::subscribe<ui::press_event_t>(place_buttons);
-    auto filters = ui::subscribe<ui::line_edit_event_t>(filter_edit.changed);
-    auto toggles = ui::subscribe<ui::toggle_event_t>(hidden_box.changed);
-    auto selections = ui::subscribe<long>(table.selected);
-    auto activations = ui::subscribe<long>(table.activated);
-    auto contexts = ui::subscribe<table_context_t>(table.context);
-    auto choices = ui::subscribe<ui::menu_choice_t>(menu.chosen);
-    auto dismissals = ui::subscribe<ui::press_event_t>(menu.dismiss);
-    auto keys = ui::subscribe<vui::key_event_t>(table.body());
-    auto answers = ui::subscribe<bool>(confirm.answered);
-    auto declined = ui::subscribe<ui::press_event_t>(confirm.dismiss);
-    auto bar_drags = ui::subscribe<ui::drag_event_t>(path_bar);
-    auto bar_menus = ui::subscribe<ui::context_event_t>(path_bar);
-    auto typed = ui::subscribe<ui::line_edit_event_t>(path_edit.changed);
-    auto entered = ui::subscribe<ui::line_edit_event_t>(path_edit.submitted);
-    auto path_keys = ui::subscribe<vui::key_event_t>(path_edit.field());
-    auto place_menus = ui::subscribe<ui::context_event_t>(place_buttons);
-    auto navigations = ui::subscribe<ui::navigate_event_t>(window_area);
-    auto sidebar_wheel = ui::subscribe<ui::wheel_event_t>(sidebar_area);
-    auto renamed = ui::subscribe<ui::line_edit_event_t>(rename_edit.changed);
-    auto rename_entered = ui::subscribe<ui::line_edit_event_t>(rename_edit.submitted);
-    auto rename_keys = ui::subscribe<vui::key_event_t>(rename_edit.field());
-    auto rename_outside = ui::subscribe<ui::press_event_t>(rename_dismiss);
-    auto events = ui::merge(scope, presses, crumbs, places_pressed, filters, toggles, selections, activations, contexts, choices, dismissals, keys, answers, declined, bar_drags, bar_menus, typed,
-                            entered, path_keys, place_menus, navigations, sidebar_wheel, renamed, rename_entered, rename_keys, rename_outside);
+    auto places_pressed = vui::subscribe<vui::press_event_t>(place_buttons);
+    auto filters = vui::subscribe<vui::line_edit_event_t>(filter_edit.changed);
+    auto toggles = vui::subscribe<vui::toggle_event_t>(hidden_box.changed);
+    auto selections = vui::subscribe<long>(table.selected);
+    auto activations = vui::subscribe<long>(table.activated);
+    auto contexts = vui::subscribe<table_context_t>(table.context);
+    auto choices = vui::subscribe<vui::menu_choice_t>(menu.chosen);
+    auto dismissals = vui::subscribe<vui::press_event_t>(menu.dismiss);
+    auto keys = vui::subscribe<vui::key_event_t>(table.body());
+    auto answers = vui::subscribe<bool>(confirm.answered);
+    auto declined = vui::subscribe<vui::press_event_t>(confirm.dismiss);
+    auto bar_drags = vui::subscribe<vui::drag_event_t>(path_bar);
+    auto bar_menus = vui::subscribe<vui::context_event_t>(path_bar);
+    auto typed = vui::subscribe<vui::line_edit_event_t>(path_edit.changed);
+    auto entered = vui::subscribe<vui::line_edit_event_t>(path_edit.submitted);
+    auto path_keys = vui::subscribe<vui::key_event_t>(path_edit.field());
+    auto place_menus = vui::subscribe<vui::context_event_t>(place_buttons);
+    auto navigations = vui::subscribe<vui::navigate_event_t>(window_area);
+    auto sidebar_wheel = vui::subscribe<vui::wheel_event_t>(sidebar_area);
+    auto renamed = vui::subscribe<vui::line_edit_event_t>(rename_edit.changed);
+    auto rename_entered = vui::subscribe<vui::line_edit_event_t>(rename_edit.submitted);
+    auto rename_keys = vui::subscribe<vui::key_event_t>(rename_edit.field());
+    auto rename_outside = vui::subscribe<vui::press_event_t>(rename_dismiss);
+    auto events = vui::merge(scope, presses, crumbs, places_pressed, filters, toggles, selections, activations, contexts, choices, dismissals, keys, answers, declined, bar_drags, bar_menus, typed,
+                             entered, path_keys, place_menus, navigations, sidebar_wheel, renamed, rename_entered, rename_keys, rename_outside);
     while (auto event = co_await events)
     {
       switch (event->index())
@@ -3755,7 +3754,7 @@ struct explorer_t
         break;
       }
       case 13:
-        if (std::get<13>(*event).phase == ui::drag_phase_t::begin && std::get<13>(*event).clicks == 2)
+        if (std::get<13>(*event).phase == vui::drag_phase_t::begin && std::get<13>(*event).clicks == 2)
           edit_path(scope);
         break;
       case 14:
@@ -3915,13 +3914,13 @@ std::string ui_test_held()
 }
 
 // Layout units to the window system's, which is what input arrives in (G9).
-vui::point_t ui_test_at(ui::scope_t &scope, double x, double y)
+vui::point_t ui_test_at(vui::scope_t &scope, double x, double y)
 {
   const auto f = scope.to_logical({1000, 1000});
   return {x * 1000 / f.x, y * 1000 / f.y};
 }
 
-void ui_test_click(vui::window_t &window, vui::point_t at, vui::modifier_t modifiers = vui::modifier_t::none, vui::button_t button = vui::button_t::left)
+void ui_test_click(vui::window_t &window, vui::point_t at, vui::modifier_t modifiers = vui::modifier_t::none, vui::pointer_button_t button = vui::pointer_button_t::left)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at, modifiers});
   window.impl()->on_input(vui::pointer_button_event_t{button, true, at, modifiers});
@@ -3946,7 +3945,7 @@ std::string ui_test_selected(const explorer_t &ex)
 vio::task_t<void> ui_test_drag(vio::event_loop_t &loop, vui::window_t &window, vui::point_t from, vui::point_t to)
 {
   window.impl()->on_input(vui::pointer_move_event_t{from});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, from});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, from});
   for (int step = 1; step <= 3; ++step)
     window.impl()->on_input(vui::pointer_move_event_t{{from.x + step * 4.0, from.y}});
   co_await ui_test_pause(loop, 120);
@@ -3955,14 +3954,14 @@ vio::task_t<void> ui_test_drag(vio::event_loop_t &loop, vui::window_t &window, v
   co_await ui_test_pause(loop, 120);
   window.impl()->on_input(vui::pointer_move_event_t{{to.x + 1, to.y}});
   co_await ui_test_pause(loop, 120);
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {to.x + 1, to.y}});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {to.x + 1, to.y}});
   co_await ui_test_pause(loop, 120);
 }
 
 // Drag and drop (G71), all inside the window, through its input queue: the runtime carries a
 // drag until it leaves the window, so nothing here reaches the system's drag and drop. Its own
 // coroutine: inside ui_test it made that one too large for MSVC to optimise (C4737).
-vio::task_t<void> ui_test_drags(vio::event_loop_t &loop, vui::window_t &window, ui::scope_t &scope, explorer_t &ex, std::string folder, int &failures)
+vio::task_t<void> ui_test_drags(vio::event_loop_t &loop, vui::window_t &window, vui::scope_t &scope, explorer_t &ex, std::string folder, int &failures)
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
@@ -4030,7 +4029,7 @@ vio::task_t<void> ui_test_drags(vio::event_loop_t &loop, vui::window_t &window, 
 }
 
 // The side panels' edges (G73): each dragged, kept in the settings, and put back by a double click.
-vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window, ui::scope_t &scope, explorer_t &ex, int &failures)
+vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window, vui::scope_t &scope, explorer_t &ex, int &failures)
 {
   const auto check = [&failures](bool ok, const std::string &what)
   {
@@ -4039,7 +4038,7 @@ vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window,
   };
   struct side_t
   {
-    const ui::input_source_t *grip;
+    const vui::input_source_t *grip;
     int *width;
     int by;
     int expected_change;
@@ -4052,10 +4051,10 @@ vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window,
     const auto b = side.grip->bounds();
     const double gx = b.x + b.width / 2.0, gy = b.y + b.height / 2.0;
     window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, gx, gy)});
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, ui_test_at(scope, gx, gy)});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, ui_test_at(scope, gx, gy)});
     for (int step = 1; step <= 10; ++step)
       window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, gx + step * side.by / 10.0, gy)});
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, ui_test_at(scope, gx + side.by, gy)});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, ui_test_at(scope, gx + side.by, gy)});
     co_await ui_test_pause(loop, 120);
     check(*side.width == before + side.expected_change, std::string("dragging the edge of the ") + side.name + " panel sizes it (" + std::to_string(before) + " to " + std::to_string(*side.width) + ")");
     const auto saved = load_panels();
@@ -4126,7 +4125,7 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, std::s
     expect("sub,a.txt,b.txt,c.txt,d.txt,e.txt,f.txt", "Ctrl+A selects everything");
     co_await ui_test_pause(loop, 550);
     ui_test_click(window, row(1));
-    // A click and keys reach the table through different subscriptions, which ui::merge takes
+    // A click and keys reach the table through different subscriptions, which vui::merge takes
     // turns between; a person never presses a key in the same instant as a click, so neither does
     // the test.
     co_await ui_test_pause(loop, 80);
@@ -4134,7 +4133,7 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, std::s
     ui_test_key(window, vui::key_t::down, vui::modifier_t::shift);
     co_await ui_test_pause(loop, 80);
     expect("a.txt,b.txt,c.txt", "Shift+Down extends it");
-    ui_test_click(window, row(2), vui::modifier_t::none, vui::button_t::right);
+    ui_test_click(window, row(2), vui::modifier_t::none, vui::pointer_button_t::right);
     co_await ui_test_pause(loop, 80);
     check(ex.menu_at.has_value() && ex.menu_entries.size() == 3, "a right click inside the selection keeps it for the menu (" + std::to_string(ex.menu_entries.size()) + ")");
     expect("a.txt,b.txt,c.txt", "and the selection is unchanged");
@@ -4186,12 +4185,12 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, std::s
     const auto grip = ex.table.grip_bounds(0);
     const double gx = grip.x + grip.width / 2.0, gy = grip.y + grip.height / 2.0;
     window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, gx, gy)});
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, ui_test_at(scope, gx, gy)});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, ui_test_at(scope, gx, gy)});
     // Narrower by up to 100, never under the 120 the column keeps.
     const int by = std::clamp(before - 130, 0, 100);
     for (int step = 1; step <= 10; ++step)
       window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, gx - step * by / 10.0, gy)});
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, ui_test_at(scope, gx - by, gy)});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, ui_test_at(scope, gx - by, gy)});
     co_await ui_test_pause(loop, 120);
     const int after = ex.table.name_column_width();
     check(by > 0 && std::abs(after - (before - by)) <= 1, "dragging the Name column's edge sizes it (" + std::to_string(before) + " to " + std::to_string(after) + ")");
@@ -4218,9 +4217,9 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, std::s
       const auto edge = ex.table.grip_bounds(2);
       const double ex_ = edge.x + edge.width / 2.0, ey = edge.y + edge.height / 2.0;
       window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, ex_, ey)});
-      window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, ui_test_at(scope, ex_, ey)});
+      window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, ui_test_at(scope, ex_, ey)});
       window.impl()->on_input(vui::pointer_move_event_t{ui_test_at(scope, ex_ + 30, ey)});
-      window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, ui_test_at(scope, ex_ + 60, ey)});
+      window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, ui_test_at(scope, ex_ + 60, ey)});
       co_await ui_test_pause(loop, 120);
       check(std::abs(ex.table.column_width(2) - (type_before + 60)) <= 1, "dragging the Type column's edge sizes it (" + std::to_string(type_before) + " to " + std::to_string(ex.table.column_width(2)) + ")");
       co_await ui_test_pause(loop, 550);
@@ -4304,7 +4303,7 @@ int ui_test_main()
       }(*window);
       auto test = ui_test(loop, *window, scratch, failures);
       // Its drags stay inside the window: the system's would follow the real pointer (G72).
-      co_await ui::run(*window, explorer_t{scratch}, ui::run_config_t{.system_drag = false});
+      co_await vui::run(*window, explorer_t{scratch}, vui::run_config_t{.system_drag = false});
       co_await std::move(test);
       co_await std::move(closing);
 
@@ -4318,7 +4317,7 @@ int ui_test_main()
         window.close();
       }(*short_window);
       auto test_small = ui_test_small(loop, *short_window, failures);
-      co_await ui::run(*short_window, explorer_t{scratch});
+      co_await vui::run(*short_window, explorer_t{scratch});
       co_await std::move(test_small);
       co_await std::move(closing_small);
       co_return 0;
@@ -4705,7 +4704,7 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      co_await ui::run(*window, explorer_t{start});
+      co_await vui::run(*window, explorer_t{start});
       co_await std::move(closing);
       co_return 0;
     });

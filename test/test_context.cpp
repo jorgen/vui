@@ -209,7 +209,7 @@ TEST_CASE("vulkan: a surface made for the window can present from the device")
         FAIL("display: " << display.error().msg);
       {
         auto window = vui::window_t::create(*display, {.size = {96, 64}});
-        auto extensions = vui::vulkan::required_instance_extensions(*display);
+        auto extensions = vui::vulkan_required_instance_extensions(*display);
         REQUIRE(extensions.size() == 2);
         VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         application.apiVersion = VK_API_VERSION_1_1;
@@ -226,7 +226,7 @@ TEST_CASE("vulkan: a surface made for the window can present from the device")
         auto supported = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>(proc("vkGetPhysicalDeviceSurfaceSupportKHR"));
         auto capabilities = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(proc("vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
 
-        auto surface = vui::vulkan::create_surface(*window, instance, reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(gipa));
+        auto surface = vui::vulkan_create_surface(*window, instance, reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(gipa));
         if (!surface)
           FAIL("surface: " << surface.error().msg);
         auto handle = reinterpret_cast<VkSurfaceKHR>(*surface);
@@ -241,7 +241,7 @@ TEST_CASE("vulkan: a surface made for the window can present from the device")
         VkSurfaceCapabilitiesKHR caps{};
         REQUIRE(capabilities(devices[0], handle, &caps) == VK_SUCCESS);
         CHECK(caps.maxImageExtent.width >= 96);
-        auto uuid = vui::vulkan::device_uuid(instance, devices[0], reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(gipa));
+        auto uuid = vui::vulkan_device_uuid(instance, devices[0], reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(gipa));
         REQUIRE(uuid.has_value());
         CHECK(*uuid != std::array<std::uint8_t, 16>{});
         destroy_surface(instance, handle, nullptr);

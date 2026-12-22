@@ -41,7 +41,6 @@ The whole of it is [`examples/ui_hello.cpp`](../examples/ui_hello.cpp). It has t
 #include <vui/ui/ui.h>
 #include <vui/vui.h>
 
-namespace ui = vui::ui;
 ```
 
 `<vui/vui.h>` is the window layer and `<vui/ui/ui.h>` the toolkit. `<vio/run.h>` runs the event
@@ -54,23 +53,23 @@ loop.
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc, dec;
+  vui::input_source_t inc, dec;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .padding = 16,
-                     .children = {
-                       ui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
-                       ui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
-                       ui::text_t{.text = "count: " + std::to_string(count), .size = 16},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .padding = 16,
+                      .children = {
+                        vui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
+                        vui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
+                        vui::text_t{.text = "count: " + std::to_string(count), .size = 16},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }
@@ -107,7 +106,7 @@ int main()
       co_await requests;
       window.close();
     }(*window);
-    co_await ui::run(*window, counter_t{});
+    co_await vui::run(*window, counter_t{});
     co_await std::move(closing);
     co_return 0;
   });
@@ -120,7 +119,7 @@ int main()
    `std::expected`, so a failure is a value to test and not an exception.
 3. `closing` is a second task. The close button does not close a window; it asks. This task waits
    for the request and closes the window. A program that must save first does it here.
-4. [`ui::run`](reference/run.md#uirun) shows the component in the window and returns when the
+4. [`vui::run`](reference/run.md#vuirun) shows the component in the window and returns when the
    window has closed.
 
 ## Use vui in your own project

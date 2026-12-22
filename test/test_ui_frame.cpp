@@ -48,28 +48,27 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
-constexpr ui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
 
 // One frame: what it counted, and what it gave to be drawn.
 struct frame_seen_t
 {
-  ui::frame_stats_t stats;
+  vui::frame_stats_t stats;
   // The list's own prims, and its runs.
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   // The chunks it named, each by its id and how many prims it has (G114).
   std::vector<std::pair<std::uint64_t, std::size_t>> chunks;
   // The prims its runs draw, run after run, wherever the list had them.
-  std::vector<ui::prim_t> drawn;
+  std::vector<vui::prim_t> drawn;
   // The same, each where its run puts it in the window.
-  std::vector<ui::prim_t> placed;
+  std::vector<vui::prim_t> placed;
   // Whether the glyph atlas, and the image atlas, has something in it that no frame has said yet.
   bool new_glyphs = false;
   bool new_images = false;
@@ -77,7 +76,7 @@ struct frame_seen_t
 using frames_t = std::vector<frame_seen_t>;
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
-using configure_t = std::function<void(ui::run_config_t &)>;
+using configure_t = std::function<void(vui::run_config_t &)>;
 
 // Run `root` in a null window, 300x200 unless told otherwise, keeping every frame: settle, then
 // `act`, then close.
@@ -95,9 +94,9 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {}, vui
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = size});
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    // The display list is reported first, then the frame's counts.
-                   config.on_display_list = [&frames](const ui::display_list_t &list)
+                   config.on_display_list = [&frames](const vui::display_list_t &list)
                    {
                      auto &frame = frames.emplace_back();
                      frame.prims.assign(list.prims.begin(), list.prims.end());
@@ -108,7 +107,7 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {}, vui
                      frame.new_images = list.images.dirty.width > 0 && list.images.dirty.height > 0;
                      for (const auto &run : list.runs)
                      {
-                       const auto prims = ui::run_prims(list, run);
+                       const auto prims = vui::run_prims(list, run);
                        frame.drawn.insert(frame.drawn.end(), prims.begin(), prims.end());
                        for (auto prim : prims)
                        {
@@ -118,14 +117,14 @@ void drive(C &root, frames_t &frames, act_t act, configure_t configure = {}, vui
                        }
                      }
                    };
-                   config.on_stats = [&frames](const ui::frame_stats_t &stats)
+                   config.on_stats = [&frames](const vui::frame_stats_t &stats)
                    {
                      if (!frames.empty())
                        frames.back().stats = stats;
                    };
                    if (configure)
                      configure(config);
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    co_await act(loop, *window);
                    window->close();
@@ -143,8 +142,8 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 void click(vui::window_t &window, vui::point_t at)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at});
   window.impl()->on_input(vui::pointer_move_event_t{{900, 900}});
 }
 
@@ -152,18 +151,18 @@ void click(vui::window_t &window, vui::point_t at)
 // and a step that each press of it moves on by one.
 struct stepper_t
 {
-  ui::input_source_t next;
+  vui::input_source_t next;
   int step = 0;
 
-  [[nodiscard]] ui::node_t button() const
+  [[nodiscard]] vui::node_t button() const
   {
-    return ui::box_t{.size = {20, 20}, .color = red, .events = next};
+    return vui::box_t{.size = {20, 20}, .color = red, .events = next};
   }
   // The window, with its children at its top left.
-  [[nodiscard]] ui::node_t stage(std::vector<ui::node_t> children) const
+  [[nodiscard]] vui::node_t stage(std::vector<vui::node_t> children) const
   {
     children.insert(children.begin(), button());
-    return ui::box_t{.size = {300, 200}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = std::move(children)};
+    return vui::box_t{.size = {300, 200}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = std::move(children)};
   }
   // The value of this step, the last one from then on.
   template <typename T>
@@ -177,9 +176,9 @@ struct stepper_t
     return at(std::vector<T>(values));
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(next);
+    auto presses = vui::subscribe<vui::press_event_t>(next);
     while (co_await presses)
       ++step;
   }
@@ -196,26 +195,26 @@ vio::task_t<void> press_next(vio::event_loop_t &loop, vui::window_t &window)
 // An input source box whose view never asks where it is.
 struct plain_t
 {
-  ui::input_source_t press;
+  vui::input_source_t press;
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {30, 20}, .color = green, .events = press};
+    return vui::box_t{.size = {30, 20}, .color = green, .events = press};
   }
 };
 
 // One whose view does.
 struct reader_t
 {
-  ui::input_source_t press;
+  vui::input_source_t press;
   mutable int views = 0;
-  mutable ui::rect_t seen;
-  ui::node_t view() const
+  mutable vui::rect_t seen;
+  vui::node_t view() const
   {
     ++views;
     seen = press.bounds();
-    return ui::box_t{.size = {30, 20}, .color = blue, .events = press};
+    return vui::box_t{.size = {30, 20}, .color = blue, .events = press};
   }
 };
 
@@ -223,9 +222,9 @@ struct moved_pair_t : stepper_t
 {
   reader_t reader;
   plain_t plain;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = at({40.0f, 80.0f, 120.0f}), .y = 40, .children = {ui::row_t{.children = {ui::mount(reader), ui::mount(plain)}}}}});
+    return stage({vui::at_t{.x = at({40.0f, 80.0f, 120.0f}), .y = 40, .children = {vui::row_t{.children = {vui::mount(reader), vui::mount(plain)}}}}});
   }
 };
 } // namespace
@@ -239,19 +238,19 @@ TEST_CASE("ui frame: a box that moves runs its view again only once something ha
         {
           // The reader ran again for the place its first layout gave it; the other did not.
           CHECK(root.reader.views == 2);
-          CHECK(root.reader.seen == ui::rect_t{40, 40, 30, 20});
+          CHECK(root.reader.seen == vui::rect_t{40, 40, 30, 20});
           CHECK(root.plain.views == 1);
           co_await press_next(loop, window);
           CHECK(root.reader.views == 3);
-          CHECK(root.reader.seen == ui::rect_t{80, 40, 30, 20});
+          CHECK(root.reader.seen == vui::rect_t{80, 40, 30, 20});
           CHECK(root.plain.views == 1);
           // Where it is was kept all the same, for whoever asks: from here on a move runs its view.
-          CHECK(root.plain.press.bounds() == ui::rect_t{110, 40, 30, 20});
-          CHECK(root.plain.press.laid_out() == ui::rect_t{110, 40, 30, 20});
+          CHECK(root.plain.press.bounds() == vui::rect_t{110, 40, 30, 20});
+          CHECK(root.plain.press.laid_out() == vui::rect_t{110, 40, 30, 20});
           co_await press_next(loop, window);
           CHECK(root.reader.views == 4);
           CHECK(root.plain.views == 2);
-          CHECK(root.plain.press.bounds() == ui::rect_t{150, 40, 30, 20});
+          CHECK(root.plain.press.bounds() == vui::rect_t{150, 40, 30, 20});
         });
 }
 
@@ -261,7 +260,7 @@ namespace
 {
 // A renderer that draws nothing. One that keeps chunks counts, as a real one does, the prims it
 // would have had to be sent: those of the chunks it does not hold.
-struct fake_renderer_t final : ui::detail::renderer_t
+struct fake_renderer_t final : vui::detail::renderer_t
 {
   bool keeps = true;
   bool fails = false;
@@ -274,10 +273,10 @@ struct fake_renderer_t final : ui::detail::renderer_t
   // Counts the frames it drew.
   int *renders = nullptr;
   int asked = 0;
-  ui::detail::prim_store_t store;
+  vui::detail::prim_store_t store;
   std::size_t last_sent = 0;
 
-  bool render(const ui::display_list_t &list) override
+  bool render(const vui::display_list_t &list) override
   {
     ++asked;
     if (fails || (fails_at != 0 && asked >= fails_at))
@@ -313,13 +312,13 @@ struct fakes_t
 {
   explicit fakes_t(std::function<std::unique_ptr<fake_renderer_t>(int)> make = [](int) { return std::make_unique<fake_renderer_t>(); })
   {
-    ui::detail::set_renderer_source([make = std::move(make), made = 0](vui::window_t &) mutable -> std::unique_ptr<ui::detail::renderer_t> { return make(made++); });
+    vui::detail::set_renderer_source([make = std::move(make), made = 0](vui::window_t &) mutable -> std::unique_ptr<vui::detail::renderer_t> { return make(made++); });
   }
   fakes_t(const fakes_t &) = delete;
   fakes_t &operator=(const fakes_t &) = delete;
   ~fakes_t()
   {
-    ui::detail::set_renderer_source({});
+    vui::detail::set_renderer_source({});
   }
 };
 
@@ -327,13 +326,13 @@ struct fakes_t
 struct six_t
 {
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> cells;
+    std::vector<vui::node_t> cells;
     for (int i = 0; i < 6; ++i)
-      cells.push_back(ui::box_t{.size = {10, 10}, .color = green});
-    return ui::row_t{.gap = 2, .children = std::move(cells)};
+      cells.push_back(vui::box_t{.size = {10, 10}, .color = green});
+    return vui::row_t{.gap = 2, .children = std::move(cells)};
   }
 };
 
@@ -341,10 +340,10 @@ struct six_t
 struct kept_scene_t : stepper_t
 {
   six_t six;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = 40, .y = 0, .children = {ui::box_t{.size = {at({10, 30, 30}), 10}, .color = blue}}},
-                  ui::at_t{.x = at({60.0f, 60.0f, 100.0f}), .y = 40, .children = {ui::mount(six)}}});
+    return stage({vui::at_t{.x = 40, .y = 0, .children = {vui::box_t{.size = {at({10, 30, 30}), 10}, .color = blue}}},
+                  vui::at_t{.x = at({60.0f, 60.0f, 100.0f}), .y = 40, .children = {vui::mount(six)}}});
   }
 };
 
@@ -376,13 +375,13 @@ void run_kept_scene(kept_run_t &run)
       co_await settle(loop);
       run.damaged = run.frames.size();
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 4; });
   run.six_views = root.six.views;
 }
 
-bool same_prims(const std::vector<ui::prim_t> &a, const std::vector<ui::prim_t> &b)
+bool same_prims(const std::vector<vui::prim_t> &a, const std::vector<vui::prim_t> &b)
 {
-  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(ui::prim_t)) == 0);
+  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(vui::prim_t)) == 0);
 }
 
 // The id of the frame's chunk that has `prims` prims, or of the one that has not; 0 for none.
@@ -543,18 +542,18 @@ struct leaf_t
     int value = 0;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::input_source_t press;
+  vui::input_source_t press;
   mutable int views = 0;
   int started = 0;
   int stopped = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {4 + props.value, 4}, .color = green, .events = press};
+    return vui::box_t{.size = {4 + props.value, 4}, .color = green, .events = press};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     ++started;
     struct stopped_t
@@ -566,7 +565,7 @@ struct leaf_t
       }
     } note{stopped};
     // A press runs its view again: a change of its own, from below whatever mounts it.
-    auto presses = ui::subscribe<ui::press_event_t>(press);
+    auto presses = vui::subscribe<vui::press_event_t>(press);
     while (co_await presses)
       scope.invalidate();
   }
@@ -582,13 +581,13 @@ struct many_row_t
     for (int i = 0; i < 50; ++i)
       leaves.push_back(std::make_unique<leaf_t>());
   }
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> cells;
+    std::vector<vui::node_t> cells;
     for (const auto &leaf : leaves)
-      cells.push_back(ui::mount(*leaf));
-    return ui::row_t{.gap = 1, .children = std::move(cells)};
+      cells.push_back(vui::mount(*leaf));
+    return vui::row_t{.gap = 1, .children = std::move(cells)};
   }
 };
 
@@ -600,12 +599,12 @@ struct many_t : stepper_t
     for (int i = 0; i < 40; ++i)
       rows.push_back(std::make_unique<many_row_t>());
   }
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
+    std::vector<vui::node_t> all;
     for (const auto &row : rows)
-      all.push_back(ui::mount(*row));
-    return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::column_t{.gap = 1, .children = std::move(all)}}}});
+      all.push_back(vui::mount(*row));
+    return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::column_t{.gap = 1, .children = std::move(all)}}}});
   }
 };
 } // namespace
@@ -665,13 +664,13 @@ struct holder_t
     bool operator==(const props_t &) const = default;
   } props;
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> children;
+    std::vector<vui::node_t> children;
     if (props.holds)
-      children.push_back(ui::mount(*props.holds));
-    return ui::box_t{.size = {40, 20}, .color = blue, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = std::move(children)};
+      children.push_back(vui::mount(*props.holds));
+    return vui::box_t{.size = {40, 20}, .color = blue, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = std::move(children)};
   }
 };
 
@@ -685,22 +684,22 @@ struct handed_t : stepper_t
   std::vector<std::pair<bool, bool>> steps;
   // Whether a press of the stepper's button also has the leaf's view run again.
   bool with_leaf = false;
-  ui::scope_t *leaf_scope = nullptr;
+  vui::scope_t *leaf_scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const auto [a, b] = at(steps);
-    return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::mount(first, {.holds = a ? &leaf : nullptr})}}, ui::at_t{.x = 80, .y = 0, .children = {ui::mount(second, {.holds = b ? &leaf : nullptr})}}});
+    return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::mount(first, {.holds = a ? &leaf : nullptr})}}, vui::at_t{.x = 80, .y = 0, .children = {vui::mount(second, {.holds = b ? &leaf : nullptr})}}});
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(next);
+    auto presses = vui::subscribe<vui::press_event_t>(next);
     while (co_await presses)
     {
       ++step;
       if (with_leaf)
-        ui::invalidate(scope, leaf);
+        vui::invalidate(scope, leaf);
     }
   }
 };
@@ -822,21 +821,21 @@ TEST_CASE("ui frame: a view that was to run does not when its component is no lo
       leaf_t leaf;
       holder_t first;
       holder_t second;
-      ui::node_t view() const
+      vui::node_t view() const
       {
-        std::vector<ui::node_t> children;
+        std::vector<vui::node_t> children;
         if (step == 0)
-          children.push_back(ui::at_t{.x = 30, .y = 0, .children = {ui::mount(first, {.holds = &leaf})}});
-        children.push_back(ui::at_t{.x = 80, .y = 0, .children = {ui::mount(second, {.holds = &leaf})}});
+          children.push_back(vui::at_t{.x = 30, .y = 0, .children = {vui::mount(first, {.holds = &leaf})}});
+        children.push_back(vui::at_t{.x = 80, .y = 0, .children = {vui::mount(second, {.holds = &leaf})}});
         return stage(std::move(children));
       }
-      ui::behaviour_t behave(ui::scope_t &scope)
+      vui::behaviour_t behave(vui::scope_t &scope)
       {
-        auto presses = ui::subscribe<ui::press_event_t>(next);
+        auto presses = vui::subscribe<vui::press_event_t>(next);
         while (co_await presses)
         {
           ++step;
-          ui::invalidate(scope, leaf);
+          vui::invalidate(scope, leaf);
         }
       }
     } root;
@@ -872,25 +871,25 @@ namespace
 struct ticking_t
 {
   mutable int views = 0;
-  mutable ui::scope_t *scope = nullptr;
+  mutable vui::scope_t *scope = nullptr;
   int until = 4;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
     if (scope && views < until)
       scope->invalidate();
-    return ui::box_t{.size = {10 + views, 10}, .color = green};
+    return vui::box_t{.size = {10 + views, 10}, .color = green};
   }
-  ui::behaviour_t behave(ui::scope_t &own)
+  vui::behaviour_t behave(vui::scope_t &own)
   {
     scope = &own;
     own.invalidate();
-    auto presses = ui::subscribe<ui::press_event_t>(never);
+    auto presses = vui::subscribe<vui::press_event_t>(never);
     while (co_await presses)
     {
     }
   }
-  ui::input_source_t never;
+  vui::input_source_t never;
 };
 
 // One whose behaviour asks for its view once more as it ends.
@@ -898,15 +897,15 @@ struct parting_t
 {
   mutable int views = 0;
   int parted = 0;
-  ui::input_source_t never;
-  ui::node_t view() const
+  vui::input_source_t never;
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {10, 10}, .color = green};
+    return vui::box_t{.size = {10, 10}, .color = green};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(never);
+    auto presses = vui::subscribe<vui::press_event_t>(never);
     while (co_await presses)
     {
     }
@@ -921,9 +920,9 @@ TEST_CASE("ui frame: a view that asks to be run again as it runs has its turn in
   struct root_t : stepper_t
   {
     ticking_t ticking;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::mount(ticking)}}});
+      return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::mount(ticking)}}});
     }
   } root;
   frames_t frames;
@@ -948,11 +947,11 @@ TEST_CASE("ui frame: a behaviour that asks for its view as it ends, its componen
   struct root_t : stepper_t
   {
     parting_t parting;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      std::vector<ui::node_t> children;
+      std::vector<vui::node_t> children;
       if (step != 1)
-        children.push_back(ui::at_t{.x = 30, .y = 0, .children = {ui::mount(parting)}});
+        children.push_back(vui::at_t{.x = 30, .y = 0, .children = {vui::mount(parting)}});
       return stage(std::move(children));
     }
   } root;
@@ -979,9 +978,9 @@ TEST_CASE("ui frame: a view that was to run, whose parent gives it other props i
   struct root_t : stepper_t
   {
     leaf_t leaf;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::mount(leaf, {.value = step})}}});
+      return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::mount(leaf, {.value = step})}}});
     }
   } root;
   frames_t frames;
@@ -1011,17 +1010,17 @@ struct wide_t
 {
   int width = 10;
   mutable int views = 0;
-  ui::scope_t *scope = nullptr;
-  ui::input_source_t never;
-  ui::node_t view() const
+  vui::scope_t *scope = nullptr;
+  vui::input_source_t never;
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {width, 10}, .color = blue};
+    return vui::box_t{.size = {width, 10}, .color = blue};
   }
-  ui::behaviour_t behave(ui::scope_t &own)
+  vui::behaviour_t behave(vui::scope_t &own)
   {
     scope = &own;
-    auto presses = ui::subscribe<ui::press_event_t>(never);
+    auto presses = vui::subscribe<vui::press_event_t>(never);
     while (co_await presses)
     {
     }
@@ -1034,7 +1033,7 @@ struct poking_t
   wide_t *other = nullptr;
   mutable int told = 10;
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
     if (other->scope && other->width != told)
@@ -1042,7 +1041,7 @@ struct poking_t
       told = other->width;
       other->scope->invalidate();
     }
-    return ui::box_t{.size = {10, 10}, .color = green};
+    return vui::box_t{.size = {10, 10}, .color = green};
   }
 };
 
@@ -1068,19 +1067,19 @@ TEST_CASE("ui frame: a view asked for while a lazy child is made, of a component
     {
       poking.other = &wide;
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // The lazy child first, so that what it asks for is drawn after it in the same frame.
-      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::mount(poking).lazy({10, 10})}}, ui::at_t{.x = 60, .y = 0, .children = {ui::mount(wide)}}});
+      return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::mount(poking).lazy({10, 10})}}, vui::at_t{.x = 60, .y = 0, .children = {vui::mount(wide)}}});
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto presses = ui::subscribe<ui::press_event_t>(next);
+      auto presses = vui::subscribe<vui::press_event_t>(next);
       while (co_await presses)
       {
         ++step;
         wide.width = 20;
-        ui::invalidate(scope, poking);
+        vui::invalidate(scope, poking);
       }
     }
   } root;
@@ -1113,20 +1112,20 @@ struct keeper_t
   const leaf_t *leaf = nullptr;
   bool holds = false;
   mutable int views = 0;
-  ui::scope_t *scope = nullptr;
-  ui::input_source_t never;
-  ui::node_t view() const
+  vui::scope_t *scope = nullptr;
+  vui::input_source_t never;
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> children;
+    std::vector<vui::node_t> children;
     if (holds)
-      children.push_back(ui::mount(*leaf));
-    return ui::box_t{.size = {300, 200}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = std::move(children)};
+      children.push_back(vui::mount(*leaf));
+    return vui::box_t{.size = {300, 200}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = std::move(children)};
   }
-  ui::behaviour_t behave(ui::scope_t &own)
+  vui::behaviour_t behave(vui::scope_t &own)
   {
     scope = &own;
-    auto presses = ui::subscribe<ui::press_event_t>(never);
+    auto presses = vui::subscribe<vui::press_event_t>(never);
     while (co_await presses)
     {
     }
@@ -1156,32 +1155,32 @@ TEST_CASE("ui frame: a component taken into a window that does not mount it ends
                    int in_two = -1;
                    const auto counting = [](int &count)
                    {
-                     ui::run_config_t config;
-                     config.on_display_list = [&count](const ui::display_list_t &list)
+                     vui::run_config_t config;
+                     config.on_display_list = [&count](const vui::display_list_t &list)
                      {
                        count = 0;
                        for (const auto &run : list.runs)
                        {
-                         for (const auto &prim : ui::run_prims(list, run))
+                         for (const auto &prim : vui::run_prims(list, run))
                            count += prim.fill.g == 1 && prim.fill.r == 0 ? 1 : 0;
                        }
                      };
                      return config;
                    };
-                   auto running_one = ui::run(*one, first, counting(in_one));
-                   auto running_two = ui::run(*two, second, counting(in_two));
+                   auto running_one = vui::run(*one, first, counting(in_one));
+                   auto running_two = vui::run(*two, second, counting(in_two));
                    co_await settle(loop);
                    REQUIRE(first.scope != nullptr);
                    REQUIRE(second.scope != nullptr);
-                   auto &from = ui::detail::scope_runtime(*first.scope);
-                   auto &to = ui::detail::scope_runtime(*second.scope);
+                   auto &from = vui::detail::scope_runtime(*first.scope);
+                   auto &to = vui::detail::scope_runtime(*second.scope);
                    CHECK(leaf.started == 1);
                    CHECK(in_one == 1);
                    CHECK(in_two == 0);
 
                    // Taken, with no view in the second window to mount it: it ends there. The
                    // first window's view did not run and mounts it still, so it starts again there.
-                   REQUIRE(ui::detail::runtime_adopt(to, from, ui::mount(leaf), {}));
+                   REQUIRE(vui::detail::runtime_adopt(to, from, vui::mount(leaf), {}));
                    co_await settle(loop);
                    CHECK(leaf.stopped == 1);
                    CHECK(leaf.started == 2);
@@ -1191,7 +1190,7 @@ TEST_CASE("ui frame: a component taken into a window that does not mount it ends
                    CHECK(in_two == 0);
 
                    // Taken as the views change hands: it goes on as it was, in the second window.
-                   REQUIRE(ui::detail::runtime_adopt(to, from, ui::mount(leaf), {}));
+                   REQUIRE(vui::detail::runtime_adopt(to, from, vui::mount(leaf), {}));
                    first.holds = false;
                    second.holds = true;
                    first.scope->invalidate();
@@ -1227,13 +1226,13 @@ TEST_CASE("ui frame: a view that mounts 20,000 components runs again for less th
       for (int i = 0; i < 20000; ++i)
         leaves.push_back(std::make_unique<leaf_t>());
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      std::vector<ui::node_t> all;
+      std::vector<vui::node_t> all;
       all.reserve(leaves.size());
       for (const auto &leaf : leaves)
-        all.push_back(ui::mount(*leaf));
-      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::column_t{.children = std::move(all)}}}});
+        all.push_back(vui::mount(*leaf));
+      return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::column_t{.children = std::move(all)}}}});
     }
   } root;
   frames_t frames;
@@ -1280,13 +1279,13 @@ struct strip_t
     bool operator==(const props_t &) const = default;
   } props;
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> cells;
+    std::vector<vui::node_t> cells;
     for (int i = 0; i < props.boxes; ++i)
-      cells.push_back(ui::box_t{.size = {3, 3}, .color = {0.5f, float(props.colour) / 8, float(i) / 16, 1}});
-    return ui::row_t{.gap = 1, .children = std::move(cells)};
+      cells.push_back(vui::box_t{.size = {3, 3}, .color = {0.5f, float(props.colour) / 8, float(i) / 16, 1}});
+    return vui::row_t{.gap = 1, .children = std::move(cells)};
   }
 };
 
@@ -1300,9 +1299,9 @@ struct wrapped_t
     bool operator==(const props_t &) const = default;
   } props;
   strip_t inner;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {40, 3}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(inner, {.colour = props.colour}).scaled(0.5f)}};
+    return vui::box_t{.size = {40, 3}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = {vui::mount(inner, {.colour = props.colour}).scaled(0.5f)}};
   }
 };
 
@@ -1331,9 +1330,9 @@ struct strips_t : stepper_t
       wrapped.push_back(std::make_unique<wrapped_t>());
     }
   }
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
+    std::vector<vui::node_t> all;
     const std::size_t shown = std::size_t(count + at(more));
     for (std::size_t i = 0; i < shown; ++i)
     {
@@ -1341,11 +1340,11 @@ struct strips_t : stepper_t
       for (int s = 1; s <= step && s < int(hot.size()); ++s)
         colour = hot[std::size_t(s)] == int(i) ? 1 + int(i) % 7 : colour;
       if (wrap)
-        all.push_back(ui::mount(*wrapped[i], {.colour = colour}));
+        all.push_back(vui::mount(*wrapped[i], {.colour = colour}));
       else
-        all.push_back(ui::mount(*rows[i], {.colour = colour, .boxes = at(boxes), .again = i == 5 && step >= again_from ? 1 : 0}));
+        all.push_back(vui::mount(*rows[i], {.colour = colour, .boxes = at(boxes), .again = i == 5 && step >= again_from ? 1 : 0}));
     }
-    return stage({ui::at_t{.x = 30, .y = -at(up), .children = {ui::column_t{.children = std::move(all)}}}});
+    return stage({vui::at_t{.x = 30, .y = -at(up), .children = {vui::column_t{.children = std::move(all)}}}});
   }
 };
 
@@ -1441,7 +1440,7 @@ TEST_CASE("ui frame: a chunk is kept in pages, and a change sends the page it is
         CHECK(sent >= 8);
         CHECK(sent <= 48);
       },
-      [](ui::run_config_t &config) { config.chunk_page = 32; });
+      [](vui::run_config_t &config) { config.chunk_page = 32; });
   }
 }
 
@@ -1504,7 +1503,7 @@ TEST_CASE("ui frame: what changes out of view is not flattened or sent until it 
           CHECK(sent < all);
           CHECK(not_in(pages_of(frames.back()), first) == 2);
         },
-        [kind](ui::run_config_t &config)
+        [kind](vui::run_config_t &config)
         {
           config.chunk_page = 32;
           if (kind == 1)
@@ -1519,9 +1518,9 @@ namespace
 // A box with a wide shadow, and a holder of its own when chunks are small enough.
 struct shadowed_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {20, 20}, .color = green, .shadow = {.blur = 50, .color = {0, 0, 0, 1}}};
+    return vui::box_t{.size = {20, 20}, .color = green, .shadow = {.blur = 50, .color = {0, 0, 0, 1}}};
   }
 };
 } // namespace
@@ -1531,11 +1530,11 @@ TEST_CASE("ui frame: a shadow that reaches into the window is drawn, however far
   struct root_t : stepper_t
   {
     shadowed_t shadowed;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // 100 units past the right edge: its shadow's tail, three times its blur, is 50 units in.
       // Then 200 past, where nothing of it is.
-      return stage({ui::at_t{.x = at({400.0f, 500.0f}), .y = 80, .children = {ui::mount(shadowed)}}});
+      return stage({vui::at_t{.x = at({400.0f, 500.0f}), .y = 80, .children = {vui::mount(shadowed)}}});
     }
   } root;
   frames_t frames;
@@ -1555,16 +1554,16 @@ TEST_CASE("ui frame: a shadow that reaches into the window is drawn, however far
       co_await press_next(loop, window);
       CHECK(shadows(frames.back()) == 0);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 2; });
 }
 
 TEST_CASE("ui frame: text that begins out of the window is drawn where it is in it")
 {
   struct label_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::text_t{.text = "a line of text some way longer than its beginning", .size = 12};
+      return vui::text_t{.text = "a line of text some way longer than its beginning", .size = 12};
     }
   };
   struct root_t : stepper_t
@@ -1572,11 +1571,11 @@ TEST_CASE("ui frame: text that begins out of the window is drawn where it is in 
     label_t left;
     label_t above;
     label_t gone;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Each a chunk of its own, of glyphs only: one that begins 60 units left of the window,
       // one a few units above it, and one that ends left of it.
-      return stage({ui::at_t{.x = -60, .y = 100, .children = {ui::mount(left)}}, ui::at_t{.x = 100, .y = -6, .children = {ui::mount(above)}}, ui::at_t{.x = -900, .y = 150, .children = {ui::mount(gone)}}});
+      return stage({vui::at_t{.x = -60, .y = 100, .children = {vui::mount(left)}}, vui::at_t{.x = 100, .y = -6, .children = {vui::mount(above)}}, vui::at_t{.x = -900, .y = 150, .children = {vui::mount(gone)}}});
     }
   } root;
   frames_t frames;
@@ -1591,7 +1590,7 @@ TEST_CASE("ui frame: text that begins out of the window is drawn where it is in 
       std::size_t gone = 0;
       for (const auto &prim : frames.back().placed)
       {
-        if (prim.kind != ui::prim_kind_t::coverage)
+        if (prim.kind != vui::prim_kind_t::coverage)
           continue;
         left += prim.y == 100 ? 1 : 0;
         above += prim.y == -6 ? 1 : 0;
@@ -1601,37 +1600,37 @@ TEST_CASE("ui frame: text that begins out of the window is drawn where it is in 
       CHECK(above > 20);
       CHECK(gone == 0);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 2; });
 }
 
 TEST_CASE("ui frame: a line and a filled area that begin out of the window are drawn where they reach into it")
 {
   struct thick_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Along its own top edge and 12 units wide, so 6 to either side of it.
-      return ui::polyline_t{.size = {200, 10}, .points = {{0, 0}, {60, 0}, {130, 0}, {200, 0}}, .width = 12, .color = green};
+      return vui::polyline_t{.size = {200, 10}, .points = {{0, 0}, {60, 0}, {130, 0}, {200, 0}}, .width = 12, .color = green};
     }
   };
   struct filled_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // No line, and what is below it filled: a stretch of 40 units and then one of 80.
-      return ui::polyline_t{.size = {120, 40}, .points = {{0, 10}, {40, 10}, {120, 10}}, .width = 0, .fill = green};
+      return vui::polyline_t{.size = {120, 40}, .points = {{0, 10}, {40, 10}, {120, 10}}, .width = 0, .fill = green};
     }
   };
   struct root_t : stepper_t
   {
     thick_t thick;
     filled_t filled;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Each a chunk of its own. The line runs 4 units above the window, so 2 units of its width
       // are in it; then 60 above, and nothing of it is. Both stretches of the area begin left of
       // the window and the second ends 30 units in; then all of it is 500 to the left.
-      return stage({ui::at_t{.x = 50, .y = at({-4.0f, -60.0f}), .children = {ui::mount(thick)}}, ui::at_t{.x = at({-90.0f, -500.0f}), .y = 100, .children = {ui::mount(filled)}}});
+      return stage({vui::at_t{.x = 50, .y = at({-4.0f, -60.0f}), .children = {vui::mount(thick)}}, vui::at_t{.x = at({-90.0f, -500.0f}), .y = 100, .children = {vui::mount(filled)}}});
     }
   } root;
   frames_t frames;
@@ -1640,36 +1639,36 @@ TEST_CASE("ui frame: a line and a filled area that begin out of the window are d
     [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
     {
       REQUIRE(!frames.empty());
-      const auto count = [](const frame_seen_t &frame, ui::prim_kind_t kind)
+      const auto count = [](const frame_seen_t &frame, vui::prim_kind_t kind)
       {
         std::size_t found = 0;
         for (const auto &prim : frame.placed)
           found += prim.kind == kind ? 1 : 0;
         return found;
       };
-      CHECK(count(frames.back(), ui::prim_kind_t::segment) >= 3);
-      CHECK(count(frames.back(), ui::prim_kind_t::area) == 2);
+      CHECK(count(frames.back(), vui::prim_kind_t::segment) >= 3);
+      CHECK(count(frames.back(), vui::prim_kind_t::area) == 2);
       co_await press_next(loop, window);
-      CHECK(count(frames.back(), ui::prim_kind_t::segment) == 0);
-      CHECK(count(frames.back(), ui::prim_kind_t::area) == 0);
+      CHECK(count(frames.back(), vui::prim_kind_t::segment) == 0);
+      CHECK(count(frames.back(), vui::prim_kind_t::area) == 0);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 2; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 2; });
 }
 
 TEST_CASE("ui frame: what a page draws before a clipping box opens is drawn, though the clipping box is out of the window")
 {
   struct root_t : stepper_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // A green box in the window, and after it a clipping box below the window with rows enough
       // in it that the page the green box is in ends inside the clip. That clip cuts the rows and
       // not what came before them.
-      std::vector<ui::node_t> rows;
+      std::vector<vui::node_t> rows;
       for (int i = 0; i < 40; ++i)
-        rows.push_back(ui::box_t{.size = {50, 4}, .color = blue});
-      return stage({ui::at_t{.x = 100, .y = 50, .children = {ui::box_t{.size = {20, 20}, .color = green}}},
-                    ui::at_t{.x = 100, .y = 400, .children = {ui::box_t{.size = {60, 30}, .color = clear, .clip = true, .children = {ui::column_t{.children = std::move(rows)}}}}}});
+        rows.push_back(vui::box_t{.size = {50, 4}, .color = blue});
+      return stage({vui::at_t{.x = 100, .y = 50, .children = {vui::box_t{.size = {20, 20}, .color = green}}},
+                    vui::at_t{.x = 100, .y = 400, .children = {vui::box_t{.size = {60, 30}, .color = clear, .clip = true, .children = {vui::column_t{.children = std::move(rows)}}}}}});
     }
   } root;
   frames_t frames;
@@ -1689,7 +1688,7 @@ TEST_CASE("ui frame: what a page draws before a clipping box opens is drawn, tho
       CHECK(boxes == 1);
       CHECK(buttons == 1);
     },
-    [](ui::run_config_t &config) { config.chunk_page = 8; });
+    [](vui::run_config_t &config) { config.chunk_page = 8; });
 }
 
 TEST_CASE("ui frame: a chunk cut away by a clipping box is not drawn, though it is inside the window")
@@ -1698,12 +1697,12 @@ TEST_CASE("ui frame: a chunk cut away by a clipping box is not drawn, though it 
   {
     strip_t above;
     strip_t below;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // A clipping box 40 high at y = 50, with one strip at its top and one 60 below that, out of
       // it and well inside the window. The second step brings the lower one up into it.
-      return stage({ui::at_t{.x = 30, .y = 50, .children = {ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true,
-                                                                       .children = {ui::at_t{.y = at({0.0f, -40.0f}), .children = {ui::mount(above)}}, ui::at_t{.y = at({60.0f, 20.0f}), .children = {ui::mount(below, {.colour = 4})}}}}}}});
+      return stage({vui::at_t{.x = 30, .y = 50, .children = {vui::box_t{.size = {60, 40}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true,
+                                                                         .children = {vui::at_t{.y = at({0.0f, -40.0f}), .children = {vui::mount(above)}}, vui::at_t{.y = at({60.0f, 20.0f}), .children = {vui::mount(below, {.colour = 4})}}}}}}});
     }
   } root;
   frames_t frames;
@@ -1725,7 +1724,7 @@ TEST_CASE("ui frame: a chunk cut away by a clipping box is not drawn, though it 
       CHECK(strips(frames.back(), 0) == 0);
       CHECK(strips(frames.back(), 0.5f) == 8);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 4; });
 }
 
 namespace
@@ -1742,14 +1741,14 @@ struct line_t
     bool label = false;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> cells;
+    std::vector<vui::node_t> cells;
     for (int i = 0; i < props.boxes; ++i)
-      cells.push_back(ui::box_t{.size = {5, 3}, .color = {0.25f, float(props.colour % 16) / 16, float(i) / 16, 1}});
+      cells.push_back(vui::box_t{.size = {5, 3}, .color = {0.25f, float(props.colour % 16) / 16, float(i) / 16, 1}});
     if (props.label)
-      cells.push_back(ui::text_t{.text = "row", .size = 8});
-    return ui::row_t{.gap = 1, .children = std::move(cells)};
+      cells.push_back(vui::text_t{.text = "row", .size = 8});
+    return vui::row_t{.gap = 1, .children = std::move(cells)};
   }
 };
 
@@ -1761,17 +1760,17 @@ struct block_t
     int hot = -1;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> rows;
+    std::vector<vui::node_t> rows;
     for (int y = 0; y < 30; ++y)
     {
-      std::vector<ui::node_t> cells;
+      std::vector<vui::node_t> cells;
       for (int x = 0; x < 30; ++x)
-        cells.push_back(ui::box_t{.size = {4, 4}, .color = {0.75f, y * 30 + x == props.hot ? 1.0f : 0.0f, float(x) / 32, 1}});
-      rows.push_back(ui::row_t{.gap = 1, .children = std::move(cells)});
+        cells.push_back(vui::box_t{.size = {4, 4}, .color = {0.75f, y * 30 + x == props.hot ? 1.0f : 0.0f, float(x) / 32, 1}});
+      rows.push_back(vui::row_t{.gap = 1, .children = std::move(cells)});
     }
-    return ui::column_t{.gap = 1, .children = std::move(rows)};
+    return vui::column_t{.gap = 1, .children = std::move(rows)};
   }
 };
 
@@ -1779,9 +1778,9 @@ struct block_t
 struct late_t
 {
   int number = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {40, 16}, .color = {0.1f, 0.9f, float(number % 16) / 16, 1}, .shadow = {.blur = 4, .color = {0, 0, 0, 1}}};
+    return vui::box_t{.size = {40, 16}, .color = {0.1f, 0.9f, float(number % 16) / 16, 1}, .shadow = {.blur = 4, .color = {0, 0, 0, 1}}};
   }
 };
 
@@ -1800,7 +1799,7 @@ struct scene_step_t
 // out of the window, a scaled child, lazy rows, a wide shadow, and text. Drawn `offset` in.
 struct scene_t
 {
-  ui::input_source_t next;
+  vui::input_source_t next;
   int step = 0;
   float offset = 0;
   vui::extent_t window{300, 200};
@@ -1875,38 +1874,38 @@ struct scene_t
     }
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const auto &now = steps[std::min<std::size_t>(std::size_t(step), steps.size() - 1)];
-    std::vector<ui::node_t> column;
+    std::vector<vui::node_t> column;
     for (std::size_t i = 0; i < lines.size(); ++i)
-      column.push_back(ui::mount(*lines[i], given[i]));
-    std::vector<ui::node_t> inside;
+      column.push_back(vui::mount(*lines[i], given[i]));
+    std::vector<vui::node_t> inside;
     for (std::size_t i = 0; i < clipped.size(); ++i)
-      inside.push_back(ui::mount(*clipped[i], {.colour = int(i) + 3, .boxes = 5}));
-    std::vector<ui::node_t> lazy;
+      inside.push_back(vui::mount(*clipped[i], {.colour = int(i) + 3, .boxes = 5}));
+    std::vector<vui::node_t> lazy;
     for (const auto &each : late)
-      lazy.push_back(ui::mount(*each).lazy({40, 20}));
-    std::vector<ui::node_t> all;
-    all.push_back(ui::box_t{.size = {20, 20}, .color = red, .events = next});
-    all.push_back(ui::at_t{.x = 30, .y = -now.scroll, .children = {ui::column_t{.gap = 1, .children = std::move(column)}}});
-    all.push_back(ui::at_t{.x = 100, .y = 30, .children = {ui::box_t{.size = {50, 80}, .color = {0.2f, 0.2f, 0.2f, 1}, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true,
-                                                                   .children = {ui::at_t{.y = -now.clip_scroll, .children = {ui::column_t{.gap = 1, .children = std::move(inside)}}}}}}});
-    all.push_back(ui::at_t{.x = 160, .y = 120 - now.scroll / 2, .children = {ui::mount(block, {.hot = now.hot_block})}});
-    all.push_back(ui::at_t{.x = 100, .y = 150, .children = {ui::mount(scaled, {.colour = 9, .boxes = 9, .label = true}).scaled(2.5f)}});
-    all.push_back(ui::at_t{.x = 250, .y = -now.lazy_scroll, .children = {ui::column_t{.children = std::move(lazy)}}});
-    all.push_back(ui::at_t{.x = 330, .y = 60, .children = {ui::box_t{.size = {10, 10}, .color = blue, .shadow = {.blur = 20, .color = {0, 0, 0, 1}}}}});
-    all.push_back(ui::at_t{.x = -30, .y = 190, .children = {ui::text_t{.text = "a label that begins out of view", .size = 10}}});
-    return ui::box_t{.size = window,
-                     .color = clear,
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .children = {ui::at_t{.x = offset + now.dx, .y = offset + now.dy, .children = std::move(all)}}};
+      lazy.push_back(vui::mount(*each).lazy({40, 20}));
+    std::vector<vui::node_t> all;
+    all.push_back(vui::box_t{.size = {20, 20}, .color = red, .events = next});
+    all.push_back(vui::at_t{.x = 30, .y = -now.scroll, .children = {vui::column_t{.gap = 1, .children = std::move(column)}}});
+    all.push_back(vui::at_t{.x = 100, .y = 30, .children = {vui::box_t{.size = {50, 80}, .color = {0.2f, 0.2f, 0.2f, 1}, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true,
+                                                                     .children = {vui::at_t{.y = -now.clip_scroll, .children = {vui::column_t{.gap = 1, .children = std::move(inside)}}}}}}});
+    all.push_back(vui::at_t{.x = 160, .y = 120 - now.scroll / 2, .children = {vui::mount(block, {.hot = now.hot_block})}});
+    all.push_back(vui::at_t{.x = 100, .y = 150, .children = {vui::mount(scaled, {.colour = 9, .boxes = 9, .label = true}).scaled(2.5f)}});
+    all.push_back(vui::at_t{.x = 250, .y = -now.lazy_scroll, .children = {vui::column_t{.children = std::move(lazy)}}});
+    all.push_back(vui::at_t{.x = 330, .y = 60, .children = {vui::box_t{.size = {10, 10}, .color = blue, .shadow = {.blur = 20, .color = {0, 0, 0, 1}}}}});
+    all.push_back(vui::at_t{.x = -30, .y = 190, .children = {vui::text_t{.text = "a label that begins out of view", .size = 10}}});
+    return vui::box_t{.size = window,
+                      .color = clear,
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .children = {vui::at_t{.x = offset + now.dx, .y = offset + now.dy, .children = std::move(all)}}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(next);
+    auto presses = vui::subscribe<vui::press_event_t>(next);
     while (co_await presses)
     {
       ++step;
@@ -1919,7 +1918,7 @@ struct scene_t
 // run cuts it to; all from `offset` in.
 struct shown_t
 {
-  ui::prim_t prim;
+  vui::prim_t prim;
   float scale = 1;
   std::array<float, 4> clip{};
 };
@@ -1929,21 +1928,21 @@ struct shown_t
 std::array<float, 4> core_of(const shown_t &shown)
 {
   const auto &prim = shown.prim;
-  if (prim.kind == ui::prim_kind_t::shape)
+  if (prim.kind == vui::prim_kind_t::shape)
     return {prim.x, prim.y, prim.x + prim.width * shown.scale, prim.y + prim.height * shown.scale};
-  if (prim.kind == ui::prim_kind_t::coverage)
+  if (prim.kind == vui::prim_kind_t::coverage)
     return {prim.x + prim.radii[2], prim.y + prim.radii[3], prim.x + prim.radii[2] + prim.width, prim.y + prim.radii[3] + prim.height};
   return {0, 0, 0, 0};
 }
 
 // The prims of a frame whose certain part is inside its clip and a window of 300 by 200 at
 // `offset`, by more than a unit: what has to be there however much else is left out.
-std::vector<shown_t> in_window(const ui::display_list_t &list, float offset)
+std::vector<shown_t> in_window(const vui::display_list_t &list, float offset)
 {
   std::vector<shown_t> out;
   for (const auto &run : list.runs)
   {
-    for (auto prim : ui::run_prims(list, run))
+    for (auto prim : vui::run_prims(list, run))
     {
       // The box that fills the window is as large as the window, and draws nothing.
       if (prim.fill.a == 0)
@@ -1989,11 +1988,11 @@ std::vector<std::vector<shown_t>> scene_frames(vui::extent_t size, float offset,
         out.push_back(last);
       }
     },
-    [&](ui::run_config_t &config)
+    [&](vui::run_config_t &config)
     {
       config.chunk_page = page;
       auto keep = config.on_display_list;
-      config.on_display_list = [&last, keep, offset](const ui::display_list_t &list)
+      config.on_display_list = [&last, keep, offset](const vui::display_list_t &list)
       {
         keep(list);
         last = in_window(list, offset);
@@ -2011,7 +2010,7 @@ bool same_shown(const shown_t &a, const shown_t &b)
   if (!(a.prim.fill == b.prim.fill) || a.prim.blur != b.prim.blur)
     return false;
   // Where a glyph is in the atlas depends on what else was drawn first; its offset does not.
-  if (a.prim.kind == ui::prim_kind_t::coverage && (a.prim.radii[2] != b.prim.radii[2] || a.prim.radii[3] != b.prim.radii[3]))
+  if (a.prim.kind == vui::prim_kind_t::coverage && (a.prim.radii[2] != b.prim.radii[2] || a.prim.radii[3] != b.prim.radii[3]))
     return false;
   // What cuts it, where that is inside the window.
   for (std::size_t i = 0; i < 4; ++i)
@@ -2056,9 +2055,9 @@ TEST_CASE("ui frame: a popup is drawn though the page it is mounted in is not")
 {
   struct note_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
+      return vui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
     }
   };
   struct root_t : stepper_t
@@ -2070,18 +2069,18 @@ TEST_CASE("ui frame: a popup is drawn though the page it is mounted in is not")
       for (int i = 0; i < 200; ++i)
         rows.push_back(std::make_unique<strip_t>());
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // 600 units of rows, with a popup mounted after the 150th: 450 down, in a page that is not
       // drawn. The popup is, moved up into the window.
-      std::vector<ui::node_t> all;
+      std::vector<vui::node_t> all;
       for (std::size_t i = 0; i < rows.size(); ++i)
       {
-        all.push_back(ui::mount(*rows[i]));
+        all.push_back(vui::mount(*rows[i]));
         if (i == 150)
-          all.push_back(ui::mount(note).on_top());
+          all.push_back(vui::mount(note).on_top());
       }
-      return stage({ui::at_t{.x = 30, .y = 0, .children = {ui::column_t{.children = std::move(all)}}}});
+      return stage({vui::at_t{.x = 30, .y = 0, .children = {vui::column_t{.children = std::move(all)}}}});
     }
   } root;
   frames_t frames;
@@ -2092,7 +2091,7 @@ TEST_CASE("ui frame: a popup is drawn though the page it is mounted in is not")
       co_await settle(loop);
       REQUIRE(!frames.empty());
       CHECK(frames.back().stats.prims < 200 * 8 / 2);
-      std::vector<ui::prim_t> yellow;
+      std::vector<vui::prim_t> yellow;
       std::size_t below = 0;
       for (const auto &prim : frames.back().placed)
       {
@@ -2106,7 +2105,7 @@ TEST_CASE("ui frame: a popup is drawn though the page it is mounted in is not")
       CHECK(yellow[0].x == 30);
       CHECK(yellow[0].y == 200 - 12);
     },
-    [](ui::run_config_t &config) { config.chunk_page = 32; });
+    [](vui::run_config_t &config) { config.chunk_page = 32; });
 }
 
 TEST_CASE("ui frame: what a clipping box cuts away is passed over a page at a time, though it is inside the window")
@@ -2126,17 +2125,17 @@ TEST_CASE("ui frame: what a clipping box cuts away is passed over a page at a ti
         for (int i = 0; i < 60; ++i)
           rows.push_back(std::make_unique<strip_t>());
       }
-      ui::node_t view() const
+      vui::node_t view() const
       {
-        std::vector<ui::node_t> all;
+        std::vector<vui::node_t> all;
         for (const auto &row : rows)
         {
           if (mounted)
-            all.push_back(ui::mount(*row));
+            all.push_back(vui::mount(*row));
           else
             all.push_back(strip_t{}.view());
         }
-        return stage({ui::at_t{.x = 30, .y = 10, .children = {ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true, .children = {ui::column_t{.children = std::move(all)}}}}}});
+        return stage({vui::at_t{.x = 30, .y = 10, .children = {vui::box_t{.size = {60, 40}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true, .children = {vui::column_t{.children = std::move(all)}}}}}});
       }
     } root;
     root.mounted = mounted;
@@ -2154,7 +2153,7 @@ TEST_CASE("ui frame: what a clipping box cuts away is passed over a page at a ti
         CHECK(strips <= 20 * 8);
         co_return;
       },
-      [](ui::run_config_t &config) { config.chunk_page = 32; });
+      [](vui::run_config_t &config) { config.chunk_page = 32; });
   }
 }
 
@@ -2169,21 +2168,21 @@ TEST_CASE("ui frame: a chunk whose clipping box is out of the window is not draw
       for (int i = 0; i < 10; ++i)
         rows.push_back(std::make_unique<strip_t>());
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      std::vector<ui::node_t> all;
+      std::vector<vui::node_t> all;
       for (const auto &row : rows)
-        all.push_back(ui::mount(*row));
-      return ui::box_t{.size = {60, 40}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = true, .children = {ui::at_t{.x = -300, .children = {ui::column_t{.children = std::move(all)}}}}};
+        all.push_back(vui::mount(*row));
+      return vui::box_t{.size = {60, 40}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = true, .children = {vui::at_t{.x = -300, .children = {vui::column_t{.children = std::move(all)}}}}};
     }
   };
   struct root_t : stepper_t
   {
     scrolled_t scrolled;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // The box is 100 units to the right of the window, so its rows would be in the window.
-      return stage({ui::at_t{.x = 400, .y = 50, .children = {ui::mount(scrolled)}}});
+      return stage({vui::at_t{.x = 400, .y = 50, .children = {vui::mount(scrolled)}}});
     }
   } root;
   frames_t frames;
@@ -2196,7 +2195,7 @@ TEST_CASE("ui frame: a chunk whose clipping box is out of the window is not draw
       CHECK(frames.back().stats.prims == 2);
       co_return;
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 16; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 16; });
 }
 
 TEST_CASE("ui frame: a chunk's pages are cut again when what is in them grows or shrinks")
@@ -2232,7 +2231,7 @@ TEST_CASE("ui frame: a chunk's pages are cut again when what is in them grows or
         CHECK(frames.back().stats.prims <= 70);
         CHECK(pages_of(frames.back()).size() <= 4);
       },
-      [](ui::run_config_t &config) { config.chunk_page = 32; });
+      [](vui::run_config_t &config) { config.chunk_page = 32; });
   }
 }
 
@@ -2242,10 +2241,10 @@ namespace
 struct late_leaf_t
 {
   mutable int views = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {20, 10}, .color = green};
+    return vui::box_t{.size = {20, 10}, .color = green};
   }
 };
 
@@ -2253,9 +2252,9 @@ struct late_leaf_t
 struct late_host_t
 {
   late_leaf_t leaf;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::mount(leaf).lazy({20, 10});
+    return vui::mount(leaf).lazy({20, 10});
   }
 };
 } // namespace
@@ -2271,15 +2270,15 @@ TEST_CASE("ui frame: a lazy child just out of view is kept, in a page that is no
       for (int i = 0; i < 30; ++i)
         rows.push_back(std::make_unique<late_leaf_t>());
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Thirty lazy rows of 20 units, each a page of its own, and a lazy leaf in a component drawn
       // at twice its size, which is a chunk for that. All in view, then 300 units up, then back.
-      std::vector<ui::node_t> all;
+      std::vector<vui::node_t> all;
       for (const auto &row : rows)
-        all.push_back(ui::mount(*row).lazy({40, 20}));
+        all.push_back(vui::mount(*row).lazy({40, 20}));
       const float up = at({0.0f, 300.0f, 0.0f});
-      return stage({ui::at_t{.x = 30, .y = -up, .children = {ui::column_t{.children = std::move(all)}}}, ui::at_t{.x = 150, .y = 150 - up, .children = {ui::mount(host).scaled(2.0f)}}});
+      return stage({vui::at_t{.x = 30, .y = -up, .children = {vui::column_t{.children = std::move(all)}}}, vui::at_t{.x = 150, .y = 150 - up, .children = {vui::mount(host).scaled(2.0f)}}});
     }
   } root;
   frames_t frames;
@@ -2307,34 +2306,34 @@ TEST_CASE("ui frame: a lazy child just out of view is kept, in a page that is no
       CHECK(root.rows[7]->views == 1);
       CHECK(root.host.leaf.views == 1);
     },
-    [](ui::run_config_t &config) { config.chunk_page = 1; });
+    [](vui::run_config_t &config) { config.chunk_page = 1; });
 }
 
 TEST_CASE("ui frame: a popup in a chunk that draws nothing is shown while the chunk's box is at the window")
 {
   struct note_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
+      return vui::box_t{.size = {30, 12}, .color = {1, 1, 0, 1}};
     }
   };
   // A popup and nothing else, drawn at twice its size: a chunk for its scale, with no ink.
   struct host_t
   {
     note_t note;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::mount(note).on_top();
+      return vui::mount(note).on_top();
     }
   };
   struct root_t : stepper_t
   {
     host_t host;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // In the window, then 700 units to the right of it.
-      return stage({ui::at_t{.x = at({100.0f, 1000.0f}), .y = 50, .children = {ui::mount(host).scaled(2.0f)}}});
+      return stage({vui::at_t{.x = at({100.0f, 1000.0f}), .y = 50, .children = {vui::mount(host).scaled(2.0f)}}});
     }
   } root;
   frames_t frames;
@@ -2366,12 +2365,12 @@ struct pictured_t
     bool show = true;
     bool operator==(const props_t &) const = default;
   } props;
-  const ui::native_texture_t *texture = nullptr;
-  ui::node_t view() const
+  const vui::native_texture_t *texture = nullptr;
+  vui::node_t view() const
   {
     if (props.show && texture && *texture)
-      return ui::texture_t{.size = {8, 3}, .texture = *texture};
-    return ui::box_t{.size = {8, 3}, .color = blue};
+      return vui::texture_t{.size = {8, 3}, .texture = *texture};
+    return vui::box_t{.size = {8, 3}, .color = blue};
   }
 };
 } // namespace
@@ -2386,25 +2385,25 @@ TEST_CASE("ui frame: a texture that a page out of view no longer shows is let go
     {
       std::vector<std::unique_ptr<strip_t>> rows;
       pictured_t pictured;
-      ui::native_texture_t texture;
+      vui::native_texture_t texture;
       root_t()
       {
         for (int i = 0; i < 200; ++i)
           rows.push_back(std::make_unique<strip_t>());
         pictured.texture = &texture;
       }
-      ui::node_t view() const
+      vui::node_t view() const
       {
         // 600 units of rows with the texture after the 150th, 453 down. Drawn once with that in
         // view, then from the top, where it is far below the window; then it is not shown.
-        std::vector<ui::node_t> all;
+        std::vector<vui::node_t> all;
         for (std::size_t i = 0; i < rows.size(); ++i)
         {
-          all.push_back(ui::mount(*rows[i]));
+          all.push_back(vui::mount(*rows[i]));
           if (i == 150)
-            all.push_back(ui::mount(pictured, {.show = step < 2}));
+            all.push_back(vui::mount(pictured, {.show = step < 2}));
         }
-        return stage({ui::at_t{.x = 30, .y = -at({400.0f, 0.0f}), .children = {ui::column_t{.children = std::move(all)}}}});
+        return stage({vui::at_t{.x = 30, .y = -at({400.0f, 0.0f}), .children = {vui::column_t{.children = std::move(all)}}}});
       }
     } root;
     auto owner = std::make_shared<int>(1);
@@ -2431,13 +2430,13 @@ TEST_CASE("ui frame: a texture that a page out of view no longer shows is let go
         CHECK(named == 0);
         CHECK(watched.expired());
       },
-      [&, own_chunk](ui::run_config_t &config)
+      [&, own_chunk](vui::run_config_t &config)
       {
         config.chunk_page = 32;
         if (own_chunk)
           config.chunk_threshold = 1;
         auto keep = config.on_display_list;
-        config.on_display_list = [&named, keep](const ui::display_list_t &list)
+        config.on_display_list = [&named, keep](const vui::display_list_t &list)
         {
           keep(list);
           named = list.textures.size();
@@ -2464,18 +2463,18 @@ struct remounting_t
   strip_t raised;
   late_leaf_t made_lazy;
   strip_t grown;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const bool then = props.stage >= 1;
-    return ui::box_t{.size = {60, 150},
-                     .color = clear,
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .children = {ui::at_t{.x = 0, .y = 0, .children = {ui::mount(scaled).scaled(then ? 20.0f : 0.5f)}},
-                                  ui::at_t{.x = 0, .y = 70, .children = {ui::mount(widened).lazy({then ? 500 : 40, 20})}},
-                                  ui::at_t{.x = 0, .y = 100, .children = {then ? ui::mount(raised, {.colour = 4}).scaled(2.0f).on_top() : ui::mount(raised, {.colour = 4}).scaled(2.0f)}},
-                                  ui::at_t{.x = 0, .y = 120, .children = {then ? ui::mount(made_lazy).scaled(2.0f).lazy({250, 5}) : ui::mount(made_lazy).scaled(2.0f)}},
-                                  ui::at_t{.x = 0, .y = 140, .children = {ui::mount(grown, {.colour = 2, .boxes = then ? 120 : 8}).scaled(2.0f)}}}};
+    return vui::box_t{.size = {60, 150},
+                      .color = clear,
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .children = {vui::at_t{.x = 0, .y = 0, .children = {vui::mount(scaled).scaled(then ? 20.0f : 0.5f)}},
+                                   vui::at_t{.x = 0, .y = 70, .children = {vui::mount(widened).lazy({then ? 500 : 40, 20})}},
+                                   vui::at_t{.x = 0, .y = 100, .children = {then ? vui::mount(raised, {.colour = 4}).scaled(2.0f).on_top() : vui::mount(raised, {.colour = 4}).scaled(2.0f)}},
+                                   vui::at_t{.x = 0, .y = 120, .children = {then ? vui::mount(made_lazy).scaled(2.0f).lazy({250, 5}) : vui::mount(made_lazy).scaled(2.0f)}},
+                                   vui::at_t{.x = 0, .y = 140, .children = {vui::mount(grown, {.colour = 2, .boxes = then ? 120 : 8}).scaled(2.0f)}}}};
   }
 };
 } // namespace
@@ -2485,10 +2484,10 @@ TEST_CASE("ui frame: what a mount changes of how a component is drawn is seen to
   struct root_t : stepper_t
   {
     remounting_t host;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // In view, then 400 units to the left of the window, where it is then drawn otherwise.
-      return stage({ui::at_t{.x = at({50.0f, -400.0f, -400.0f}), .y = 10, .children = {ui::mount(host, {.stage = step >= 2 ? 1 : 0})}}});
+      return stage({vui::at_t{.x = at({50.0f, -400.0f, -400.0f}), .y = 10, .children = {vui::mount(host, {.stage = step >= 2 ? 1 : 0})}}});
     }
   } root;
   frames_t frames;
@@ -2539,7 +2538,7 @@ TEST_CASE("ui frame: what a mount changes of how a component is drawn is seen to
       CHECK(root.host.widened.views == 2);
       CHECK(root.host.made_lazy.views == 2);
     },
-    [](ui::run_config_t &config)
+    [](vui::run_config_t &config)
     {
       config.chunk_page = 1;
       config.chunk_threshold = 16;
@@ -2554,26 +2553,26 @@ namespace
 // had, or with `grows` a unit wider.
 struct cell_t
 {
-  ui::input_source_t press;
+  vui::input_source_t press;
   int presses = 0;
   bool grows = false;
   mutable int views = 0;
 
   cell_t() = default;
-  explicit cell_t(ui::focusable_t)
-    : press(ui::focusable)
+  explicit cell_t(vui::focusable_t)
+    : press(vui::focusable)
   {
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {4 + (grows ? presses : 0), 4}, .color = {0, 1, float(presses % 8) / 8, 1}, .events = press};
+    return vui::box_t{.size = {4 + (grows ? presses : 0), 4}, .color = {0, 1, float(presses % 8) / 8, 1}, .events = press};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto heard = ui::subscribe<ui::press_event_t>(press);
+    auto heard = vui::subscribe<vui::press_event_t>(press);
     while (co_await heard)
     {
       ++presses;
@@ -2586,9 +2585,9 @@ struct cell_t
 struct pad_t
 {
   cell_t cell;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {30, 30}, .color = red, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(cell)}};
+    return vui::box_t{.size = {30, 30}, .color = red, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = {vui::mount(cell)}};
   }
 };
 
@@ -2603,7 +2602,7 @@ struct field_t : stepper_t
   cell_t first;
   cell_t second;
   pad_t pad;
-  ui::input_source_t close;
+  vui::input_source_t close;
   int cut = 0;
   bool open = false;
   bool backdrop = false;
@@ -2633,28 +2632,28 @@ struct field_t : stepper_t
     return sum;
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> placed;
+    std::vector<vui::node_t> placed;
     for (int i = 0; i < columns * rows; ++i)
-      placed.push_back(ui::at_t{.x = float(i % columns * 5), .y = float(i / columns * 5), .children = {ui::mount(*cells[std::size_t(i)])}});
-    std::vector<ui::node_t> all;
-    all.push_back(ui::at_t{
+      placed.push_back(vui::at_t{.x = float(i % columns * 5), .y = float(i / columns * 5), .children = {vui::mount(*cells[std::size_t(i)])}});
+    std::vector<vui::node_t> all;
+    all.push_back(vui::at_t{
       .x = 30,
       .y = 0,
-      .children = {ui::box_t{.size = {cut ? cut : columns * 5, rows * 5}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .clip = cut != 0, .children = std::move(placed)}}});
-    all.push_back(ui::at_t{.x = 30, .y = 190, .children = {ui::row_t{.gap = 1, .children = {ui::mount(first), ui::mount(second)}}}});
+      .children = {vui::box_t{.size = {cut ? cut : columns * 5, rows * 5}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .clip = cut != 0, .children = std::move(placed)}}});
+    all.push_back(vui::at_t{.x = 30, .y = 190, .children = {vui::row_t{.gap = 1, .children = {vui::mount(first), vui::mount(second)}}}});
     if (open)
-      all.push_back(ui::at_t{.x = 100, .y = 50, .children = {backdrop ? ui::mount(pad).on_top(close) : ui::mount(pad).on_top()}});
+      all.push_back(vui::at_t{.x = 100, .y = 50, .children = {backdrop ? vui::mount(pad).on_top(close) : vui::mount(pad).on_top()}});
     return stage(std::move(all));
   }
 
   // The stepper's, and a press of the popup's backdrop closes the popup.
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto steps = ui::subscribe<ui::press_event_t>(next);
-    auto closes = ui::subscribe<ui::press_event_t>(close);
-    auto events = ui::merge(scope, steps, closes);
+    auto steps = vui::subscribe<vui::press_event_t>(next);
+    auto closes = vui::subscribe<vui::press_event_t>(close);
+    auto events = vui::merge(scope, steps, closes);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -2670,7 +2669,7 @@ struct field_t : stepper_t
 };
 
 // Whether two frames drew their prims in the same places, whatever their colours.
-bool same_places(const std::vector<ui::prim_t> &a, const std::vector<ui::prim_t> &b)
+bool same_places(const std::vector<vui::prim_t> &a, const std::vector<vui::prim_t> &b)
 {
   if (a.size() != b.size())
     return false;
@@ -2710,7 +2709,7 @@ work_t work_since(const frames_t &frames, std::size_t from)
   return work;
 }
 
-void pages_of_64(ui::run_config_t &config)
+void pages_of_64(vui::run_config_t &config)
 {
   config.chunk_page = 64;
 }
@@ -2770,8 +2769,8 @@ TEST_CASE("ui frame: a frame goes through what changed and what the pointer is o
       CHECK(prims_at(frames.back(), 30, 190, 5, 4) == 1);
       CHECK(prims_at(frames.back(), 35, 190, 4, 4) == 0);
       CHECK(prims_at(frames.back(), 36, 190, 4, 4) == 1);
-      CHECK(root.first.press.bounds() == ui::rect_t{30, 190, 5, 4});
-      CHECK(root.second.press.bounds() == ui::rect_t{36, 190, 4, 4});
+      CHECK(root.first.press.bounds() == vui::rect_t{30, 190, 5, 4});
+      CHECK(root.second.press.bounds() == vui::rect_t{36, 190, 4, 4});
       // And is pressed where it is now.
       click(window, {39, 191});
       co_await settle(loop);
@@ -2843,8 +2842,8 @@ TEST_CASE("ui frame: what a clipping box cuts away takes no press, and a box it 
       click(window, {30.0 + 200 + 3, 101});
       co_await settle(loop);
       CHECK(root.presses() == 1);
-      CHECK(root.cell(40, 20).press.bounds() == ui::rect_t{230, 100, 2, 4});
-      CHECK(root.cell(40, 20).press.laid_out() == ui::rect_t{230, 100, 4, 4});
+      CHECK(root.cell(40, 20).press.bounds() == vui::rect_t{230, 100, 2, 4});
+      CHECK(root.cell(40, 20).press.laid_out() == vui::rect_t{230, 100, 4, 4});
 
       // The half that is left. Its view runs again and its box alone is placed again, which is
       // cut as it was: by a clipping box that opened pages before the one it is in.
@@ -2856,16 +2855,16 @@ TEST_CASE("ui frame: what a clipping box cuts away takes no press, and a box it 
       const auto work = work_since(frames, before);
       CHECK(work.views == 1);
       CHECK(work.boxes == 1);
-      CHECK(root.cell(40, 20).press.bounds() == ui::rect_t{230, 100, 2, 4});
-      CHECK(root.cell(40, 20).press.laid_out() == ui::rect_t{230, 100, 4, 4});
+      CHECK(root.cell(40, 20).press.bounds() == vui::rect_t{230, 100, 2, 4});
+      CHECK(root.cell(40, 20).press.laid_out() == vui::rect_t{230, 100, 4, 4});
 
       // The same of a cell in the page the clipping box opens in.
-      CHECK(root.cell(40, 0).press.bounds() == ui::rect_t{230, 0, 2, 4});
+      CHECK(root.cell(40, 0).press.bounds() == vui::rect_t{230, 0, 2, 4});
       click(window, field_t::on(40, 0));
       co_await settle(loop);
       CHECK(root.cell(40, 0).presses == 1);
-      CHECK(root.cell(40, 0).press.bounds() == ui::rect_t{230, 0, 2, 4});
-      CHECK(root.cell(40, 0).press.laid_out() == ui::rect_t{230, 0, 4, 4});
+      CHECK(root.cell(40, 0).press.bounds() == vui::rect_t{230, 0, 2, 4});
+      CHECK(root.cell(40, 0).press.laid_out() == vui::rect_t{230, 0, 4, 4});
     },
     pages_of_64);
 }
@@ -2923,25 +2922,25 @@ namespace
 // next one stops it again; neither is drawn any differently for it.
 struct toggles_t
 {
-  ui::input_source_t flip;
-  ui::input_source_t target{ui::focusable};
+  vui::input_source_t flip;
+  vui::input_source_t target{vui::focusable};
   bool on = false;
   int hits = 0;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    ui::box_t second{.size = {10, 10}, .color = blue};
+    vui::box_t second{.size = {10, 10}, .color = blue};
     if (on)
       second.events = target;
-    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red, .events = flip}, std::move(second)}};
+    return vui::row_t{.children = {vui::box_t{.size = {10, 10}, .color = red, .events = flip}, std::move(second)}};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto flips = ui::subscribe<ui::press_event_t>(flip);
-    auto presses = ui::subscribe<ui::press_event_t>(target);
-    auto events = ui::merge(scope, flips, presses);
+    auto flips = vui::subscribe<vui::press_event_t>(flip);
+    auto presses = vui::subscribe<vui::press_event_t>(target);
+    auto events = vui::merge(scope, flips, presses);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -2957,9 +2956,9 @@ struct toggles_t
 struct holds_toggles_t
 {
   toggles_t toggles;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::mount(toggles);
+    return vui::mount(toggles);
   }
 };
 
@@ -2970,17 +2969,17 @@ struct plain_field_t : stepper_t
 {
   mutable int hits = 0;
   holds_toggles_t held;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
+    std::vector<vui::node_t> all;
     for (int i = 0; i < 600; ++i)
     {
-      ui::box_t box{.size = {6, 6}, .color = {0, 0.5f, float(i % 30) / 30, 1}};
+      vui::box_t box{.size = {6, 6}, .color = {0, 0.5f, float(i % 30) / 30, 1}};
       if (i == 310 && step == 1)
         box.on_press = [count = &hits] { ++*count; };
-      all.push_back(ui::at_t{.x = float(30 + i % 30 * 8), .y = float(i / 30 * 8), .children = {std::move(box)}});
+      all.push_back(vui::at_t{.x = float(30 + i % 30 * 8), .y = float(i / 30 * 8), .children = {std::move(box)}});
       if (i == 300)
-        all.push_back(ui::at_t{.x = 270, .y = 170, .children = {ui::mount(held)}});
+        all.push_back(vui::at_t{.x = 270, .y = 170, .children = {vui::mount(held)}});
     }
     return stage(std::move(all));
   }
@@ -3051,7 +3050,7 @@ TEST_CASE("ui frame: a component that comes to take presses, drawn as it was, is
       click(window, target);
       co_await settle(loop);
       CHECK(toggles.hits == 1);
-      CHECK(toggles.target.bounds() == ui::rect_t{280, 170, 10, 10});
+      CHECK(toggles.target.bounds() == vui::rect_t{280, 170, 10, 10});
       CHECK(toggles.target.focused());
 
       // The component is where it was and shows the input source no more: nothing does, and a key
@@ -3102,24 +3101,24 @@ struct shelf_t
   shelf_t()
   {
     for (int i = 0; i < 30; ++i)
-      cells.push_back(std::make_unique<cell_t>(ui::focusable));
+      cells.push_back(std::make_unique<cell_t>(vui::focusable));
   }
   // Whether every cell's box is where a shelf at that place has it.
   [[nodiscard]] bool is_at(int x, int y) const
   {
     for (std::size_t i = 0; i < cells.size(); ++i)
     {
-      if (cells[i]->press.bounds() != ui::rect_t{x + int(i) * 5, y, 4, 4})
+      if (cells[i]->press.bounds() != vui::rect_t{x + int(i) * 5, y, 4, 4})
         return false;
     }
     return true;
   }
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
+    std::vector<vui::node_t> all;
     for (const auto &each : cells)
-      all.push_back(ui::mount(*each));
-    return ui::row_t{.gap = 1, .children = std::move(all)};
+      all.push_back(vui::mount(*each));
+    return vui::row_t{.gap = 1, .children = std::move(all)};
   }
 };
 
@@ -3129,9 +3128,9 @@ struct shelves_t : stepper_t
 {
   shelf_t moved;
   shelf_t still;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = at({40.0f, 80.0f, -400.0f, 120.0f}), .y = 40, .children = {ui::mount(moved)}}, ui::at_t{.x = 40, .y = 80, .children = {ui::mount(still)}}});
+    return stage({vui::at_t{.x = at({40.0f, 80.0f, -400.0f, 120.0f}), .y = 40, .children = {vui::mount(moved)}}, vui::at_t{.x = 40, .y = 80, .children = {vui::mount(still)}}});
   }
 };
 } // namespace
@@ -3210,15 +3209,15 @@ namespace
 // A cell that takes a format from a drag another program brings.
 struct taker_t
 {
-  ui::input_source_t zone;
-  ui::node_t view() const
+  vui::input_source_t zone;
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {4, 4}, .color = green, .events = zone};
+    return vui::box_t{.size = {4, 4}, .color = green, .events = zone};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     zone.take_formats({"application/x-taken"});
-    auto drops = ui::subscribe<ui::drop_event_t>(zone);
+    auto drops = vui::subscribe<vui::drop_event_t>(zone);
     while (co_await drops)
     {
     }
@@ -3230,12 +3229,12 @@ struct taken_t : stepper_t
 {
   shelf_t shelf;
   std::unique_ptr<taker_t> taker = std::make_unique<taker_t>();
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
-    all.push_back(ui::at_t{.x = 40, .y = 80, .children = {ui::mount(shelf)}});
+    std::vector<vui::node_t> all;
+    all.push_back(vui::at_t{.x = 40, .y = 80, .children = {vui::mount(shelf)}});
     if (step == 0)
-      all.push_back(ui::at_t{.x = 40, .y = 120, .children = {ui::mount(*taker)}});
+      all.push_back(vui::at_t{.x = 40, .y = 120, .children = {vui::mount(*taker)}});
     return stage(std::move(all));
   }
 };
@@ -3305,21 +3304,21 @@ struct shows_t
 {
   struct props_t
   {
-    const ui::input_source_t *shared = nullptr;
+    const vui::input_source_t *shared = nullptr;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::input_source_t poke;
+  vui::input_source_t poke;
   int pokes = 0;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red, .events = *props.shared}, ui::box_t{.size = {10, 10}, .color = blue, .events = poke}}};
+    return vui::row_t{.children = {vui::box_t{.size = {10, 10}, .color = red, .events = *props.shared}, vui::box_t{.size = {10, 10}, .color = blue, .events = poke}}};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto heard = ui::subscribe<ui::press_event_t>(poke);
+    auto heard = vui::subscribe<vui::press_event_t>(poke);
     while (co_await heard)
     {
       ++pokes;
@@ -3334,17 +3333,17 @@ struct wraps_t
 {
   struct props_t
   {
-    const ui::input_source_t *shared = nullptr;
+    const vui::input_source_t *shared = nullptr;
     // What it mounts is a popup, on a box of this one's own.
     bool popup = false;
     bool operator==(const props_t &) const = default;
   } props;
   shows_t shows;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     if (props.popup)
-      return ui::box_t{.size = {20, 10}, .color = green, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(shows, {.shared = props.shared}).on_top()}};
-    return ui::mount(shows, {.shared = props.shared});
+      return vui::box_t{.size = {20, 10}, .color = green, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = {vui::mount(shows, {.shared = props.shared}).on_top()}};
+    return vui::mount(shows, {.shared = props.shared});
   }
 };
 
@@ -3352,17 +3351,17 @@ struct wraps_t
 // of the window at the fourth.
 struct twice_t : stepper_t
 {
-  ui::input_source_t shared;
+  vui::input_source_t shared;
   wraps_t one;
   shows_t other;
   // Both are popups.
   bool popups = false;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> all;
+    std::vector<vui::node_t> all;
     if (step != 2)
-      all.push_back(ui::at_t{.x = step == 4 ? -400.0f : 40.0f, .y = 40, .children = {ui::mount(one, {.shared = &shared, .popup = popups})}});
-    all.push_back(ui::at_t{.x = 100, .y = 40, .children = {popups ? ui::mount(other, {.shared = &shared}).on_top() : ui::mount(other, {.shared = &shared})}});
+      all.push_back(vui::at_t{.x = step == 4 ? -400.0f : 40.0f, .y = 40, .children = {vui::mount(one, {.shared = &shared, .popup = popups})}});
+    all.push_back(vui::at_t{.x = 100, .y = 40, .children = {popups ? vui::mount(other, {.shared = &shared}).on_top() : vui::mount(other, {.shared = &shared})}});
     return stage(std::move(all));
   }
 };
@@ -3375,47 +3374,47 @@ TEST_CASE("ui frame: an input source that two components show has the box of the
   drive(root, frames,
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
           // The second of them alone is placed again: the box is the first one's still.
           click(window, {115, 45});
           co_await settle(loop);
           CHECK(root.other.pokes == 1);
           CHECK(root.other.views == 2);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
           // And the first alone.
           click(window, {55, 45});
           co_await settle(loop);
           CHECK(root.one.shows.pokes == 1);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
           // The same with a frame in which the root's view ran and neither of theirs.
           co_await press_next(loop, window);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
 
           // The first is gone: the second one's box.
           co_await press_next(loop, window);
           CHECK(root.step == 2);
-          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{100, 40, 10, 10});
           click(window, {115, 45});
           co_await settle(loop);
           CHECK(root.other.pokes == 2);
-          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{100, 40, 10, 10});
 
           // And back: the first one's again.
           co_await press_next(loop, window);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
           click(window, {115, 45});
           co_await settle(loop);
           CHECK(root.other.pokes == 3);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
 
           // Out of the window the first shows nothing: the second one's box.
           co_await press_next(loop, window);
           CHECK(root.step == 4);
-          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{100, 40, 10, 10});
           // And back where it was, with nothing of it changed, it is the first again.
           co_await press_next(loop, window);
           CHECK(root.step == 5);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
         });
 }
 
@@ -3428,17 +3427,17 @@ TEST_CASE("ui frame: of two popups that show one input source the first has its 
   drive(root, frames,
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
           // What mounts the first has a chunk of its own, which is out of the window: the popup
           // is not shown, where a popup of a chunk that is in the window would be moved into it.
           co_await press_next(loop, window);
           CHECK(root.step == 4);
-          CHECK(root.shared.bounds() == ui::rect_t{100, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{100, 40, 10, 10});
           co_await press_next(loop, window);
           CHECK(root.step == 5);
-          CHECK(root.shared.bounds() == ui::rect_t{40, 40, 10, 10});
+          CHECK(root.shared.bounds() == vui::rect_t{40, 40, 10, 10});
         },
-        [](ui::run_config_t &config) { config.chunk_threshold = 1; });
+        [](vui::run_config_t &config) { config.chunk_threshold = 1; });
 }
 
 namespace
@@ -3450,15 +3449,15 @@ struct lazily_t : stepper_t
   {
     cell_t cell;
     mutable int views = 0;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       ++views;
-      return ui::box_t{.size = {20, 10}, .color = blue, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = {ui::mount(cell)}};
+      return vui::box_t{.size = {20, 10}, .color = blue, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = {vui::mount(cell)}};
     }
   } held;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = at({50.0f, 5000.0f, 90.0f}), .y = 60, .children = {ui::mount(held).lazy({20, 10})}}});
+    return stage({vui::at_t{.x = at({50.0f, 5000.0f, 90.0f}), .y = 60, .children = {vui::mount(held).lazy({20, 10})}}});
   }
 };
 } // namespace
@@ -3471,7 +3470,7 @@ TEST_CASE("ui frame: an input source in a lazy child has its box from the frame 
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
           CHECK(root.held.views == 1);
-          CHECK(root.held.cell.press.bounds() == ui::rect_t{50, 60, 4, 4});
+          CHECK(root.held.cell.press.bounds() == vui::rect_t{50, 60, 4, 4});
           click(window, {51, 61});
           co_await settle(loop);
           CHECK(root.held.cell.presses == 1);
@@ -3492,7 +3491,7 @@ TEST_CASE("ui frame: an input source in a lazy child has its box from the frame 
           co_await press_next(loop, window);
           co_await settle(loop);
           CHECK(root.held.views == 2);
-          CHECK(root.held.cell.press.bounds() == ui::rect_t{90, 60, 4, 4});
+          CHECK(root.held.cell.press.bounds() == vui::rect_t{90, 60, 4, 4});
           click(window, {51, 61});
           co_await settle(loop);
           CHECK(root.held.cell.presses == 1);
@@ -3511,10 +3510,10 @@ namespace
 struct still_scene_t : stepper_t
 {
   six_t six;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = 40, .y = 0, .children = {ui::box_t{.size = {at({10, 10, 30}), 10}, .color = blue}}},
-                  ui::at_t{.x = at({60.0f, 60.0f, 60.0f, 60.0f, 100.0f}), .y = 40, .children = {ui::mount(six)}}});
+    return stage({vui::at_t{.x = 40, .y = 0, .children = {vui::box_t{.size = {at({10, 10, 30}), 10}, .color = blue}}},
+                  vui::at_t{.x = at({60.0f, 60.0f, 60.0f, 60.0f, 100.0f}), .y = 40, .children = {vui::mount(six)}}});
   }
 };
 
@@ -3635,7 +3634,7 @@ TEST_CASE("ui frame: a frame that shows what the last one drawn shows is not dra
         CHECK(renders == 6);
         CHECK(presented(frames, before) == 1);
       },
-      [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+      [](vui::run_config_t &config) { config.chunk_threshold = 4; });
   }
 }
 
@@ -3646,20 +3645,20 @@ namespace
 struct through_t : stepper_t
 {
   six_t six;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = 50,
-                           .y = 40,
-                           .children = {ui::box_t{.size = {120, 30},
-                                                  .align_x = ui::align_t::start,
-                                                  .align_y = ui::align_t::start,
-                                                  .clip = step >= 2,
-                                                  .children = {ui::at_t{.x = -20, .y = 0, .children = {ui::mount(six).scaled(at({1.0f, 1.0f, 1.0f, 1.0f, 1.5f}))}}}}}}});
+    return stage({vui::at_t{.x = 50,
+                            .y = 40,
+                            .children = {vui::box_t{.size = {120, 30},
+                                                    .align_x = vui::align_t::start,
+                                                    .align_y = vui::align_t::start,
+                                                    .clip = step >= 2,
+                                                    .children = {vui::at_t{.x = -20, .y = 0, .children = {vui::mount(six).scaled(at({1.0f, 1.0f, 1.0f, 1.0f, 1.5f}))}}}}}}});
   }
 };
 
 // The run of the six: the one of six prims.
-const ui::run_t *six_run(const frame_seen_t &frame)
+const vui::run_t *six_run(const frame_seen_t &frame)
 {
   for (const auto &run : frame.runs)
   {
@@ -3719,7 +3718,7 @@ TEST_CASE("ui frame: a frame the renderer had nothing to draw into is not taken 
         CHECK(renders == 2);
         CHECK(presented(frames, before) == 0);
       },
-      [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+      [](vui::run_config_t &config) { config.chunk_threshold = 4; });
   }
 }
 
@@ -3748,7 +3747,7 @@ TEST_CASE("ui frame: the same prims at the same place are another picture when t
       CHECK(same_drawn(frames.back(), first));
       CHECK(cut->x == was->x);
       CHECK(was->x == 30);
-      CHECK(was->clip[0] == -ui::run_t::clip_none);
+      CHECK(was->clip[0] == -vui::run_t::clip_none);
       CHECK(cut->clip[0] == 50);
       CHECK(renders == 2);
       CHECK(presented(frames, before) == 1);
@@ -3770,7 +3769,7 @@ TEST_CASE("ui frame: the same prims at the same place are another picture when t
       CHECK(renders == 3);
       CHECK(presented(frames, before) == 1);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 4; });
 }
 
 TEST_CASE("ui frame: the boxes it had drawn in a window of another size are drawn again")
@@ -3778,9 +3777,9 @@ TEST_CASE("ui frame: the boxes it had drawn in a window of another size are draw
   // Nothing that is as large as the window: the button, and a box.
   struct root_t : stepper_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::at_t{.children = {button(), ui::at_t{.x = 40, .y = 40, .children = {ui::box_t{.size = {10, 10}, .color = blue}}}}};
+      return vui::at_t{.children = {button(), vui::at_t{.x = 40, .y = 40, .children = {vui::box_t{.size = {10, 10}, .color = blue}}}}};
     }
   } root;
   counting_t counting;
@@ -3811,15 +3810,15 @@ TEST_CASE("ui frame: a frame that shows a texture of the program's is drawn when
   struct root_t : stepper_t
   {
     pictured_t pictured;
-    ui::native_texture_t texture;
+    vui::native_texture_t texture;
     root_t()
     {
       pictured.texture = &texture;
     }
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Shown for two steps, then a box in its place.
-      return stage({ui::at_t{.x = 40, .y = 40, .children = {ui::mount(pictured, {.show = step < 2})}}});
+      return stage({vui::at_t{.x = 40, .y = 40, .children = {vui::mount(pictured, {.show = step < 2})}}});
     }
   } root;
   // No renderer reads it: the list names it all the same.
@@ -3857,7 +3856,7 @@ namespace
 // An image whose pixels the test changes where they are, and a line of text far below the window.
 struct uploads_t : stepper_t
 {
-  std::shared_ptr<ui::image_data_t> pixels = std::make_shared<ui::image_data_t>();
+  std::shared_ptr<vui::image_data_t> pixels = std::make_shared<vui::image_data_t>();
   struct words_t
   {
     struct props_t
@@ -3865,10 +3864,10 @@ struct uploads_t : stepper_t
       int step = 0;
       bool operator==(const props_t &) const = default;
     } props;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // Glyphs no frame before has had, at the third step.
-      return ui::text_t{.text = props.step < 3 ? "abc" : "defg", .size = 12};
+      return vui::text_t{.text = props.step < 3 ? "abc" : "defg", .size = 12};
     }
   } words;
   uploads_t()
@@ -3877,9 +3876,9 @@ struct uploads_t : stepper_t
     pixels->height = 4;
     pixels->rgba.assign(4 * 4 * 4, 255);
   }
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return stage({ui::at_t{.x = 40, .y = 40, .children = {ui::image_t{.size = {8, 8}, .data = pixels}}}, ui::at_t{.x = 40, .y = 900, .children = {ui::mount(words, {.step = step})}}});
+    return stage({vui::at_t{.x = 40, .y = 40, .children = {vui::image_t{.size = {8, 8}, .data = pixels}}}, vui::at_t{.x = 40, .y = 900, .children = {vui::mount(words, {.step = step})}}});
   }
 };
 } // namespace
@@ -3940,7 +3939,7 @@ TEST_CASE("ui frame: what is new in an atlas is given to the renderer by the fra
       CHECK(told == 1);
       CHECK(renders == drawn + 1);
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 1; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 1; });
 }
 
 TEST_CASE("ui frame: a renderer that takes over is given the frame, though it shows what the one before it had drawn")
@@ -3973,7 +3972,7 @@ TEST_CASE("ui frame: a renderer that takes over is given the frame, though it sh
       CHECK(presented(frames, before) == 1);
       CHECK(same_drawn(frames.back(), frames[before - 1]));
     },
-    [](ui::run_config_t &config) { config.chunk_threshold = 4; });
+    [](vui::run_config_t &config) { config.chunk_threshold = 4; });
 }
 
 namespace
@@ -3990,16 +3989,16 @@ struct lazy_shows_t : stepper_t
       bool operator==(const props_t &) const = default;
     } props;
     mutable int views = 0;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       ++views;
-      return ui::box_t{.size = {40, 10}, .color = props.green ? green : blue};
+      return vui::box_t{.size = {40, 10}, .color = props.green ? green : blue};
     }
   } held;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     // Blue for two steps, then green.
-    return stage({ui::at_t{.x = 50, .y = 60, .children = {ui::mount(held, {.green = step >= 2}).lazy({40, 10})}}});
+    return stage({vui::at_t{.x = 50, .y = 60, .children = {vui::mount(held, {.green = step >= 2}).lazy({40, 10})}}});
   }
 };
 } // namespace

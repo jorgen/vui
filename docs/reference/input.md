@@ -3,7 +3,7 @@
 How a component hears from the user: input sources, the events they send, and the ways to wait for
 them.
 
-`#include <vui/ui/ui.h>`, namespace `vui::ui`
+`#include <vui/ui/ui.h>`, namespace `vui`
 
 ## `input_source_t`
 
@@ -31,22 +31,22 @@ void take_formats(std::vector<std::string> names);
 
 Something the user can act on. An input source is a member of a component, and a
 [box](nodes.md#box_t) names it in its `events` field. Input on the box then arrives at the
-input source, and a behaviour reads it with [`ui::subscribe`](#uisubscribe).
+input source, and a behaviour reads it with [`vui::subscribe`](#vuisubscribe).
 
 ```cpp
 struct toggle_t
 {
   bool on = false;
-  ui::input_source_t button;
+  vui::input_source_t button;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {48, 28}, .color = on ? green : (button.hovered() ? light : grey), .radius = 14, .events = button};
+    return vui::box_t{.size = {48, 28}, .color = on ? green : (button.hovered() ? light : grey), .radius = 14, .events = button};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(button);
+    auto presses = vui::subscribe<vui::press_event_t>(button);
     while (co_await presses)
       on = !on;
   }
@@ -87,13 +87,13 @@ A plain input source takes no focus. Construct one with a tag to make it take th
 
 | Declaration | Behaviour |
 | --- | --- |
-| `ui::input_source_t button{ui::focusable};` | Takes focus by a press or by Tab. Space presses it. It is sent every key as a `key_event_t`. |
-| `ui::input_source_t field{ui::text_input};` | Also sent keys and typed text together, as [`typing_event_t`](#typing_event_t). Space is text. |
-| `ui::input_source_t terminal{ui::raw_input};` | A text input that keeps Tab too, so the keyboard cannot move focus off it. |
+| `vui::input_source_t button{vui::focusable};` | Takes focus by a press or by Tab. Space presses it. It is sent every key as a `key_event_t`. |
+| `vui::input_source_t field{vui::text_input};` | Also sent keys and typed text together, as [`typing_event_t`](#typing_event_t). Space is text. |
+| `vui::input_source_t terminal{vui::raw_input};` | A text input that keeps Tab too, so the keyboard cannot move focus off it. |
 
 Tab and Shift+Tab move through the focusable boxes in the order they are drawn.
 
-### `ui::request_focus`
+### `vui::request_focus`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -105,7 +105,7 @@ input source has been drawn, so it works for a field that has only just appeared
 
 ## Waiting for events
 
-### `ui::subscribe`
+### `vui::subscribe`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -121,7 +121,7 @@ Awaiting it yields `std::optional<E>`: the next event, or `std::nullopt` once th
 unmounted.
 
 ```cpp
-auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
 while (auto press = co_await presses)
   count += press->source == &inc ? 1 : -1;
 ```
@@ -132,7 +132,7 @@ over several input sources tells them apart.
 A subscription queues what arrives while nobody waits, so no event is lost while the behaviour
 is busy. One coroutine at a time should await it.
 
-### `ui::merge`
+### `vui::merge`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -145,10 +145,10 @@ optional `std::variant` whose index is the position of the subscription in the c
 
 <!-- from: examples/ui_feed.cpp -->
 ```cpp
-auto presses = ui::subscribe<ui::press_event_t>(clear);
-auto clock = ui::every(scope, 1s);
-auto lines = ui::lines(scope, *reader);
-auto events = ui::merge(scope, presses, clock, lines);
+auto presses = vui::subscribe<vui::press_event_t>(clear);
+auto clock = vui::every(scope, 1s);
+auto lines = vui::lines(scope, *reader);
+auto events = vui::merge(scope, presses, clock, lines);
 while (auto event = co_await events)
 {
   if (event->index() == 0)
@@ -160,7 +160,7 @@ while (auto event = co_await events)
 The subscriptions must outlive the merge. When several have events waiting, the merge takes
 them in turn, so none starves.
 
-### `ui::every`
+### `vui::every`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -176,14 +176,14 @@ A timer as a subscription: one tick each `period` for as long as the scope lives
 many periods have passed.
 
 ```cpp
-auto ticks = ui::every(scope, std::chrono::milliseconds(500));
+auto ticks = vui::every(scope, std::chrono::milliseconds(500));
 while (co_await ticks)
   caret_shown = !caret_shown;
 ```
 
 For a single wait, `co_await vio::sleep(scope.loop(), 400ms, scope.token())` does the job.
 
-### `ui::lines`
+### `vui::lines`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -304,9 +304,9 @@ A focused input source is sent every key, as the window layer's
 [`key_event_t`](events.md#key_event_t):
 
 ```cpp
-ui::input_source_t list{ui::focusable};
+vui::input_source_t list{vui::focusable};
 
-auto keys = ui::subscribe<vui::key_event_t>(list);
+auto keys = vui::subscribe<vui::key_event_t>(list);
 while (auto key = co_await keys)
 {
   if (key->pressed && key->key == vui::key_t::down)
@@ -325,7 +325,7 @@ struct typing_event_t
 ```
 
 What a text input reads: keys and typed text in one queue, in the order they came. Sent to a
-focused input source made with `ui::text_input` or `ui::raw_input`.
+focused input source made with `vui::text_input` or `vui::raw_input`.
 
 ### `navigate_event_t`
 
@@ -357,7 +357,7 @@ struct mouse_event_t
 {
   const input_source_t *source = nullptr;
   mouse_phase_t phase = mouse_phase_t::press;
-  button_t button = button_t::left;
+  pointer_button_t button = pointer_button_t::left;
   point_t position;
   modifier_t modifiers = modifier_t::none;
   std::uint8_t held = 0;
@@ -365,7 +365,8 @@ struct mouse_event_t
 ```
 
 Every mouse button, raw: what a terminal passes to the program running in it. `held` is the
-buttons down after the event, one bit per `button_t`. These come as well as presses, drags and
+buttons down after the event, one bit per
+[`pointer_button_t`](events.md#pointer_button_event_t). These come as well as presses, drags and
 context events, not in their place.
 
 ### `bounds_event_t`

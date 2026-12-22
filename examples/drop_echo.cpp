@@ -180,7 +180,7 @@ vio::task_t<void> presses(vui::window_t &window, const options_t &options, const
   auto events = window.subscribe<vui::pointer_button_event_t>();
   while (auto event = co_await events)
   {
-    if (!event->pressed || event->button != vui::button_t::left || options.drag.empty())
+    if (!event->pressed || event->button != vui::pointer_button_t::left || options.drag.empty())
       continue;
     vui::drag_data_t data;
     if (options.drag == "file")

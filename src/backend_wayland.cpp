@@ -1136,7 +1136,7 @@ private:
     destroy_toplevel_drag(out.toplevel_drag);
     wl_data_source_destroy(out.source);
     out.origin->window.on_input(drag_end_event_t{action});
-    out.origin->window.on_input(pointer_button_event_t{button_t::left, false, _pointer_position, _modifiers});
+    out.origin->window.on_input(pointer_button_event_t{pointer_button_t::left, false, _pointer_position, _modifiers});
   }
 
   static void on_global(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t version)
@@ -1332,17 +1332,17 @@ private:
     }
     if (!self->_pointer_window)
       return;
-    button_t button = button_t::other;
+    pointer_button_t button = pointer_button_t::other;
     if (code == BTN_LEFT)
-      button = button_t::left;
+      button = pointer_button_t::left;
     else if (code == BTN_RIGHT)
-      button = button_t::right;
+      button = pointer_button_t::right;
     else if (code == BTN_MIDDLE)
-      button = button_t::middle;
+      button = pointer_button_t::middle;
     else if (code == BTN_SIDE)
-      button = button_t::back;
+      button = pointer_button_t::back;
     else if (code == BTN_EXTRA)
-      button = button_t::forward;
+      button = pointer_button_t::forward;
     self->_pointer_window->window.on_input(pointer_button_event_t{button, pressed, self->_pointer_position, self->_modifiers});
   }
   static void on_pointer_axis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)

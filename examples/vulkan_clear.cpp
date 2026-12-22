@@ -74,7 +74,7 @@ struct device_t
 
   bool create(vui::display_t &display, vui::window_t &window)
   {
-    auto extensions = vui::vulkan::required_instance_extensions(display);
+    auto extensions = vui::vulkan_required_instance_extensions(display);
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     application.pApplicationName = "vulkan clear";
     application.apiVersion = VK_API_VERSION_1_1;
@@ -89,7 +89,7 @@ struct device_t
     if (vkCreateInstance(&instance_info, nullptr, &instance) != VK_SUCCESS)
       return false;
 
-    auto made = vui::vulkan::create_surface(window, instance, reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(&vkGetInstanceProcAddr));
+    auto made = vui::vulkan_create_surface(window, instance, reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(&vkGetInstanceProcAddr));
     if (!made)
     {
       std::println(stderr, "surface: {}", made.error().msg);
@@ -120,7 +120,7 @@ struct device_t
     }
     if (!physical)
       return false;
-    if (auto uuid = vui::vulkan::device_uuid(instance, physical, reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(&vkGetInstanceProcAddr)))
+    if (auto uuid = vui::vulkan_device_uuid(instance, physical, reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(&vkGetInstanceProcAddr)))
       std::println("device uuid starts {:02x}{:02x}{:02x}{:02x}, the value cuDeviceGetUuid reports for the same GPU", (*uuid)[0], (*uuid)[1], (*uuid)[2], (*uuid)[3]);
 
     const float priority = 1.0f;

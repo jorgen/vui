@@ -54,7 +54,6 @@ Copyright (c) 2026 Jørgen Lind
 #include <vui/ui/ui.h>
 #include <vui/vui.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
@@ -119,11 +118,11 @@ struct cell_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::input_source_t press;
-  ui::node_t view() const
+  vui::input_source_t press;
+  vui::node_t view() const
   {
     const float warm = float(props.value % 7) / 7.0f;
-    ui::box_t box{.size = {cell_width, shown->cell_height}, .color = props.value ? ui::color_t{1, warm, 0.2f, 1} : ui::color_t{0.2f, 0.5f, 0.6f, 1}};
+    vui::box_t box{.size = {cell_width, shown->cell_height}, .color = props.value ? vui::color_t{1, warm, 0.2f, 1} : vui::color_t{0.2f, 0.5f, 0.6f, 1}};
     if (shown->with_input)
       box.events = press;
     return box;
@@ -137,12 +136,12 @@ struct beside_t
 {
   change_t when = change_t::beside;
   int value = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const float grey = 0.3f + 0.7f * float(value % 251) / 250.0f;
-    return ui::box_t{.size = {8, when == change_t::beside ? 8 : shown->cell_height}, .color = {grey, grey, grey, 1}};
+    return vui::box_t{.size = {8, when == change_t::beside ? 8 : shown->cell_height}, .color = {grey, grey, grey, 1}};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     while (shown->change == when && co_await vio::sleep(scope.loop(), 3ms, scope.token()))
       ++value;
@@ -166,15 +165,15 @@ struct row_t
   props_t props;
   std::vector<cell_t> cells;
   beside_t own{change_t::in_row};
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> nodes;
+    std::vector<vui::node_t> nodes;
     nodes.reserve(cells.size() + 1);
     for (std::size_t i = 0; i < cells.size(); ++i)
-      nodes.push_back(ui::mount(cells[i], cell_t::props_t{int(i) == props.hot ? props.value : 0}));
+      nodes.push_back(vui::mount(cells[i], cell_t::props_t{int(i) == props.hot ? props.value : 0}));
     if (this == with_box)
-      nodes.push_back(ui::mount(own));
-    return ui::row_t{.children = std::move(nodes)};
+      nodes.push_back(vui::mount(own));
+    return vui::row_t{.children = std::move(nodes)};
   }
 };
 
@@ -189,23 +188,23 @@ struct tree_t
   int value = 1;
   int moved = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> nodes;
+    std::vector<vui::node_t> nodes;
     nodes.reserve(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i)
     {
       const bool hot = int(i) == hot_row && shown->change == change_t::cell;
-      auto row = ui::mount(rows[i], row_t::props_t{hot ? hot_cell : -1, hot ? value : 0});
+      auto row = vui::mount(rows[i], row_t::props_t{hot ? hot_cell : -1, hot ? value : 0});
       if (shown->lazy)
         nodes.push_back(std::move(row).lazy({int(rows[i].cells.size()) * cell_width, shown->cell_height}));
       else
         nodes.push_back(std::move(row));
     }
-    return ui::box_t{.color = {0.1f, 0.1f, 0.12f, 1},
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .children = {ui::at_t{.x = float(moved % 61), .children = {ui::column_t{.children = {ui::mount(beside), ui::column_t{.children = std::move(nodes)}}}}}}};
+    return vui::box_t{.color = {0.1f, 0.1f, 0.12f, 1},
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .children = {vui::at_t{.x = float(moved % 61), .children = {vui::column_t{.children = {vui::mount(beside), vui::column_t{.children = std::move(nodes)}}}}}}};
   }
 
   // The steps the clock says are due: one for every 3 ms, however many frames that was.
@@ -225,7 +224,7 @@ struct tree_t
     }
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     auto &loop = scope.loop();
     if (!co_await vio::sleep(loop, 700ms, scope.token()))
@@ -297,15 +296,15 @@ vio::task_t<int> show(vio::event_loop_t &loop, vui::display_t &display, const ca
   for (auto &row : tree->rows)
     row.cells = std::vector<cell_t>(std::size_t(which.cells));
   with_box = which.change == change_t::in_row ? &tree->rows[std::min<std::size_t>(40, tree->rows.size() - 1)] : nullptr;
-  ui::run_config_t config;
-  config.on_stats = [](const ui::frame_stats_t &s)
+  vui::run_config_t config;
+  config.on_stats = [](const vui::frame_stats_t &s)
   {
     if (!recording)
       return;
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
     recording->push_back({ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.views_run, s.components, s.prims, s.runs, s.items, s.sent, s.entries});
   };
-  co_await ui::run(*window, *tree, std::move(config));
+  co_await vui::run(*window, *tree, std::move(config));
   if (!bench)
     co_await std::move(closing);
   co_return 0;

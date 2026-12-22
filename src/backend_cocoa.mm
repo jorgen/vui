@@ -1391,7 +1391,7 @@ void cocoa_window_t::drag_ended(NSPoint at, NSDragOperation operation)
     left_down = false;
     const NSPoint in_window = [ns_window convertPointFromScreen:at];
     const NSPoint in_view = [view convertPoint:in_window fromView:nil];
-    window.on_input(pointer_button_event_t{button_t::left, false, point_t{in_view.x, [view bounds].size.height - in_view.y}, translate_flags([NSEvent modifierFlags])});
+    window.on_input(pointer_button_event_t{pointer_button_t::left, false, point_t{in_view.x, [view bounds].size.height - in_view.y}, translate_flags([NSEvent modifierFlags])});
   }
   display.thread->wake();
 }
@@ -1607,23 +1607,23 @@ std::expected<std::unique_ptr<gl_impl_t>, int> make_cgl_context(window_impl_t &w
 }
 } // namespace vui::detail
 
-namespace vui::metal
+namespace vui
 {
-std::expected<void *, vio::error_t> create_layer(window_t &window)
+std::expected<void *, vio::error_t> metal_create_layer(window_t &window)
 {
   if (!window)
     return std::unexpected(vio::make_error(vio::errc::canceled));
   return detail::cocoa_metal_layer(*window.impl());
 }
-} // namespace vui::metal
+} // namespace vui
 
-using vui::button_t;
 using vui::drag_end_event_t;
 using vui::focus_event_t;
 using vui::key_event_t;
 using vui::modifier_t;
 using vui::point_t;
 using vui::pointer_button_event_t;
+using vui::pointer_button_t;
 using vui::pointer_enter_event_t;
 using vui::pointer_move_event_t;
 using vui::scroll_event_t;
@@ -1740,20 +1740,20 @@ using vui::text_event_t;
   [self mouseMoved:event];
 }
 
-- (void)button:(button_t)button pressed:(bool)pressed event:(NSEvent *)event
+- (void)button:(pointer_button_t)button pressed:(bool)pressed event:(NSEvent *)event
 {
   if (owner)
     owner->window.on_input(pointer_button_event_t{button, pressed, [self pointFor:event], vui::detail::translate_flags([event modifierFlags])});
 }
 
-- (button_t)otherButton:(NSEvent *)event
+- (pointer_button_t)otherButton:(NSEvent *)event
 {
   switch ([event buttonNumber])
   {
-  case 2: return button_t::middle;
-  case 3: return button_t::back;
-  case 4: return button_t::forward;
-  default: return button_t::other;
+  case 2: return pointer_button_t::middle;
+  case 3: return pointer_button_t::back;
+  case 4: return pointer_button_t::forward;
+  default: return pointer_button_t::other;
   }
 }
 

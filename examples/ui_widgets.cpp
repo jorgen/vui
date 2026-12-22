@@ -39,14 +39,13 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/operation/sleep.h>
 #include <vio/run.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t panel{0.16f, 0.16f, 0.19f, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t panel{0.16f, 0.16f, 0.19f, 1};
 
 const std::vector<std::string> qualities{"Low", "Medium", "High", "Ultra"};
 const std::vector<std::string> fruits{"Apple", "Banana", "Cherry", "Dragon fruit", "Elderberry", "Fig", "Grape"};
@@ -66,61 +65,61 @@ struct form_t
   std::string status = "Nothing changed yet.";
 
   // The widgets that show them.
-  ui::checkbox_t notify_box, autosave_box, advanced_box, beta_box;
-  ui::combobox_t quality_box, fruit_box, theme_box;
-  ui::button_t save, reset, remove;
-  ui::checkbox_t drawn_box;
-  ui::button_t open_file, open_files, save_as, choose_folder;
+  vui::checkbox_t notify_box, autosave_box, advanced_box, beta_box;
+  vui::combobox_t quality_box, fruit_box, theme_box;
+  vui::button_t save, reset, remove;
+  vui::checkbox_t drawn_box;
+  vui::button_t open_file, open_files, save_as, choose_folder;
 
-  static ui::node_t label(const char *text)
+  static vui::node_t label(const char *text)
   {
-    return ui::box_t{.size = {120, 0}, .color = {0, 0, 0, 0}, .align_x = ui::align_t::start, .children = {ui::text_t{.text = text, .size = 14, .color = grey}}};
+    return vui::box_t{.size = {120, 0}, .color = {0, 0, 0, 0}, .align_x = vui::align_t::start, .children = {vui::text_t{.text = text, .size = 14, .color = grey}}};
   }
-  static ui::node_t line(const char *text, ui::node_t control)
+  static vui::node_t line(const char *text, vui::node_t control)
   {
-    return ui::row_t{.gap = 12, .align = ui::align_t::center, .children = {label(text), std::move(control)}};
+    return vui::row_t{.gap = 12, .align = vui::align_t::center, .children = {label(text), std::move(control)}};
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 16,
-                        .padding = 24,
-                        .children =
-                          {
-                            ui::text_t{.text = "vui: widgets", .size = 22, .color = ink},
-                            ui::box_t{.color = panel,
-                                      .radius = 10,
-                                      .padding = 20,
-                                      .align_x = ui::align_t::start,
-                                      .children = {ui::column_t{.gap = 14,
-                                                                .children =
-                                                                  {
-                                                                    ui::mount(notify_box, {.label = "Notify me when a render finishes", .checked = notify}),
-                                                                    ui::mount(autosave_box, {.label = "Save automatically", .checked = autosave}),
-                                                                    ui::mount(advanced_box, {.label = "Show advanced settings", .checked = advanced}),
-                                                                    ui::mount(beta_box, {.label = "Beta features (needs advanced)", .checked = beta, .enabled = advanced}),
-                                                                    line("Quality", ui::mount(quality_box, {.options = qualities, .selected = quality})),
-                                                                    line("Favourite fruit", ui::mount(fruit_box, {.options = fruits, .selected = fruit, .placeholder = "Pick one"})),
-                                                                    line("Theme", ui::mount(theme_box, {.options = themes, .selected = theme, .enabled = advanced})),
-                                                                  }}}},
-                            ui::row_t{.gap = 10, .children = {ui::mount(save, {.label = "Save", .primary = true}), ui::mount(reset, {.label = "Reset"}), ui::mount(remove, {.label = "Delete", .enabled = advanced})}},
-                            ui::box_t{.color = panel,
-                                      .radius = 10,
-                                      .padding = 20,
-                                      .align_x = ui::align_t::start,
-                                      .children = {ui::column_t{.gap = 14,
-                                                                .children = {ui::row_t{.gap = 10,
-                                                                                       .children = {ui::mount(open_file, {.label = "Open..."}), ui::mount(open_files, {.label = "Open several..."}),
-                                                                                                    ui::mount(save_as, {.label = "Save as..."}), ui::mount(choose_folder, {.label = "Choose a folder..."})}},
-                                                                             ui::mount(drawn_box, {.label = "Draw the dialog in vui rather than asking the system", .checked = drawn_dialog})}}}},
-                            ui::text_t{.text = status, .size = 14, .color = grey},
-                          }};
+    return vui::column_t{.gap = 16,
+                         .padding = 24,
+                         .children =
+                           {
+                             vui::text_t{.text = "vui: widgets", .size = 22, .color = ink},
+                             vui::box_t{.color = panel,
+                                        .radius = 10,
+                                        .padding = 20,
+                                        .align_x = vui::align_t::start,
+                                        .children = {vui::column_t{.gap = 14,
+                                                                   .children =
+                                                                     {
+                                                                       vui::mount(notify_box, {.label = "Notify me when a render finishes", .checked = notify}),
+                                                                       vui::mount(autosave_box, {.label = "Save automatically", .checked = autosave}),
+                                                                       vui::mount(advanced_box, {.label = "Show advanced settings", .checked = advanced}),
+                                                                       vui::mount(beta_box, {.label = "Beta features (needs advanced)", .checked = beta, .enabled = advanced}),
+                                                                       line("Quality", vui::mount(quality_box, {.options = qualities, .selected = quality})),
+                                                                       line("Favourite fruit", vui::mount(fruit_box, {.options = fruits, .selected = fruit, .placeholder = "Pick one"})),
+                                                                       line("Theme", vui::mount(theme_box, {.options = themes, .selected = theme, .enabled = advanced})),
+                                                                     }}}},
+                             vui::row_t{.gap = 10, .children = {vui::mount(save, {.label = "Save", .primary = true}), vui::mount(reset, {.label = "Reset"}), vui::mount(remove, {.label = "Delete", .enabled = advanced})}},
+                             vui::box_t{.color = panel,
+                                        .radius = 10,
+                                        .padding = 20,
+                                        .align_x = vui::align_t::start,
+                                        .children = {vui::column_t{.gap = 14,
+                                                                   .children = {vui::row_t{.gap = 10,
+                                                                                           .children = {vui::mount(open_file, {.label = "Open..."}), vui::mount(open_files, {.label = "Open several..."}),
+                                                                                                        vui::mount(save_as, {.label = "Save as..."}), vui::mount(choose_folder, {.label = "Choose a folder..."})}},
+                                                                                vui::mount(drawn_box, {.label = "Draw the dialog in vui rather than asking the system", .checked = drawn_dialog})}}}},
+                             vui::text_t{.text = status, .size = 14, .color = grey},
+                           }};
   }
 
   // One dialog, in a behaviour of its own so the form keeps answering while it is open.
-  ui::behaviour_t ask(ui::scope_t &scope, vui::file_dialog_t options)
+  vui::behaviour_t ask(vui::scope_t &scope, vui::file_dialog_t options)
   {
-    auto paths = co_await ui::file_dialog(scope.window(), std::move(options), !drawn_dialog);
+    auto paths = co_await vui::file_dialog(scope.window(), std::move(options), !drawn_dialog);
     if (!paths)
       status = "No dialog: " + paths.error().msg;
     else if (paths->empty())
@@ -134,12 +133,12 @@ struct form_t
     }
   }
 
-  ui::behaviour_t watch_files(ui::scope_t &scope)
+  vui::behaviour_t watch_files(vui::scope_t &scope)
   {
     const std::vector<vui::file_filter_t> filters{{"Text files", {"*.txt", "*.md"}}, {"Images", {"*.png", "*.jpg", "*.jpeg"}}, {"Everything", {"*"}}};
-    auto toggles = ui::subscribe<ui::toggle_event_t>(drawn_box.changed);
-    auto presses = ui::subscribe<ui::press_event_t>(open_file.press, open_files.press, save_as.press, choose_folder.press);
-    auto events = ui::merge(scope, toggles, presses);
+    auto toggles = vui::subscribe<vui::toggle_event_t>(drawn_box.changed);
+    auto presses = vui::subscribe<vui::press_event_t>(open_file.press, open_files.press, save_as.press, choose_folder.press);
+    auto events = vui::merge(scope, toggles, presses);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -159,13 +158,13 @@ struct form_t
     }
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     scope.spawn(watch_files(scope));
-    auto toggles = ui::subscribe<ui::toggle_event_t>(notify_box.changed, autosave_box.changed, advanced_box.changed, beta_box.changed);
-    auto selections = ui::subscribe<ui::select_event_t>(quality_box.changed, fruit_box.changed, theme_box.changed);
-    auto presses = ui::subscribe<ui::press_event_t>(save.press, reset.press, remove.press);
-    auto events = ui::merge(scope, toggles, selections, presses);
+    auto toggles = vui::subscribe<vui::toggle_event_t>(notify_box.changed, autosave_box.changed, advanced_box.changed, beta_box.changed);
+    auto selections = vui::subscribe<vui::select_event_t>(quality_box.changed, fruit_box.changed, theme_box.changed);
+    auto presses = vui::subscribe<vui::press_event_t>(save.press, reset.press, remove.press);
+    auto events = vui::merge(scope, toggles, selections, presses);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -240,7 +239,7 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      co_await ui::run(*window, form_t{});
+      co_await vui::run(*window, form_t{});
       co_await std::move(closing);
       co_return 0;
     });

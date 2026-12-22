@@ -110,7 +110,7 @@ TEST_CASE("pointer moves that nobody has taken yet are merged")
       auto *impl = window->impl();
       impl->on_input(vui::pointer_move_event_t{{1, 1}});
       impl->on_input(vui::pointer_move_event_t{{2, 2}});
-      impl->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {2, 2}});
+      impl->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {2, 2}});
       impl->on_input(vui::pointer_move_event_t{{3, 3}});
       auto first = co_await pointer;
       auto second = co_await pointer;
@@ -518,7 +518,7 @@ TEST_CASE("closing the window ends a subscription loop, and later awaits end at 
       auto window = vui::window_t::create(display);
       REQUIRE(window.has_value());
       auto keys = window->subscribe<vui::key_event_t>();
-      auto reader = [](vui::subscription_t<vui::key_event_t> &keys, std::vector<vui::key_t> &seen) -> vio::task_t<void> {
+      auto reader = [](vui::window_subscription_t<vui::key_event_t> &keys, std::vector<vui::key_t> &seen) -> vio::task_t<void> {
         while (auto key = co_await keys)
           seen.push_back(key->key);
       }(keys, seen);
@@ -547,8 +547,8 @@ TEST_CASE("dropping a subscription while a coroutine awaits it ends that await")
     {
       auto window = vui::window_t::create(display);
       REQUIRE(window.has_value());
-      std::optional<vui::subscription_t<vui::scroll_event_t>> scrolls(window->subscribe<vui::scroll_event_t>());
-      auto reader = [](vui::subscription_t<vui::scroll_event_t> &scrolls, bool &ended) -> vio::task_t<void> {
+      std::optional<vui::window_subscription_t<vui::scroll_event_t>> scrolls(window->subscribe<vui::scroll_event_t>());
+      auto reader = [](vui::window_subscription_t<vui::scroll_event_t> &scrolls, bool &ended) -> vio::task_t<void> {
         ended = !(co_await scrolls).has_value();
       }(*scrolls, ended);
       scrolls.reset();

@@ -46,33 +46,32 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/operation/sleep.h>
 #include <vio/run.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
-constexpr ui::color_t red{0.85f, 0.25f, 0.25f, 1};
-constexpr ui::color_t dark_red{0.55f, 0.12f, 0.12f, 1};
-constexpr ui::color_t green{0.25f, 0.75f, 0.35f, 1};
-constexpr ui::color_t dark_green{0.12f, 0.45f, 0.2f, 1};
-constexpr ui::color_t light_green{0.4f, 0.9f, 0.5f, 1};
-constexpr ui::color_t light_red{1.0f, 0.45f, 0.45f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t blue{0.3f, 0.5f, 0.9f, 1};
-constexpr ui::color_t cyan{0.3f, 0.8f, 0.95f, 1};
-constexpr ui::color_t orange{1.0f, 0.6f, 0.2f, 1};
+constexpr vui::color_t red{0.85f, 0.25f, 0.25f, 1};
+constexpr vui::color_t dark_red{0.55f, 0.12f, 0.12f, 1};
+constexpr vui::color_t green{0.25f, 0.75f, 0.35f, 1};
+constexpr vui::color_t dark_green{0.12f, 0.45f, 0.2f, 1};
+constexpr vui::color_t light_green{0.4f, 0.9f, 0.5f, 1};
+constexpr vui::color_t light_red{1.0f, 0.45f, 0.45f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t blue{0.3f, 0.5f, 0.9f, 1};
+constexpr vui::color_t cyan{0.3f, 0.8f, 0.95f, 1};
+constexpr vui::color_t orange{1.0f, 0.6f, 0.2f, 1};
 
-constexpr ui::color_t outline{0.85f, 0.85f, 0.9f, 1};
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t gold{1.0f, 0.8f, 0.25f, 1};
-constexpr ui::color_t panel{0.16f, 0.16f, 0.19f, 1};
-constexpr ui::color_t rule{0.3f, 0.3f, 0.35f, 1};
-constexpr ui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t outline{0.85f, 0.85f, 0.9f, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t gold{1.0f, 0.8f, 0.25f, 1};
+constexpr vui::color_t panel{0.16f, 0.16f, 0.19f, 1};
+constexpr vui::color_t rule{0.3f, 0.3f, 0.35f, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
 
 // A five-pointed star in the unit square.
-std::shared_ptr<const ui::path_t> star()
+std::shared_ptr<const vui::path_t> star()
 {
-  auto path = std::make_shared<ui::path_t>();
+  auto path = std::make_shared<vui::path_t>();
   for (int i = 0; i < 10; ++i)
   {
     const float angle = -1.5707963f + float(i) * 0.6283185f;
@@ -88,46 +87,46 @@ std::shared_ptr<const ui::path_t> star()
   return path;
 }
 
-ui::color_t shade(const ui::input_source_t &p, ui::color_t normal, ui::color_t hover, ui::color_t held)
+vui::color_t shade(const vui::input_source_t &p, vui::color_t normal, vui::color_t hover, vui::color_t held)
 {
   return p.held() ? held : p.hovered() ? hover : normal;
 }
 
 // A button sits on a shadow that tightens as it is pressed.
-ui::shadow_t lift(const ui::input_source_t &p)
+vui::shadow_t lift(const vui::input_source_t &p)
 {
   const float height = p.held() ? 1.0f : p.hovered() ? 5.0f : 3.0f;
   return {.x = 0, .y = height, .blur = height * 1.5f, .color = {0, 0, 0, 0.6f}};
 }
 
 // A square button with its label centred on it.
-ui::node_t button(const ui::input_source_t &p, std::string label, ui::color_t normal, ui::color_t hover, ui::color_t held)
+vui::node_t button(const vui::input_source_t &p, std::string label, vui::color_t normal, vui::color_t hover, vui::color_t held)
 {
-  return ui::box_t{.size = {60, 60}, .color = shade(p, normal, hover, held), .radius = 12, .shadow = lift(p), .events = p, .children = {ui::text_t{.text = std::move(label), .size = 28, .color = ink, .tight = true}}};
+  return vui::box_t{.size = {60, 60}, .color = shade(p, normal, hover, held), .radius = 12, .shadow = lift(p), .events = p, .children = {vui::text_t{.text = std::move(label), .size = 28, .color = ink, .tight = true}}};
 }
 
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc;
-  ui::input_source_t dec;
+  vui::input_source_t inc;
+  vui::input_source_t dec;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .children = {
-                       // U+2212 MINUS SIGN: as wide as the plus, where a hyphen is not.
-                       button(dec, "\xE2\x88\x92", red, light_red, dark_red),
-                       button(inc, "+", green, light_green, dark_green),
-                       ui::box_t{.size = {4 + 16 * std::max(count, 0), 60}, .color = grey, .radius = 6, .border_width = 2, .border_color = outline},
-                       ui::text_t{.text = "count: " + std::to_string(count), .size = 16, .color = ink},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .children = {
+                        // U+2212 MINUS SIGN: as wide as the plus, where a hyphen is not.
+                        button(dec, "\xE2\x88\x92", red, light_red, dark_red),
+                        button(inc, "+", green, light_green, dark_green),
+                        vui::box_t{.size = {4 + 16 * std::max(count, 0), 60}, .color = grey, .radius = 6, .border_width = 2, .border_color = outline},
+                        vui::text_t{.text = "count: " + std::to_string(count), .size = 16, .color = ink},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }
@@ -137,17 +136,17 @@ struct clock_bar_t
 {
   int seconds = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .children = {
-                       ui::box_t{.size = {4 + 4 * (seconds % 60), 20}, .color = blue, .radius = 10},
-                       ui::text_t{.text = std::to_string(seconds) + " s", .size = 14, .color = ink},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .children = {
+                        vui::box_t{.size = {4 + 4 * (seconds % 60), 20}, .color = blue, .radius = 10},
+                        vui::text_t{.text = std::to_string(seconds) + " s", .size = 14, .color = ink},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     while (co_await vio::sleep(scope.loop(), 1s, scope.token()))
       ++seconds;
@@ -193,9 +192,9 @@ float y_of(double value, double low, double high)
 
 // The samples as points, cut at the left edge: the first point inside is joined to the edge by
 // interpolating with the one before it, so the line reaches the edge rather than stopping short.
-std::vector<ui::vec2_t> points_of(const std::deque<sample_t> &samples, double now, double span, double low, double high)
+std::vector<vui::vec2_t> points_of(const std::deque<sample_t> &samples, double now, double span, double low, double high)
 {
-  std::vector<ui::vec2_t> points;
+  std::vector<vui::vec2_t> points;
   const double left = now - span;
   for (std::size_t i = 0; i < samples.size(); ++i)
   {
@@ -214,38 +213,38 @@ std::vector<ui::vec2_t> points_of(const std::deque<sample_t> &samples, double no
 }
 
 // Horizontal rules at the given values, under everything else in the plot.
-std::vector<ui::node_t> rules(std::initializer_list<double> values, double low, double high)
+std::vector<vui::node_t> rules(std::initializer_list<double> values, double low, double high)
 {
-  std::vector<ui::node_t> nodes;
+  std::vector<vui::node_t> nodes;
   for (double value : values)
   {
     const float y = y_of(value, low, high);
-    nodes.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = {{0, y}, {float(plot_width), y}}, .width = 1, .color = rule});
+    nodes.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = {{0, y}, {float(plot_width), y}}, .width = 1, .color = rule});
   }
   return nodes;
 }
 
 // A titled panel around a plot: the title and the current value on one baseline, the plot, and the
 // time axis under it, labelled at its ends and its middle.
-ui::node_t plot_panel(std::string title, std::string value, ui::color_t accent, std::vector<ui::node_t> layers, int span, int width = plot_width)
+vui::node_t plot_panel(std::string title, std::string value, vui::color_t accent, std::vector<vui::node_t> layers, int span, int width = plot_width)
 {
-  const auto axis_label = [width](std::string text, ui::align_t align)
-  { return ui::box_t{.size = {width / 3, 14}, .color = clear, .align_x = align, .children = {ui::text_t{.text = std::move(text), .size = 11, .color = grey}}}; };
-  return ui::box_t{
+  const auto axis_label = [width](std::string text, vui::align_t align)
+  { return vui::box_t{.size = {width / 3, 14}, .color = clear, .align_x = align, .children = {vui::text_t{.text = std::move(text), .size = 11, .color = grey}}}; };
+  return vui::box_t{
     .color = panel,
     .radius = 8,
     .border_width = 1,
     .border_color = rule,
     .padding = {12, 10},
-    .align_x = ui::align_t::start,
-    .align_y = ui::align_t::start,
-    .children = {ui::column_t{
+    .align_x = vui::align_t::start,
+    .align_y = vui::align_t::start,
+    .children = {vui::column_t{
       .gap = 6,
       .children = {
-        ui::row_t{.gap = 8, .align = ui::align_t::baseline, .children = {ui::text_t{.text = std::move(title), .size = 13, .color = grey}, ui::text_t{.text = std::move(value), .size = 20, .color = accent}}},
+        vui::row_t{.gap = 8, .align = vui::align_t::baseline, .children = {vui::text_t{.text = std::move(title), .size = 13, .color = grey}, vui::text_t{.text = std::move(value), .size = 20, .color = accent}}},
         // The layers overlap at the plot's top left.
-        ui::box_t{.size = {width, plot_height}, .color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = std::move(layers)},
-        ui::row_t{.children = {axis_label("-" + std::to_string(span) + " s", ui::align_t::start), axis_label("-" + std::to_string(span / 2) + " s", ui::align_t::center), axis_label("now", ui::align_t::end)}},
+        vui::box_t{.size = {width, plot_height}, .color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = std::move(layers)},
+        vui::row_t{.children = {axis_label("-" + std::to_string(span) + " s", vui::align_t::start), axis_label("-" + std::to_string(span / 2) + " s", vui::align_t::center), axis_label("now", vui::align_t::end)}},
       }}}};
 }
 
@@ -257,15 +256,15 @@ struct intensity_plot_t
   std::deque<sample_t> samples;
   double now = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     auto layers = rules({0.0, 0.5, 1.0}, 0, 1);
-    layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(samples, now, span, 0, 1), .width = 1.5f, .color = cyan, .fill = {0.3f, 0.8f, 0.95f, 0.25f}});
+    layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(samples, now, span, 0, 1), .width = 1.5f, .color = cyan, .fill = {0.3f, 0.8f, 0.95f, 0.25f}});
     const double last = samples.empty() ? 0 : samples.back().value;
     return plot_panel("intensity", fixed(last, 2), cyan, std::move(layers), int(span));
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     const auto start = std::chrono::steady_clock::now();
     std::mt19937 random(1);
@@ -295,7 +294,7 @@ struct events_plot_t
   std::deque<bucket_t> buckets;
   double now = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     auto layers = rules({0.0, high / 2, high}, 0, high);
     constexpr int bar_width = plot_width / int(span) - 4;
@@ -309,13 +308,13 @@ struct events_plot_t
       const float y = y_of(std::min(double(bucket.count), high), 0, high);
       if (width <= 0 || bucket.count == 0)
         continue;
-      layers.push_back(ui::at_t{.x = left, .y = y, .children = {ui::box_t{.size = {width, plot_height - int(std::lround(y))}, .color = orange, .radius = 2}}});
+      layers.push_back(vui::at_t{.x = left, .y = y, .children = {vui::box_t{.size = {width, plot_height - int(std::lround(y))}, .color = orange, .radius = 2}}});
     }
     const int last = buckets.empty() ? 0 : buckets.back().count;
     return plot_panel("events / s", std::to_string(last), orange, std::move(layers), int(span));
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     const auto start = std::chrono::steady_clock::now();
     std::mt19937 random(2);
@@ -347,24 +346,24 @@ struct temperature_plot_t
   std::deque<sample_t> average;
   double now = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     auto layers = rules({low, (low + high) / 2, high}, low, high);
-    std::vector<ui::vec2_t> dots;
+    std::vector<vui::vec2_t> dots;
     for (const auto &reading : readings)
     {
       if (reading.t >= now - span)
         dots.push_back({x_of(reading.t, now, span), y_of(reading.value, low, high)});
     }
-    layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = std::move(dots), .width = 0, .color = {1.0f, 0.6f, 0.2f, 0.8f}, .marker = 4});
-    layers.push_back(ui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(average, now, span, low, high), .width = 2, .color = ink});
+    layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = std::move(dots), .width = 0, .color = {1.0f, 0.6f, 0.2f, 0.8f}, .marker = 4});
+    layers.push_back(vui::polyline_t{.size = {plot_width, plot_height}, .points = points_of(average, now, span, low, high), .width = 2, .color = ink});
     const double last = average.empty() ? 0 : average.back().value;
     return plot_panel("temperature \xC2\xB0"
                       "C",
                       fixed(last, 1), orange, std::move(layers), int(span));
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     const auto start = std::chrono::steady_clock::now();
     std::mt19937 random(3);
@@ -395,15 +394,15 @@ struct spectrum_plot_t
   static constexpr int columns = 100;
   static constexpr int bins = 32;
   static constexpr int width = 230;
-  std::shared_ptr<ui::heatmap_data_t> data = std::make_shared<ui::heatmap_data_t>(ui::heatmap_data_t{columns, bins, std::vector<float>(std::size_t(columns) * bins, 0.0f), 0});
+  std::shared_ptr<vui::heatmap_data_t> data = std::make_shared<vui::heatmap_data_t>(vui::heatmap_data_t{columns, bins, std::vector<float>(std::size_t(columns) * bins, 0.0f), 0});
   float peak = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return plot_panel("spectrum", "peak bin " + fixed(peak, 0), cyan, {ui::heatmap_t{.size = {width, plot_height}, .data = data, .low = 0, .high = 1.2f}}, columns / 10, width);
+    return plot_panel("spectrum", "peak bin " + fixed(peak, 0), cyan, {vui::heatmap_t{.size = {width, plot_height}, .data = data, .low = 0, .high = 1.2f}}, columns / 10, width);
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     const auto start = std::chrono::steady_clock::now();
     std::mt19937 random(4);
@@ -446,35 +445,36 @@ struct app_t
   events_plot_t events;
   temperature_plot_t temperature;
   spectrum_plot_t spectrum;
-  std::shared_ptr<const ui::path_t> icon = star();
+  std::shared_ptr<const vui::path_t> icon = star();
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{
+    return vui::column_t{
       .gap = 16,
       .padding = 16,
       .children =
         {
-          ui::row_t{.gap = 8, .align = ui::align_t::center, .children = {ui::icon_t{.path = icon, .size = 24, .color = gold}, ui::text_t{.text = "vui: counters and plots", .size = 20, .color = ink}}},
-          ui::row_t{.gap = 32,
-                    .children =
-                      {
-                        ui::column_t{.gap = 16,
-                                     .children =
-                                       {
-                                         ui::mount(top),
-                                         ui::mount(bottom),
-                                         ui::mount(clock),
-                                         // Shaped by HarfBuzz: joined Arabic letters, right to left. One direction per text node
-                                         // (G40). The two sizes share a baseline.
-                                         ui::row_t{.gap = 8,
-                                                   .align = ui::align_t::baseline,
-                                                   .children = {ui::text_t{.text = "Arabic:", .size = 13, .color = grey},
-                                                                ui::text_t{.text = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7\x20\xD8\xA8\xD8\xA7\xD9\x84\xD8\xB9\xD8\xA7\xD9\x84\xD9\x85", .size = 20, .color = ink}}},
-                                         ui::mount(spectrum),
-                                       }},
-                        ui::column_t{.gap = 12, .children = {ui::mount(intensity), ui::mount(events), ui::mount(temperature)}},
-                      }},
+          vui::row_t{.gap = 8, .align = vui::align_t::center, .children = {vui::icon_t{.path = icon, .size = 24, .color = gold}, vui::text_t{.text = "vui: counters and plots", .size = 20, .color = ink}}},
+          vui::row_t{.gap = 32,
+                     .children =
+                       {
+                         vui::column_t{.gap = 16,
+                                       .children =
+                                         {
+                                           vui::mount(top),
+                                           vui::mount(bottom),
+                                           vui::mount(clock),
+                                           // Shaped by HarfBuzz: joined Arabic letters, right to
+                                           // left. One direction per text node (G40). The two sizes
+                                           // share a baseline.
+                                           vui::row_t{.gap = 8,
+                                                      .align = vui::align_t::baseline,
+                                                      .children = {vui::text_t{.text = "Arabic:", .size = 13, .color = grey},
+                                                                   vui::text_t{.text = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7\x20\xD8\xA8\xD8\xA7\xD9\x84\xD8\xB9\xD8\xA7\xD9\x84\xD9\x85", .size = 20, .color = ink}}},
+                                           vui::mount(spectrum),
+                                         }},
+                         vui::column_t{.gap = 12, .children = {vui::mount(intensity), vui::mount(events), vui::mount(temperature)}},
+                       }},
         }};
   }
 };
@@ -508,9 +508,9 @@ int main(int argc, char **argv)
         }
         window.close();
       }(*window, limit);
-      ui::run_config_t config;
+      vui::run_config_t config;
       config.on_renderer = [](std::string_view what) { std::fprintf(stderr, "renderer: %.*s\n", int(what.size()), what.data()); };
-      co_await ui::run(*window, app_t{}, std::move(config));
+      co_await vui::run(*window, app_t{}, std::move(config));
       co_await std::move(closing);
     }
     co_return 0;

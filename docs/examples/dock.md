@@ -24,7 +24,7 @@ struct app_t
   console_t console;
   counter_t inspector{.what = "Inspected"};
   counter_t notes{.what = "Notes"};
-  ui::button_t reset;
+  vui::button_t reset;
 ```
 
 The panels are ordinary components: a list of files, a console and two counters. Nothing in
@@ -34,11 +34,11 @@ them knows about docking.
 
 <!-- from: examples/ui_dock.cpp -->
 ```cpp
-ui::row_t middle{.align = ui::align_t::stretch, .grow = 1};
-middle.children.push_back(ui::mount(files).dockable({.title = "Files"}));
+vui::row_t middle{.align = vui::align_t::stretch, .grow = 1};
+middle.children.push_back(vui::mount(files).dockable({.title = "Files"}));
 // The document has the room the panels leave, and shares it with the ones dropped on it.
-middle.children.push_back(ui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(document).dock_space()}});
-middle.children.push_back(ui::mount(inspector).dockable({.title = "Inspector"}));
+middle.children.push_back(vui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(document).dock_space()}});
+middle.children.push_back(vui::mount(inspector).dockable({.title = "Inspector"}));
 ```
 
 `.dockable({.title = ...})` is all it takes to make a child a panel. The toolkit draws the tab,
@@ -54,10 +54,10 @@ Where a panel is mounted is its home. A home whose panel is elsewhere takes no r
 
 <!-- from: examples/ui_dock.cpp -->
 ```cpp
-ui::behaviour_t behave(ui::scope_t &scope)
+vui::behaviour_t behave(vui::scope_t &scope)
 {
   ++started;
-  auto beats = ui::every(scope, 400ms);
+  auto beats = vui::every(scope, 400ms);
   while (co_await beats)
   {
     ++ticks;
@@ -81,15 +81,15 @@ floats, so ask for it each time and do not keep it.
 
 <!-- from: examples/ui_dock.cpp -->
 ```cpp
-ui::dock_style_t log_tabs()
+vui::dock_style_t log_tabs()
 {
-  ui::dock_style_t style;
+  vui::dock_style_t style;
   style.strip = {0.09f, 0.11f, 0.15f, 1};
   style.tab_shown = {0.15f, 0.19f, 0.27f, 1};
   style.tab_hovered = {0.12f, 0.15f, 0.21f, 1};
   style.text_shown = {0.78f, 0.89f, 1.0f, 1};
-  style.font = ui::monospace_font();
-  style.font_style = ui::font_style_t::bold;
+  style.font = vui::monospace_font();
+  style.font_style = vui::font_style_t::bold;
   style.padding = {14, 6, 14, 6};
   style.line = {0.35f, 0.65f, 1.0f, 1};
   style.line_width = 2;
@@ -104,17 +104,17 @@ panels above them.
 
 <!-- from: examples/ui_dock.cpp -->
 ```cpp
-auto presses = ui::subscribe<ui::press_event_t>(reset.press);
+auto presses = vui::subscribe<vui::press_event_t>(reset.press);
 while (co_await presses)
 {
-  ui::redock(scope, files);
-  ui::redock(scope, inspector);
-  ui::redock(scope, console);
-  ui::redock(scope, notes);
+  vui::redock(scope, files);
+  vui::redock(scope, inspector);
+  vui::redock(scope, console);
+  vui::redock(scope, notes);
 }
 ```
 
-`ui::redock` puts a panel back in its home from wherever it is. `ui::undock` and `ui::docked`
+`vui::redock` puts a panel back in its home from wherever it is. `vui::undock` and `vui::docked`
 do and ask the rest.
 
 ## Read more

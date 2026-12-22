@@ -17,32 +17,32 @@ by the toolkit like any other node.
 
 <!-- from: examples/ui_texture.cpp -->
 ```cpp
-ui::run_config_t config;
+vui::run_config_t config;
 // The device the picture is drawn with is the one the toolkit draws with: lending it is what
 // makes the texture the toolkit's to read. Lending selects Direct3D 11; it is named as well,
 // so the environment's VUI_RENDER_API cannot pick a renderer that shows an empty box.
-config.api = ui::render_api_t::d3d11;
-config.d3d11_device = ui::d3d11_device_t{painter.device()};
+config.api = vui::render_api_t::d3d11;
+config.d3d11_device = vui::d3d11_device_t{painter.device()};
 ```
 
-The program makes a Direct3D 11 device and gives it to `ui::run`. The toolkit's renderer then
+The program makes a Direct3D 11 device and gives it to `vui::run`. The toolkit's renderer then
 draws on that device, so a texture made on it can be shown with no copy.
 
 ## Wrap the texture
 
 <!-- from: examples/ui_texture.cpp -->
 ```cpp
-_shown = ui::d3d11_texture(view.Get());
+_shown = vui::d3d11_texture(view.Get());
 ```
 
 The program's painter draws into a texture and wraps its shader resource view. The result is a
-`ui::native_texture_t`, a value the view can use.
+`vui::native_texture_t`, a value the view can use.
 
 ## Show it
 
 <!-- from: examples/ui_texture.cpp -->
 ```cpp
-ui::texture_t{.size = {room.width, room.height}, .texture = picture, .radius = rounded ? 18.0f : 0.0f},
+vui::texture_t{.size = {room.width, room.height}, .texture = picture, .radius = rounded ? 18.0f : 0.0f},
 ```
 
 A `texture_t` is a node like an image. It takes part in layout, its corners can be rounded, a
@@ -53,7 +53,7 @@ ordinary box and text placed after it.
 
 <!-- from: examples/ui_texture.cpp -->
 ```cpp
-void draw(ui::scope_t &scope)
+void draw(vui::scope_t &scope)
 {
   const auto room = area.laid_out();
   const float pixels = scope.scale() * (half ? 0.5f : 1.0f);
@@ -70,7 +70,7 @@ When the user resizes the window, the box changes and the program must draw the 
 
 <!-- from: examples/ui_texture.cpp -->
 ```cpp
-auto resizes = ui::subscribe<ui::bounds_event_t>(area);
+auto resizes = vui::subscribe<vui::bounds_event_t>(area);
 ```
 
 Tick "Half size" to draw at half the pixels. The toolkit stretches the texture to the box, so

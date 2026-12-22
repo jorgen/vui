@@ -54,7 +54,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_glsl.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -920,9 +920,9 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span
   }
   return out;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -989,4 +989,4 @@ native_texture_t gl_texture(std::uint32_t name, std::uint32_t internal_format)
   out.encoded = sample == sample_t::encoded;
   return out;
 }
-} // namespace vui::ui
+} // namespace vui

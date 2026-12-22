@@ -124,9 +124,9 @@ python -m http.server -d build/docs
   on a thread (libwayland-server), built into `vui_tests` when wayland-server is found.
   `start_drag` is false without a left press held on the window, so a test presses first. Wayland
   has no link action; a drag with no key held proposes copy first on Linux.
-- Panels that leave their window (G111, `src/ui_dock.cpp`): `ui::mount(child).dockable({...})`
+- Panels that leave their window (G111, `src/ui_dock.cpp`): `vui::mount(child).dockable({...})`
   shows the child under a tab. The runtime puts a site of the toolkit's where the mount was, and
-  one manager per `ui::run` keeps the places (sites and floating windows), each a tree of leaves
+  one manager per `vui::run` keeps the places (sites and floating windows), each a tree of leaves
   (tabs) and splits. A panel that changes window changes runtime, and its slots are moved, not
   rebuilt (`runtime_t::adopt`): a scope finds its runtime through the `home_t` it shares, so
   never keep a `runtime_t &` taken from a scope across an await. What a home's view last mounted
@@ -137,13 +137,13 @@ python -m http.server -d build/docs
   that holds nothing has no size, so the layout reports no box for it: the manager reads where
   it is from `runtime_placed`, after each layout (`dock_laid_out`), and its square is drawn over
   the window from there, unless the window shows a dock space, whose squares stand in for the
-  homes'. `ui::mount(child).dock_space()` is a site whose panel has no tab and never leaves; a
+  homes'. `vui::mount(child).dock_space()` is a site whose panel has no tab and never leaves; a
   split made beside it keeps a `length` for the panel's side instead of a ratio. A panel that
   floats remembers where it was docked by the panels around it (`dock_spot_t`), never by nodes
   of the tree; a double click on its tab goes there (`go_back`). The dock's own boxes are given
   `clear`: a box with no colour is opaque black.
   `dock_t::style` draws a panel's tab and strip.
-  `ui::docked`, `ui::undock`, `ui::redock` are the program's side. `examples/ui_dock.cpp` is the
+  `vui::docked`, `vui::undock`, `vui::redock` are the program's side. `examples/ui_dock.cpp` is the
   sample; `vui_ui_dock --ui-test` is in ctest and in `run_linux.sh`.
 - The drag under it is `window_t::start_local_drag` (G111): among the program's own windows,
   carrying one. The display carries it (`display_impl_t` in `src/display.cpp`, with the backend's
@@ -160,7 +160,7 @@ python -m http.server -d build/docs
 - The Vulkan renderers of a process share one instance and device (`made_device` in
   `src/ui_vulkan.cpp`, G111): of two instances on one Wayland connection, NVIDIA's driver
   crashes the survivor when the other is destroyed.
-- Lazy mounts (G112): `ui::mount(child).lazy(size)` is a child whose view runs only while its
+- Lazy mounts (G112): `vui::mount(child).lazy(size)` is a child whose view runs only while its
   place is in view. Its view and layout run from `emit` (`runtime_t::show`), not from `build`
   and `lay_out`, which give it its stated size and nothing else: a step added to the frame
   before `emit` sees a lazy slot's `output`, `entries` and `mounts` as they were, or empty. The
@@ -168,7 +168,7 @@ python -m http.server -d build/docs
   frame (`wake_frame`). `test/test_ui_lazy.cpp` runs on the null backend; `vui_ui_chips` mounts
   its tiles this way.
 - File dialogs (G81): `window.file_dialog()` is the system's own, errc::not_supported where there
-  is none; `ui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `ui::file_picker_t` in a window
+  is none; `vui::file_dialog` (`src/ui_file_dialog.cpp`) then shows `vui::file_picker_t` in a window
   of its own. On Linux it is the desktop portal, over the D-Bus client in `src/dbus_linux.cpp`;
   `test/test_portal.cpp` needs `dbus-daemon`, which the CI image has, and skips without it.
 - Images (G55) live in a second, RGBA atlas next to the glyph atlas; the shader's prim kind 5
@@ -195,23 +195,23 @@ python -m http.server -d build/docs
   recording permission. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
 - A program can lend the renderer its own device (`run_config_t::vulkan_device`, `d3d11_device`,
   `metal_device`, `d3d12_device` with its queue: G31, G98, G108), or for GL its context
-  (`gl_context`, G109: 4.1 or later, on the window that runs; the renderer draws with it, leaves
-  its state changed and presents), which selects that API, and then
-  show textures it made on it: `ui::texture_t` with a `native_texture_t` from `ui::d3d11_texture`,
-  `d3d12_texture`, `metal_texture`, `vulkan_texture` or `gl_texture` (G107). In the display list a texture is a
-  run of one prim (kind 7) whose `run_t::texture` names an entry of `display_list_t::textures`;
-  each renderer binds it where the image atlas is for that one draw. A renderer draws nothing for
-  a texture that is not its own. `native_texture_t::keep` holds the object while it is shown.
+  (`gl_context`, G109: 4.1 or later, on the window that runs; the renderer draws with it, leaves its
+  state changed and presents), which selects that API, and then show textures it made on it:
+  `vui::texture_t` with a `native_texture_t` from `vui::d3d11_texture`, `d3d12_texture`,
+  `metal_texture`, `vulkan_texture` or `gl_texture` (G107). In the display list a texture is a run
+  of one prim (kind 7) whose `run_t::texture` names an entry of `display_list_t::textures`; each
+  renderer binds it where the image atlas is for that one draw. A renderer draws nothing for a
+  texture that is not its own. `native_texture_t::keep` holds the object while it is shown.
   `examples/ui_texture.cpp` (Windows, Direct3D 11) is the sample, and `test/test_ui_texture.cpp`
-  covers the toolkit's side with no renderer. `ui::bounds_event_t` tells a behaviour its box or
-  the scale changed, to draw a texture at the size it is shown: `laid_out()` times
-  `scope_t::scale()`. On Direct3D 11 a program may draw its texture from another thread inside
-  the device's multithread lock, which the renderer holds for each frame.
+  covers the toolkit's side with no renderer. `vui::bounds_event_t` tells a behaviour its box or the
+  scale changed, to draw a texture at the size it is shown: `laid_out()` times `scope_t::scale()`.
+  On Direct3D 11 a program may draw its texture from another thread inside the device's multithread
+  lock, which the renderer holds for each frame.
 - Chunks are kept on the GPU (G114). A display list for a renderer that keeps them
   (`renderer_t::keeps_chunks`: Direct3D 11 and 12, Vulkan, GL) leaves its prims in their chunks:
   `display_list_t::chunks` names them, each with an id that stands for those prims for good, and
   `run_t::chunk` says which a run draws from. `display_list_t::prims` is then empty, so read a
-  run's prims with `ui::run_prims()`. `prim_store_t` (`src/ui_prim_store.h`) is what a renderer
+  run's prims with `vui::run_prims()`. `prim_store_t` (`src/ui_prim_store.h`) is what a renderer
   asks where each chunk is in its one buffer and what has to be written; a renderer that writes
   through mapped memory must tell it which frames the GPU has finished. Metal, WebGPU and a list
   built by hand have every prim in `prims`. `frame_stats_t::sent` is what a frame sent, and

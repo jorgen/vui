@@ -22,6 +22,9 @@ vui is two libraries. Use the first alone, or both.
 | `vui::vui` | `<vui/vui.h>` | Windows and input on X11, Wayland, Win32, Cocoa and the web. You draw with your own GL, Vulkan, Metal or Direct3D code. |
 | `vui::ui` | `<vui/ui/ui.h>` | A toolkit on top: components, layout, text, widgets and a renderer. |
 
+The names in the first column are CMake targets. In C++ everything from both is in namespace
+`vui`.
+
 ## What a program looks like
 
 A component is a struct. Its members are its state, `view()` says what it shows, and `behave()` is
@@ -32,23 +35,23 @@ a coroutine that waits for events and changes the state.
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc, dec;
+  vui::input_source_t inc, dec;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8,
-                     .align = ui::align_t::center,
-                     .padding = 16,
-                     .children = {
-                       ui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
-                       ui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
-                       ui::text_t{.text = "count: " + std::to_string(count), .size = 16},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .align = vui::align_t::center,
+                      .padding = 16,
+                      .children = {
+                        vui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .radius = 8, .events = dec},
+                        vui::box_t{.size = {60, 60}, .color = inc.held() ? dark_green : green, .radius = 8, .events = inc},
+                        vui::text_t{.text = "count: " + std::to_string(count), .size = 16},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }

@@ -48,7 +48,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_text.h"
 #include "vui/context.h"
 
-namespace vui::ui
+namespace vui
 {
 namespace detail
 {
@@ -1017,7 +1017,7 @@ public:
     update_cursor();
   }
 
-  // ---- drag and drop (G70, G72). A drag begun by ui::start_drag goes to the window system at
+  // ---- drag and drop (G70, G72). A drag begun by vui::start_drag goes to the window system at
   // once where the backend can take one, so it looks and behaves the same over this window as over
   // any other, and arrives here as the window system's drop events. Where it cannot, or
   // run_config_t::system_drag is off, the runtime carries the drag itself, inside the window.
@@ -1114,7 +1114,7 @@ public:
   void drop_emit(const input_source_t *target, drop_phase_t phase, point_t position, drop_action_t action = drop_action_t::none)
   {
     auto &drops = static_cast<detail::source_t<drop_event_t> &>(*const_cast<input_source_t *>(target));
-    drops.emit(drop_event_t{target, phase, position, _drop_modifiers, _drop_allowed, _drop_data, _drop_from_here, action}, *this);
+    drops.emit(drop_event_t{phase, position, _drop_modifiers, _drop_allowed, _drop_data, action, target, _drop_from_here}, *this);
   }
 
   // The drag at `position`: leave what it was over, enter what it is over now, or move over it.
@@ -1618,17 +1618,17 @@ public:
   void button(const pointer_button_event_t &event)
   {
     mouse_button(event);
-    if (event.button == button_t::right && event.pressed)
+    if (event.button == pointer_button_t::right && event.pressed)
     {
       context(to_logical(event.position), event.modifiers);
       return;
     }
-    if ((event.button == button_t::back || event.button == button_t::forward) && event.pressed)
+    if ((event.button == pointer_button_t::back || event.button == pointer_button_t::forward) && event.pressed)
     {
-      navigate(to_logical(event.position), event.button == button_t::forward, event.modifiers);
+      navigate(to_logical(event.position), event.button == pointer_button_t::forward, event.modifiers);
       return;
     }
-    if (event.button != button_t::left)
+    if (event.button != pointer_button_t::left)
       return;
     const auto position = to_logical(event.position);
     _pointer = position;
@@ -1719,7 +1719,7 @@ public:
     return nullptr;
   }
 
-  void emit_mouse(const input_source_t *target, mouse_phase_t phase, button_t which, point_t position, modifier_t modifiers)
+  void emit_mouse(const input_source_t *target, mouse_phase_t phase, pointer_button_t which, point_t position, modifier_t modifiers)
   {
     auto &mice = static_cast<detail::source_t<mouse_event_t> &>(*const_cast<input_source_t *>(target));
     mice.emit(mouse_event_t{target, phase, which, position, modifiers, _mouse_held}, *this);
@@ -1758,10 +1758,10 @@ public:
       target = mouse_target_at(position);
     if (!target)
       return;
-    button_t first = button_t::other;
-    for (const auto which : {button_t::left, button_t::middle, button_t::right, button_t::back, button_t::forward})
+    pointer_button_t first = pointer_button_t::other;
+    for (const auto which : {pointer_button_t::left, pointer_button_t::middle, pointer_button_t::right, pointer_button_t::back, pointer_button_t::forward})
     {
-      if (first == button_t::other && (_mouse_held & (1u << unsigned(which))) != 0)
+      if (first == pointer_button_t::other && (_mouse_held & (1u << unsigned(which))) != 0)
         first = which;
     }
     emit_mouse(target, mouse_phase_t::move, first, position, modifiers);
@@ -5069,7 +5069,7 @@ private:
   const input_source_t *_mouse_capture = nullptr;
   std::uint8_t _mouse_held = 0;
 
-  // A drag begun by ui::start_drag (G70). `handed_off` when the window system carries it (G72);
+  // A drag begun by vui::start_drag (G70). `handed_off` when the window system carries it (G72);
   // otherwise the runtime does, inside the window.
   struct drag_session_t
   {
@@ -5711,4 +5711,4 @@ void scope_t::forget(std::coroutine_handle<> frame) noexcept
   if (_running.empty() && _joiner)
     _home->runtime->ready(*std::exchange(_joiner, nullptr));
 }
-} // namespace vui::ui
+} // namespace vui

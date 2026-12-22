@@ -42,21 +42,20 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
 
 // Run `root` in a 300x200 null window: settle, then `act` (which may press, change state and settle
 // again), then close. `rects` is the last layout's hit-test list.
 template <typename C>
-void drive(C &root, std::vector<ui::rect_t> &rects, std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)> act = {})
+void drive(C &root, std::vector<vui::rect_t> &rects, std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)> act = {})
 {
   vio::event_loop_t loop;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, C &root, std::vector<ui::rect_t> &rects, std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)> act) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, C &root, std::vector<vui::rect_t> &rects, std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)> act) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -65,14 +64,14 @@ void drive(C &root, std::vector<ui::rect_t> &rects, std::function<vio::task_t<vo
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {300, 200}});
-                   ui::run_config_t config;
-                   config.on_layout = [&rects](std::span<const ui::draw_item_t> items)
+                   vui::run_config_t config;
+                   config.on_layout = [&rects](std::span<const vui::draw_item_t> items)
                    {
                      rects.clear();
                      for (const auto &item : items)
                        rects.push_back(item.rect);
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    if (act)
                      co_await act(loop, *window);
@@ -91,8 +90,8 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 void click(vui::window_t &window, vui::point_t at)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at});
   window.impl()->on_input(vui::pointer_move_event_t{{900, 900}});
 }
 } // namespace
@@ -101,50 +100,51 @@ TEST_CASE("ui flex: what is left along a row is shared by what grows, and a spac
 {
   struct rows_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // A 200-wide box stretches its row; inside, a spacer takes what the boxes leave.
-      return ui::column_t{.children = {
-                            ui::box_t{.size = {200, 20},
-                                      .color = {0, 0, 0, 0},
-                                      .align_x = ui::align_t::stretch,
-                                      .children = {ui::row_t{.children = {ui::box_t{.size = {20, 20}, .color = red}, ui::spacer_t{}, ui::box_t{.size = {30, 20}, .color = green}}}}},
-                            // 100 wide, two growing boxes 1:3 after 10 and 10 of their own and a gap of 4.
-                            ui::box_t{.size = {100, 10},
-                                      .color = {0, 0, 0, 0},
-                                      .align_x = ui::align_t::stretch,
-                                      .children = {ui::row_t{.gap = 4, .children = {ui::box_t{.size = {10, 10}, .color = red, .grow = 1}, ui::box_t{.size = {10, 10}, .color = green, .grow = 3}}}}},
-                          }};
+      return vui::column_t{.children = {
+                             vui::box_t{.size = {200, 20},
+                                        .color = {0, 0, 0, 0},
+                                        .align_x = vui::align_t::stretch,
+                                        .children = {vui::row_t{.children = {vui::box_t{.size = {20, 20}, .color = red}, vui::spacer_t{}, vui::box_t{.size = {30, 20}, .color = green}}}}},
+                             // 100 wide, two growing boxes 1:3 after 10 and 10 of their own and a
+                             // gap of 4.
+                             vui::box_t{.size = {100, 10},
+                                        .color = {0, 0, 0, 0},
+                                        .align_x = vui::align_t::stretch,
+                                        .children = {vui::row_t{.gap = 4, .children = {vui::box_t{.size = {10, 10}, .color = red, .grow = 1}, vui::box_t{.size = {10, 10}, .color = green, .grow = 3}}}}},
+                           }};
     }
   } root;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(root, rects);
   REQUIRE(rects.size() == 6);
-  CHECK(rects[1] == ui::rect_t{0, 0, 20, 20});
-  CHECK(rects[2] == ui::rect_t{170, 0, 30, 20});
+  CHECK(rects[1] == vui::rect_t{0, 0, 20, 20});
+  CHECK(rects[2] == vui::rect_t{170, 0, 30, 20});
   // 100 - 10 - 10 - 4 = 76 left: 19 and 57.
-  CHECK(rects[4] == ui::rect_t{0, 20, 10 + 19, 10});
-  CHECK(rects[5] == ui::rect_t{10 + 19 + 4, 20, 10 + 57, 10});
+  CHECK(rects[4] == vui::rect_t{0, 20, 10 + 19, 10});
+  CHECK(rects[5] == vui::rect_t{10 + 19 + 4, 20, 10 + 57, 10});
 }
 
 TEST_CASE("ui flex: the window is the root's size, so a column can fill it and stretch across it")
 {
   struct page_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.align = ui::align_t::stretch,
-                          .children = {
-                            ui::box_t{.size = {10, 30}, .color = red},
-                            ui::box_t{.size = {10, 10}, .color = green, .grow = 1},
-                          }};
+      return vui::column_t{.align = vui::align_t::stretch,
+                           .children = {
+                             vui::box_t{.size = {10, 30}, .color = red},
+                             vui::box_t{.size = {10, 10}, .color = green, .grow = 1},
+                           }};
     }
   } root;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(root, rects);
   REQUIRE(rects.size() == 2);
-  CHECK(rects[0] == ui::rect_t{0, 0, 300, 30});
-  CHECK(rects[1] == ui::rect_t{0, 30, 300, 170});
+  CHECK(rects[0] == vui::rect_t{0, 0, 300, 30});
+  CHECK(rects[1] == vui::rect_t{0, 30, 300, 170});
 }
 
 namespace
@@ -154,16 +154,16 @@ struct item_t
   int id = 0;
   int count = 0;
   bool *ended = nullptr;
-  ui::input_source_t press;
+  vui::input_source_t press;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {20 + count, 10}, .color = red, .events = press};
+    return vui::box_t{.size = {20 + count, 10}, .color = red, .events = press};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(press);
+    auto presses = vui::subscribe<vui::press_event_t>(press);
     while (co_await presses)
       ++count;
     if (ended)
@@ -175,17 +175,17 @@ struct item_t
 // The list changes from outside any behaviour, so a press on `poke` is what wakes the page.
 struct list_page_t
 {
-  ui::list_t<item_t> items;
-  ui::input_source_t poke;
+  vui::list_t<item_t> items;
+  vui::input_source_t poke;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = green, .events = poke}, ui::column_t{.gap = 2, .children = items.mount_all()}}};
+    return vui::row_t{.children = {vui::box_t{.size = {10, 10}, .color = green, .events = poke}, vui::column_t{.gap = 2, .children = items.mount_all()}}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(poke);
+    auto presses = vui::subscribe<vui::press_event_t>(poke);
     while (co_await presses)
     {
     }
@@ -202,10 +202,10 @@ TEST_CASE("ui list: items keep their state through inserts, and erasing one ends
   page.items.emplace_back(item_t{.id = 2, .ended = &second_ended});
   struct seen_t
   {
-    std::vector<ui::rect_t> after_insert;
+    std::vector<vui::rect_t> after_insert;
     bool first_ended_at_erase = true;
   } seen;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(page, rects,
         [&page, &rects, &seen, &first_ended](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
@@ -225,14 +225,14 @@ TEST_CASE("ui list: items keep their state through inserts, and erasing one ends
           co_await settle(loop);
         });
   REQUIRE(seen.after_insert.size() == 4);
-  CHECK(seen.after_insert[3] == ui::rect_t{10, 24, 23, 10});
+  CHECK(seen.after_insert[3] == vui::rect_t{10, 24, 23, 10});
   CHECK(!seen.first_ended_at_erase);
   CHECK(first_ended);
   CHECK(page.items.size() == 2);
   CHECK(page.items[1].id == 2);
   CHECK(page.items[1].count == 3);
   REQUIRE(rects.size() == 3);
-  CHECK(rects[2] == ui::rect_t{10, 12, 23, 10});
+  CHECK(rects[2] == vui::rect_t{10, 12, 23, 10});
 }
 
 namespace
@@ -247,10 +247,10 @@ struct badge_t
   props_t props;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {props.highlight ? 40 : 20, 10}, .color = green};
+    return vui::box_t{.size = {props.highlight ? 40 : 20, 10}, .color = green};
   }
 };
 
@@ -259,17 +259,17 @@ struct holder_t
   badge_t badge;
   int selected = 0;
   int other = 0;
-  ui::input_source_t select;
-  ui::input_source_t touch;
+  vui::input_source_t select;
+  vui::input_source_t touch;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red, .events = select}, ui::box_t{.size = {10, 10}, .color = red, .events = touch}, ui::mount(badge, {.highlight = selected == 1})}};
+    return vui::row_t{.children = {vui::box_t{.size = {10, 10}, .color = red, .events = select}, vui::box_t{.size = {10, 10}, .color = red, .events = touch}, vui::mount(badge, {.highlight = selected == 1})}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(select, touch);
+    auto presses = vui::subscribe<vui::press_event_t>(select, touch);
     while (auto press = co_await presses)
     {
       if (press->source == &select)
@@ -290,7 +290,7 @@ TEST_CASE("ui props: a child is rebuilt when its props change, and not when its 
     int views_after_touch = 0;
     bool highlight = false;
   } seen;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(holder, rects,
         [&holder, &seen](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
@@ -321,19 +321,19 @@ struct worker_t
   bool joined = false;
   bool after = false;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {10, 10}};
+    return vui::box_t{.size = {10, 10}};
   }
 
-  static ui::job_t<int> compute(ui::scope_t &scope, std::chrono::milliseconds delay, int value)
+  static vui::job_t<int> compute(vui::scope_t &scope, std::chrono::milliseconds delay, int value)
   {
     if (!co_await vio::sleep(scope.loop(), delay, scope.token()))
       co_return -1;
     co_return value;
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     // A job in the component's own scope, awaited for its result.
     auto spawned = scope.spawn(compute(scope, 5ms, 42));
@@ -341,7 +341,7 @@ struct worker_t
 
     // A child scope: a long job cancelled with it, and joined before the scope ends.
     {
-      ui::scope_t sub(scope);
+      vui::scope_t sub(scope);
       auto slow = sub.spawn(compute(sub, 1h, 9));
       (void)co_await vio::sleep(scope.loop(), 5ms, scope.token());
       sub.cancel();
@@ -358,7 +358,7 @@ struct worker_t
 TEST_CASE("ui scope: a spawned job gives back its result, and a cancelled child scope gives back none")
 {
   worker_t worker;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(worker, rects);
   CHECK(worker.answer == 42);
   // The cancelled sleep resolved, the job returned -1 at once... or its frame was refused first;
@@ -374,24 +374,24 @@ namespace
 struct mixer_t
 {
   vio::tcp_reader_t *reader = nullptr;
-  ui::input_source_t press;
+  vui::input_source_t press;
   int presses = 0;
   int ticks = 0;
   std::vector<std::string> lines;
   bool closed = false;
   bool finished = false;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {10, 10}, .color = red, .events = press};
+    return vui::box_t{.size = {10, 10}, .color = red, .events = press};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto pressed = ui::subscribe<ui::press_event_t>(press);
-    auto ticked = ui::every(scope, 5ms);
-    auto read = ui::lines(scope, *reader);
-    auto events = ui::merge(scope, pressed, ticked, read);
+    auto pressed = vui::subscribe<vui::press_event_t>(press);
+    auto ticked = vui::every(scope, 5ms);
+    auto read = vui::lines(scope, *reader);
+    auto events = vui::merge(scope, pressed, ticked, read);
     while (auto event = co_await events)
     {
       switch (event->index())
@@ -468,7 +468,7 @@ TEST_CASE("ui merge: presses, a timer and a socket's lines arrive in one loop, a
                    mixer.reader = &reader.value();
                    {
                      auto window = vui::window_t::create(*display, {.size = {100, 100}});
-                     auto running = ui::run(*window, mixer);
+                     auto running = vui::run(*window, mixer);
                      // A line split across writes, a CRLF, and an unterminated tail the close ends.
                      const std::string first = "alpha\nbeta\r\ngam";
                      (void)co_await vio::write_tcp(*client, reinterpret_cast<const uint8_t *>(first.data()), first.size());
@@ -476,8 +476,8 @@ TEST_CASE("ui merge: presses, a timer and a socket's lines arrive in one loop, a
                      const std::string second = "ma\nlast";
                      (void)co_await vio::write_tcp(*client, reinterpret_cast<const uint8_t *>(second.data()), second.size());
                      window->impl()->on_input(vui::pointer_move_event_t{{5, 5}});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {5, 5}});
-                     window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {5, 5}});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {5, 5}});
+                     window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {5, 5}});
                      (void)co_await vio::sleep(loop, 20ms);
                      client.reset();
                      for (int i = 0; i < 50 && !mixer.finished; ++i)
@@ -499,15 +499,15 @@ namespace
 {
 struct scaled_child_t
 {
-  ui::input_source_t press;
+  vui::input_source_t press;
   int presses = 0;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::at_t{.x = 5, .y = 5, .children = {ui::box_t{.size = {10, 10}, .color = green, .events = press}}};
+    return vui::at_t{.x = 5, .y = 5, .children = {vui::box_t{.size = {10, 10}, .color = green, .events = press}}};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses_of = ui::subscribe<ui::press_event_t>(press);
+    auto presses_of = vui::subscribe<vui::press_event_t>(press);
     while (co_await presses_of)
       ++presses;
   }
@@ -516,9 +516,9 @@ struct scaled_child_t
 struct scaled_parent_t
 {
   scaled_child_t child;
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.children = {ui::box_t{.size = {10, 10}, .color = red}, ui::mount(child).scaled(2), ui::box_t{.size = {4, 4}, .color = red}}};
+    return vui::row_t{.children = {vui::box_t{.size = {10, 10}, .color = red}, vui::mount(child).scaled(2), vui::box_t{.size = {4, 4}, .color = red}}};
   }
 };
 } // namespace
@@ -526,7 +526,7 @@ struct scaled_parent_t
 TEST_CASE("ui scale: a scaled mount takes up, draws and is hit at its scaled size, without a relayout")
 {
   scaled_parent_t parent;
-  std::vector<ui::rect_t> rects;
+  std::vector<vui::rect_t> rects;
   drive(parent, rects,
         [](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
@@ -536,7 +536,7 @@ TEST_CASE("ui scale: a scaled mount takes up, draws and is hit at its scaled siz
         });
   REQUIRE(rects.size() == 3);
   // The child is 15 units square laid out, 30 drawn: the box after it starts at 10 + 30.
-  CHECK(rects[1] == ui::rect_t{10 + 10, 10, 20, 20});
+  CHECK(rects[1] == vui::rect_t{10 + 10, 10, 20, 20});
   CHECK(rects[2].x == 40);
   CHECK(parent.child.presses == 1);
 }

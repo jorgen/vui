@@ -47,7 +47,6 @@ Copyright (c) 2026 Jørgen Lind
 #if defined(VUI_TEST_FONTS)
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
@@ -56,9 +55,9 @@ std::string font_path(const char *relative)
   return std::string(VUI_TEST_FONTS) + "/" + relative;
 }
 
-ui::font_t load(const char *relative)
+vui::font_t load(const char *relative)
 {
-  auto font = ui::font_t::from_file(font_path(relative));
+  auto font = vui::font_t::from_file(font_path(relative));
   // The message is asked for even when the check holds (doctest -s), and there is no error then.
   REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
   return *font;
@@ -78,14 +77,14 @@ bool on_ci()
 #endif
 }
 
-ui::font_t roboto()
+vui::font_t roboto()
 {
   return load("perf/fonts/Roboto-Regular.ttf");
 }
 
-std::vector<ui::prim_t> of(const std::vector<ui::prim_t> &prims, ui::prim_kind_t kind)
+std::vector<vui::prim_t> of(const std::vector<vui::prim_t> &prims, vui::prim_kind_t kind)
 {
-  std::vector<ui::prim_t> out;
+  std::vector<vui::prim_t> out;
   for (const auto &prim : prims)
   {
     if (prim.kind == kind)
@@ -95,7 +94,7 @@ std::vector<ui::prim_t> of(const std::vector<ui::prim_t> &prims, ui::prim_kind_t
 }
 
 // Coverage summed under a glyph's atlas rectangle.
-long ink(const ui::detail::text_engine_t &engine, const ui::prim_t &prim)
+long ink(const vui::detail::text_engine_t &engine, const vui::prim_t &prim)
 {
   const auto atlas = engine.atlas();
   long sum = 0;
@@ -131,21 +130,21 @@ struct font_folder_t
 
 TEST_CASE("ui canvas: rectangles are whole pixels from one anchor, so neighbours meet exactly")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   engine.set_scale(1.5f);
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   // Cells 7.3 units wide: 10.95 pixels, so their edges fall at fractions a shape would blend.
   for (int column = 0; column < 10; ++column)
     paint->rect(float(column) * 7.3f, 0, 7.3f, 15, {float(column) / 10, 0, 0, 1});
   // Thinner than a pixel, still a pixel.
   paint->rect(0, 20, 0.2f, 0.2f, {1, 1, 1, 1});
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{80, 30}, paint}, 3.25f, 4.5f, prims);
   REQUIRE(prims.size() == 11);
   for (std::size_t i = 0; i < prims.size(); ++i)
   {
     const auto &prim = prims[i];
-    CHECK(prim.kind == ui::prim_kind_t::pixels);
+    CHECK(prim.kind == vui::prim_kind_t::pixels);
     // The anchor is where the canvas is; the shader rounds it, and everything else is whole pixels.
     CHECK(prim.x == 3.25f);
     CHECK(prim.y == 4.5f);
@@ -162,23 +161,23 @@ TEST_CASE("ui canvas: rectangles are whole pixels from one anchor, so neighbours
 
 TEST_CASE("ui canvas: a glyph is the font's own for its code point, on a whole-pixel baseline")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 20);
   CHECK(paint->font(font, 20) == face);
   CHECK(paint->font(font, 21) != face);
   // A space draws nothing; three letters a cell of 12 apart.
   paint->text(face, 0, 16, "A bC", 12, {1, 1, 1, 1});
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{60, 20}, paint}, 0, 0, prims);
   REQUIRE(prims.size() == 3);
   for (const auto &prim : prims)
-    CHECK(prim.kind == ui::prim_kind_t::coverage);
+    CHECK(prim.kind == vui::prim_kind_t::coverage);
 
   // The same glyphs as the font's cmap gives, rasterized into the same atlas text uses: a text_t of
   // "A" at the same size lands on the same atlas rectangle.
-  std::vector<ui::prim_t> text;
+  std::vector<vui::prim_t> text;
   engine.add_text({.text = "A", .size = 20, .font = font}, {}, 0, 0, text);
   REQUIRE(text.size() == 1);
   CHECK(text[0].radii[0] == prims[0].radii[0]);
@@ -189,20 +188,20 @@ TEST_CASE("ui canvas: a glyph is the font's own for its code point, on a whole-p
 
 TEST_CASE("ui canvas: the same paint again is a copy of what it became, wherever it is placed")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 14);
   paint->rect(0, 0, 10, 10, {0, 0, 1, 1});
   paint->text(face, 0, 12, "cached", 8, {1, 1, 1, 1});
-  std::vector<ui::prim_t> first;
+  std::vector<vui::prim_t> first;
   engine.begin_layout();
   engine.add_canvas({{60, 20}, paint}, 0, 0, first);
   REQUIRE(first.size() == 7);
 
   // Behind the cache's back the paint is emptied: what comes out is still what it was, moved.
-  const_cast<ui::paint_t &>(*paint).clear();
-  std::vector<ui::prim_t> again;
+  const_cast<vui::paint_t &>(*paint).clear();
+  std::vector<vui::prim_t> again;
   engine.begin_layout();
   engine.add_canvas({{60, 20}, paint}, 5, 7, again);
   REQUIRE(again.size() == first.size());
@@ -213,20 +212,20 @@ TEST_CASE("ui canvas: the same paint again is a copy of what it became, wherever
   engine.begin_layout();
   engine.begin_layout();
   engine.begin_layout();
-  std::vector<ui::prim_t> later;
+  std::vector<vui::prim_t> later;
   engine.add_canvas({{60, 20}, paint}, 0, 0, later);
   CHECK(later.empty());
 }
 
 TEST_CASE("ui canvas: a new scale converts the paint again")
 {
-  ui::detail::text_engine_t engine;
-  auto paint = std::make_shared<ui::paint_t>();
+  vui::detail::text_engine_t engine;
+  auto paint = std::make_shared<vui::paint_t>();
   paint->rect(0, 0, 10, 10, {0, 0, 1, 1});
-  std::vector<ui::prim_t> one;
+  std::vector<vui::prim_t> one;
   engine.add_canvas({{10, 10}, paint}, 0, 0, one);
   engine.set_scale(2);
-  std::vector<ui::prim_t> two;
+  std::vector<vui::prim_t> two;
   engine.add_canvas({{10, 10}, paint}, 0, 0, two);
   REQUIRE(one.size() == 1);
   REQUIRE(two.size() == 1);
@@ -236,33 +235,33 @@ TEST_CASE("ui canvas: a new scale converts the paint again")
 
 TEST_CASE("ui canvas: decorations: solid, double, dotted, dashed and curly, continuous across cells")
 {
-  ui::detail::text_engine_t engine;
-  const auto line = [&](ui::line_style_t style, float x, float width)
+  vui::detail::text_engine_t engine;
+  const auto line = [&](vui::line_style_t style, float x, float width)
   {
-    auto paint = std::make_shared<ui::paint_t>();
+    auto paint = std::make_shared<vui::paint_t>();
     paint->line(style, x, 10, width, 1, {1, 1, 1, 1});
-    std::vector<ui::prim_t> prims;
+    std::vector<vui::prim_t> prims;
     engine.add_canvas({{100, 20}, paint}, 0, 0, prims);
     return prims;
   };
-  const auto solid = line(ui::line_style_t::solid, 0, 40);
+  const auto solid = line(vui::line_style_t::solid, 0, 40);
   REQUIRE(solid.size() == 1);
   CHECK(solid[0].width == 40);
   CHECK(solid[0].height == 1);
   CHECK(solid[0].radii[3] == 10);
 
-  const auto twice = line(ui::line_style_t::double_line, 0, 40);
+  const auto twice = line(vui::line_style_t::double_line, 0, 40);
   REQUIRE(twice.size() == 2);
   CHECK(twice[1].radii[3] - twice[0].radii[3] == 2);
 
   // Dots of one pixel every two; drawn a cell of 7 at a time, the dots are where one long line
   // puts them.
-  const auto dots = line(ui::line_style_t::dotted, 0, 42);
+  const auto dots = line(vui::line_style_t::dotted, 0, 42);
   CHECK(dots.size() == 21);
   std::vector<float> cells;
   for (int cell = 0; cell < 6; ++cell)
   {
-    for (const auto &prim : line(ui::line_style_t::dotted, float(cell) * 7, 7))
+    for (const auto &prim : line(vui::line_style_t::dotted, float(cell) * 7, 7))
       cells.push_back(prim.radii[2]);
   }
   std::vector<float> whole;
@@ -270,23 +269,23 @@ TEST_CASE("ui canvas: decorations: solid, double, dotted, dashed and curly, cont
     whole.push_back(prim.radii[2]);
   CHECK(cells == whole);
 
-  const auto dashes = line(ui::line_style_t::dashed, 0, 60);
+  const auto dashes = line(vui::line_style_t::dashed, 0, 60);
   REQUIRE(dashes.size() >= 5);
   CHECK(dashes[0].width == 4);
   CHECK(dashes[1].radii[2] - dashes[0].radii[2] == 6);
 
   // A wave is mitred segments, between the line's first and third pixel rows.
-  const auto wave = line(ui::line_style_t::curly, 0, 30);
+  const auto wave = line(vui::line_style_t::curly, 0, 30);
   REQUIRE(wave.size() >= 9);
   for (const auto &prim : wave)
   {
-    CHECK(prim.kind == ui::prim_kind_t::segment);
+    CHECK(prim.kind == vui::prim_kind_t::segment);
     CHECK(prim.y >= 10);
     CHECK(prim.y <= 13);
   }
   // Two halves end and start at the same point, so a wave drawn by the cell is one wave.
-  const auto left = line(ui::line_style_t::curly, 0, 13);
-  const auto right = line(ui::line_style_t::curly, 13, 17);
+  const auto left = line(vui::line_style_t::curly, 0, 13);
+  const auto right = line(vui::line_style_t::curly, 13, 17);
   CHECK(left.back().radii[0] == doctest::Approx(right.front().x));
   CHECK(left.back().radii[1] == doctest::Approx(right.front().y));
 }
@@ -314,9 +313,9 @@ TEST_CASE("ui canvas: cell metrics are whole pixels at the scale asked for")
 
 TEST_CASE("ui canvas: a grid of 12,000 cells becomes one prim each for its colour and its glyph")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 14);
   constexpr int columns = 200;
   constexpr int rows = 60;
@@ -329,12 +328,12 @@ TEST_CASE("ui canvas: a grid of 12,000 cells becomes one prim each for its colou
       paint->glyph(face, float(column) * 8, float(row) * 16 + 12, char32_t('!' + (row * columns + column) % 90), {1, 1, 1, 1});
     }
   }
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   const auto started = std::chrono::steady_clock::now();
   engine.begin_layout();
   engine.add_canvas({{columns * 8, rows * 16}, paint}, 0, 0, prims);
   const auto converted = std::chrono::steady_clock::now();
-  std::vector<ui::prim_t> again;
+  std::vector<vui::prim_t> again;
   engine.begin_layout();
   engine.add_canvas({{columns * 8, rows * 16}, paint}, 0, 0, again);
   const auto copied = std::chrono::steady_clock::now();
@@ -349,25 +348,25 @@ TEST_CASE("ui faces: a family's bold is found beside it by name and checked by w
   font_folder_t folder;
   const auto regular_path = folder.add("perf/fonts/Roboto-Regular.ttf", "Family-Regular.ttf");
   folder.add("test/api/fonts/NotoSans-Bold.ttf", "Family-Bold.ttf");
-  auto regular = ui::font_t::from_file(regular_path);
+  auto regular = vui::font_t::from_file(regular_path);
   REQUIRE(regular.has_value());
-  CHECK(regular->style() == ui::font_style_t::regular);
+  CHECK(regular->style() == vui::font_style_t::regular);
 
-  const auto bold = regular->styled(ui::font_style_t::bold);
-  CHECK(bold.style() == ui::font_style_t::bold);
+  const auto bold = regular->styled(vui::font_style_t::bold);
+  CHECK(bold.style() == vui::font_style_t::bold);
   CHECK_FALSE(bold.synthetic());
   CHECK(bold != *regular);
   // Asked again, the same face: found once and kept.
-  CHECK(regular->styled(ui::font_style_t::bold) == bold);
+  CHECK(regular->styled(vui::font_style_t::bold) == bold);
   // And from the bold, back to the family's regular.
-  CHECK(bold.styled(ui::font_style_t::regular) == *regular);
+  CHECK(bold.styled(vui::font_style_t::regular) == *regular);
 
   // There is no italic: the regular face, slanted when it is drawn.
-  const auto italic = regular->styled(ui::font_style_t::italic);
-  CHECK(italic.style() == ui::font_style_t::italic);
+  const auto italic = regular->styled(vui::font_style_t::italic);
+  CHECK(italic.style() == vui::font_style_t::italic);
   CHECK(italic.synthetic());
   // A bold italic is made from the real bold rather than from the regular.
-  const auto bold_italic = regular->styled(ui::font_style_t::bold_italic);
+  const auto bold_italic = regular->styled(vui::font_style_t::bold_italic);
   CHECK(bold_italic.synthetic());
   CHECK(bold_italic.data() != italic.data());
 }
@@ -378,33 +377,33 @@ TEST_CASE("ui faces: Windows' short names, and a file named bold that is not ref
   const auto short_path = folder.add("perf/fonts/Roboto-Regular.ttf", "fam.ttf");
   folder.add("test/api/fonts/NotoSans-Bold.ttf", "famb.ttf");
   folder.add("test/api/fonts/notosansitalic.ttf", "fami.ttf");
-  auto font = ui::font_t::from_file(short_path);
+  auto font = vui::font_t::from_file(short_path);
   REQUIRE(font.has_value());
-  CHECK_FALSE(font->styled(ui::font_style_t::bold).synthetic());
-  CHECK_FALSE(font->styled(ui::font_style_t::italic).synthetic());
-  CHECK(font->styled(ui::font_style_t::italic).style() == ui::font_style_t::italic);
+  CHECK_FALSE(font->styled(vui::font_style_t::bold).synthetic());
+  CHECK_FALSE(font->styled(vui::font_style_t::italic).synthetic());
+  CHECK(font->styled(vui::font_style_t::italic).style() == vui::font_style_t::italic);
 
   // A regular face under a bold name is not taken for the bold.
   const auto liar_path = folder.add("perf/fonts/Roboto-Regular.ttf", "Liar.ttf");
   folder.add("perf/fonts/Roboto-Regular.ttf", "Liar-Bold.ttf");
-  auto liar = ui::font_t::from_file(liar_path);
+  auto liar = vui::font_t::from_file(liar_path);
   REQUIRE(liar.has_value());
-  CHECK(liar->styled(ui::font_style_t::bold).synthetic());
+  CHECK(liar->styled(vui::font_style_t::bold).synthetic());
 }
 
 TEST_CASE("ui faces: synthetic bold inks more and synthetic italic leans, in text and on a canvas")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto regular = roboto();
-  const auto bold = regular.styled(ui::font_style_t::bold);
-  const auto italic = regular.styled(ui::font_style_t::italic);
+  const auto bold = regular.styled(vui::font_style_t::bold);
+  const auto italic = regular.styled(vui::font_style_t::italic);
   REQUIRE(bold.synthetic());
   REQUIRE(italic.synthetic());
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   paint->glyph(paint->font(regular, 24), 0, 20, U'l', {1, 1, 1, 1});
   paint->glyph(paint->font(bold, 24), 20, 20, U'l', {1, 1, 1, 1});
   paint->glyph(paint->font(italic, 24), 40, 20, U'l', {1, 1, 1, 1});
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{60, 30}, paint}, 0, 0, prims);
   REQUIRE(prims.size() == 3);
   CHECK(ink(engine, prims[1]) > ink(engine, prims[0]) * 11 / 10);
@@ -413,15 +412,15 @@ TEST_CASE("ui faces: synthetic bold inks more and synthetic italic leans, in tex
   CHECK(prims[2].width > prims[0].width + 2);
 
   // A text_t's style draws the same faces.
-  std::vector<ui::prim_t> text;
-  engine.add_text({.text = "l", .size = 24, .font = regular, .style = ui::font_style_t::bold}, {}, 0, 0, text);
+  std::vector<vui::prim_t> text;
+  engine.add_text({.text = "l", .size = 24, .font = regular, .style = vui::font_style_t::bold}, {}, 0, 0, text);
   REQUIRE(text.size() == 1);
   CHECK(text[0].radii[0] == prims[1].radii[0]);
 }
 
 TEST_CASE("ui fallback: a code point the font lacks comes from a system font, in the same style")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   // Roboto has no CJK, no box drawing and no snowman.
   const auto font = roboto();
   REQUIRE_FALSE(font.has_glyph(U'☃'));
@@ -439,16 +438,16 @@ TEST_CASE("ui fallback: a code point the font lacks comes from a system font, in
   // Remembered: the same answer, the same pointer.
   CHECK(engine.resolve(font, U'☃').font == snowman.font);
   // A bold cell's fallback is bold too.
-  const auto bold = engine.resolve(font.styled(ui::font_style_t::bold), U'☃');
-  CHECK(bold.font->style() == ui::font_style_t::bold);
+  const auto bold = engine.resolve(font.styled(vui::font_style_t::bold), U'☃');
+  CHECK(bold.font->style() == vui::font_style_t::bold);
 
   // On a canvas, and in a grid text_t, the glyph is drawn rather than the font's empty box.
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   paint->glyph(paint->font(font, 20), 0, 16, U'☃', {1, 1, 1, 1});
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{20, 20}, paint}, 0, 0, prims);
   REQUIRE(prims.size() == 1);
-  std::vector<ui::prim_t> grid;
+  std::vector<vui::prim_t> grid;
   engine.add_text({.text = "☃", .size = 20, .font = font, .advance = 12}, {}, 0, 0, grid);
   REQUIRE(grid.size() == 1);
   CHECK(grid[0].radii[0] == prims[0].radii[0]);
@@ -456,7 +455,7 @@ TEST_CASE("ui fallback: a code point the font lacks comes from a system font, in
 
 TEST_CASE("ui fallback: an emoji comes from a colour font in colour, through the image atlas")
 {
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
   const auto face = engine.resolve(font, U'😀');
   if (*face.font == font || !face.font->has_glyph(U'😀'))
@@ -464,15 +463,15 @@ TEST_CASE("ui fallback: an emoji comes from a colour font in colour, through the
     MESSAGE("no system font here has U+1F600; colour glyphs not checked");
     return;
   }
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   paint->glyph(paint->font(font, 32), 4, 30, U'😀', {1, 1, 1, 1});
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{40, 40}, paint}, 0, 0, prims);
   REQUIRE(prims.size() == 1);
-  if (prims[0].kind != ui::prim_kind_t::image)
+  if (prims[0].kind != vui::prim_kind_t::image)
   {
     MESSAGE("the font that has U+1F600 has no colour layers here; drawn as coverage");
-    CHECK(prims[0].kind == ui::prim_kind_t::coverage);
+    CHECK(prims[0].kind == vui::prim_kind_t::coverage);
     return;
   }
   // A face of about 32 pixels, in colour: some texel is far from grey.
@@ -498,14 +497,14 @@ namespace
 // separately so that blinking it costs the grid nothing.
 struct cells_t
 {
-  ui::font_t font;
-  std::shared_ptr<const ui::paint_t> grid;
+  vui::font_t font;
+  std::shared_ptr<const vui::paint_t> grid;
   bool cursor = true;
-  ui::input_source_t blink;
+  vui::input_source_t blink;
 
   void paint(const std::string &text)
   {
-    auto paint = std::make_shared<ui::paint_t>();
+    auto paint = std::make_shared<vui::paint_t>();
     const auto face = paint->font(font, 14);
     for (int column = 0; column < int(text.size()); ++column)
       paint->rect(float(column) * 8, 0, 8, 16, {0.1f * float(column), 0.2f, 0.3f, 1});
@@ -513,20 +512,20 @@ struct cells_t
     grid = std::move(paint);
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    auto caret = std::make_shared<ui::paint_t>();
+    auto caret = std::make_shared<vui::paint_t>();
     if (cursor)
       caret->rect(0, 0, 2, 16, {1, 1, 0, 1});
-    return ui::column_t{.children = {
-                          ui::box_t{.children = {ui::canvas_t{{80, 16}, grid}, ui::canvas_t{{80, 16}, caret}}},
-                          ui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}, .events = blink},
-                        }};
+    return vui::column_t{.children = {
+                           vui::box_t{.children = {vui::canvas_t{{80, 16}, grid}, vui::canvas_t{{80, 16}, caret}}},
+                           vui::box_t{.size = {10, 10}, .color = {1, 0, 0, 1}, .events = blink},
+                         }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(blink);
+    auto presses = vui::subscribe<vui::press_event_t>(blink);
     while (co_await presses)
       cursor = !cursor;
   }
@@ -536,9 +535,9 @@ struct cells_t
 TEST_CASE("ui canvas: a component draws its paint, and a cursor blinking beside it costs the grid nothing")
 {
   vio::event_loop_t loop;
-  std::vector<std::vector<ui::prim_t>> frames;
+  std::vector<std::vector<vui::prim_t>> frames;
   run_gui_test(loop,
-               [](vio::event_loop_t &loop, std::vector<std::vector<ui::prim_t>> &frames) -> vio::task_t<void>
+               [](vio::event_loop_t &loop, std::vector<std::vector<vui::prim_t>> &frames) -> vio::task_t<void>
                {
                  vui::display_config_t display_config;
                  display_config.backend = "null";
@@ -549,15 +548,15 @@ TEST_CASE("ui canvas: a component draws its paint, and a cursor blinking beside 
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
                    cells_t cells{roboto()};
                    cells.paint("hello");
-                   ui::run_config_t config;
-                   config.on_display_list = [&frames](const ui::display_list_t &list) { frames.emplace_back(list.prims.begin(), list.prims.end()); };
-                   auto running = ui::run(*window, cells, std::move(config));
+                   vui::run_config_t config;
+                   config.on_display_list = [&frames](const vui::display_list_t &list) { frames.emplace_back(list.prims.begin(), list.prims.end()); };
+                   auto running = vui::run(*window, cells, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    const auto grid = cells.grid;
                    window->impl()->on_input(vui::pointer_move_event_t{{5, 21}});
                    (void)co_await vio::sleep(loop, 10ms);
-                   window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {5, 21}});
-                   window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {5, 21}});
+                   window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {5, 21}});
+                   window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {5, 21}});
                    (void)co_await vio::sleep(loop, 40ms);
                    CHECK(cells.grid == grid);
                    CHECK_FALSE(cells.cursor);
@@ -569,34 +568,34 @@ TEST_CASE("ui canvas: a component draws its paint, and a cursor blinking beside 
   REQUIRE(frames.size() >= 2);
   // Five cells, four glyphs ("l" twice is two prims), a cursor and the button's box.
   const auto &first = frames.front();
-  CHECK(of(first, ui::prim_kind_t::pixels).size() == 6);
-  CHECK(of(first, ui::prim_kind_t::coverage).size() == 5);
+  CHECK(of(first, vui::prim_kind_t::pixels).size() == 6);
+  CHECK(of(first, vui::prim_kind_t::coverage).size() == 5);
   const auto &last = frames.back();
-  CHECK(of(last, ui::prim_kind_t::pixels).size() == 5);
-  CHECK(of(last, ui::prim_kind_t::coverage).size() == 5);
+  CHECK(of(last, vui::prim_kind_t::pixels).size() == 5);
+  CHECK(of(last, vui::prim_kind_t::coverage).size() == 5);
 }
 
 TEST_CASE("vulkan: cells at 1.5x on a fractional origin cover every pixel once, with no seam")
 {
   // Two hundred cells of alternating colour, 7.3 units wide, at an origin a third of a unit in.
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   for (int column = 0; column < 30; ++column)
-    paint->rect(float(column) * 7.3f, 0, 7.3f, 10, column % 2 ? ui::color_t{1, 0, 0, 1} : ui::color_t{0, 0, 1, 1});
-  ui::detail::text_engine_t engine;
+    paint->rect(float(column) * 7.3f, 0, 7.3f, 10, column % 2 ? vui::color_t{1, 0, 0, 1} : vui::color_t{0, 0, 1, 1});
+  vui::detail::text_engine_t engine;
   engine.set_scale(1.5f);
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{220, 10}, paint}, 0, 0, prims);
-  ui::run_t run{0, std::uint32_t(prims.size()), 1.0f / 3.0f, 2.2f, 1};
-  ui::display_list_t list;
+  vui::run_t run{0, std::uint32_t(prims.size()), 1.0f / 3.0f, 2.2f, 1};
+  vui::display_list_t list;
   list.prims = prims;
-  list.runs = std::span<const ui::run_t>(&run, 1);
+  list.runs = std::span<const vui::run_t>(&run, 1);
   list.background = {0, 1, 0, 1};
   list.logical = {240, 20};
   list.framebuffer = {360, 30};
   list.scale = 1.5f;
   list.atlas = engine.atlas();
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -630,19 +629,19 @@ TEST_CASE("ui fallback: Japanese and Korean cells resolve once, quickly, and are
   // yat drew these through a canvas and its window stopped answering for seconds: every fallback
   // font was read a character at a time through a stream iterator. Now a file is one read, and each
   // code point is looked up once per font, found or not.
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   const auto font = roboto();
   const char32_t cells[] = {U'\u65e5', U'\u672c', U'\u8a9e', U'\ud55c', U'\uad6d', U'\uc5b4', U'\u4e2d'};
-  auto paint = std::make_shared<ui::paint_t>();
+  auto paint = std::make_shared<vui::paint_t>();
   const auto regular = paint->font(font, 14);
-  const auto bold = paint->font(font.styled(ui::font_style_t::bold), 14);
+  const auto bold = paint->font(font.styled(vui::font_style_t::bold), 14);
   for (std::size_t i = 0; i < std::size(cells); ++i)
   {
     paint->glyph(regular, float(i) * 16, 14, cells[i], {1, 1, 1, 1});
     paint->glyph(bold, float(i) * 16, 30, cells[i], {1, 1, 1, 1});
   }
   const auto started = std::chrono::steady_clock::now();
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_canvas({{120, 40}, paint}, 0, 0, prims);
   const auto took = std::chrono::steady_clock::now() - started;
   MESSAGE("seven CJK cells, regular and bold, resolved and drawn in " << std::chrono::duration<double, std::milli>(took).count() << " ms");
@@ -664,9 +663,9 @@ TEST_CASE("ui fallback: Japanese and Korean cells resolve once, quickly, and are
   }
   CHECK(prims.size() == std::size(cells) * 2);
   // A second paint of the same cells finds every answer remembered.
-  auto again = std::make_shared<ui::paint_t>(*paint);
+  auto again = std::make_shared<vui::paint_t>(*paint);
   const auto second = std::chrono::steady_clock::now();
-  std::vector<ui::prim_t> more;
+  std::vector<vui::prim_t> more;
   engine.add_canvas({{120, 40}, again}, 0, 0, more);
   CHECK(std::chrono::steady_clock::now() - second < std::chrono::milliseconds(200));
   CHECK(more.size() == prims.size());

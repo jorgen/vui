@@ -29,7 +29,7 @@ struct row_t
   int number = 0;
   int count = 0;
   std::string status;
-  ui::input_source_t select, inc, dec, work, remove;
+  vui::input_source_t select, inc, dec, work, remove;
 ```
 
 A row has its own state, `count` and `status`, which no one else needs. Whether it is selected
@@ -41,19 +41,19 @@ is not its own to decide: the list knows, and tells the row through `props`.
 ```cpp
 struct app_t
 {
-  ui::list_t<row_t> rows;
-  ui::input_source_t add;
+  vui::list_t<row_t> rows;
+  vui::input_source_t add;
   int next = 1;
   const row_t *selected = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> children;
+    std::vector<vui::node_t> children;
     for (std::size_t i = 0; i < rows.size(); ++i)
       children.push_back(rows.mount(i, row_t::props_t{.selected = &rows[i] == selected}));
 ```
 
-`ui::list_t` keeps each row at one address for its whole life. That address is the row's
+`vui::list_t` keeps each row at one address for its whole life. That address is the row's
 identity, so a row keeps its count when rows are added above it or removed around it. There are
 no keys.
 
@@ -67,9 +67,9 @@ because selecting and removing are the list's business:
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-ui::behaviour_t watch_row(ui::scope_t &, row_t &row)
+vui::behaviour_t watch_row(vui::scope_t &, row_t &row)
 {
-  auto presses = ui::subscribe<ui::press_event_t>(row.select, row.remove);
+  auto presses = vui::subscribe<vui::press_event_t>(row.select, row.remove);
   while (auto press = co_await presses)
   {
     if (press->source == &row.select)
@@ -95,7 +95,7 @@ freed once that has happened.
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-static ui::job_t<int> crunch(ui::scope_t &scope, row_t &row)
+static vui::job_t<int> crunch(vui::scope_t &scope, row_t &row)
 {
   int total = 0;
   for (int step = 1; step <= 3; ++step)
@@ -116,7 +116,7 @@ The row runs it in a child scope:
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-ui::scope_t sub(scope);
+vui::scope_t sub(scope);
 auto result = sub.spawn(crunch(sub, *this));
 auto value = co_await result;
 co_await sub.join();
@@ -133,8 +133,8 @@ Each row stretches to the window's width, and a spacer pushes its buttons to the
 
 <!-- from: examples/ui_list.cpp -->
 ```cpp
-ui::text_t{.text = status, .size = 14, .color = accent},
-ui::spacer_t{},
+vui::text_t{.text = status, .size = 14, .color = accent},
+vui::spacer_t{},
 button(dec, "\xE2\x88\x92"),
 ```
 

@@ -2,7 +2,7 @@
 // target (G106). Compiled by: slangc from ui.slang, -DVUI_CLIP_Y_UP -target glsl, made 4.10 core.
 #pragma once
 
-namespace vui::ui::detail::shaders
+namespace vui::detail::shaders
 {
 inline constexpr char ui_glsl_vertex[] =
   R"glsl(#version 410 core
@@ -1074,4 +1074,4 @@ void main()
 
 
 )glsl";
-} // namespace vui::ui::detail::shaders
+} // namespace vui::detail::shaders

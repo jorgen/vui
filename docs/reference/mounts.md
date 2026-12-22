@@ -1,9 +1,9 @@
 # Mounts
 
-[`ui::mount`](components.md#uimount) returns a `mount_t`: a child component in its parent's view.
+[`vui::mount`](components.md#vuimount) returns a `mount_t`: a child component in its parent's view.
 Four members change how the child is shown. Each returns the mount, so they chain onto the call.
 
-`#include <vui/ui/ui.h>`, namespace `vui::ui`
+`#include <vui/ui/ui.h>`, namespace `vui`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -17,15 +17,15 @@ mount_t on_top(const input_source_t &dismiss_) &&
 
 | Call | What it does |
 | --- | --- |
-| [`ui::mount(child).scaled(2)`](#scaled) | Draws the child at another size: zoom. |
-| [`ui::mount(menu).on_top(close)`](#popups) | Shows the child over everything else: a popup. |
-| [`ui::mount(page).lazy({800, 1100})`](#lazy-children) | Makes the child only when it comes into view. |
-| [`ui::mount(panel).dockable({.title = "Log"})`](#dockable-panels) | Makes the child a panel the user can move and float. |
+| [`vui::mount(child).scaled(2)`](#scaled) | Draws the child at another size: zoom. |
+| [`vui::mount(menu).on_top(close)`](#popups) | Shows the child over everything else: a popup. |
+| [`vui::mount(page).lazy({800, 1100})`](#lazy-children) | Makes the child only when it comes into view. |
+| [`vui::mount(panel).dockable({.title = "Log"})`](#dockable-panels) | Makes the child a panel the user can move and float. |
 
 ## Scaled
 
 ```cpp
-ui::mount(page).scaled(zoom)
+vui::mount(page).scaled(zoom)
 ```
 
 Draws the child `factor` times its size without laying it out again. The GPU does the scaling:
@@ -42,7 +42,7 @@ this way.
 ## Popups
 
 ```cpp
-ui::at_t{.x = menu_x, .y = menu_y, .children = {ui::mount(menu).on_top(close)}}
+vui::at_t{.x = menu_x, .y = menu_y, .children = {vui::mount(menu).on_top(close)}}
 ```
 
 A popup is placed where the parent puts it but takes no room there. It is drawn after everything
@@ -52,10 +52,10 @@ else, takes input first, and is moved to stay inside the window.
 input source and not to what lies under it. That is how a menu closes:
 
 ```cpp
-ui::input_source_t close;
+vui::input_source_t close;
 
 // in behave():
-auto outside = ui::subscribe<ui::press_event_t>(close);
+auto outside = vui::subscribe<vui::press_event_t>(close);
 while (co_await outside)
   menu_open = false;
 ```
@@ -67,7 +67,7 @@ this for you.
 ## Lazy children
 
 ```cpp
-ui::mount(page).lazy({800, 1100})
+vui::mount(page).lazy({800, 1100})
 ```
 
 A lazy child's view does not run, and nothing of it is laid out or drawn, until the place its
@@ -82,7 +82,7 @@ waits.
 
 <!-- from: examples/ui_tree.cpp -->
 ```cpp
-auto row = ui::mount(rows[i], row_t::props_t{hot ? hot_cell : -1, hot ? value : 0});
+auto row = vui::mount(rows[i], row_t::props_t{hot ? hot_cell : -1, hot ? value : 0});
 if (shown->lazy)
   nodes.push_back(std::move(row).lazy({int(rows[i].cells.size()) * cell_width, shown->cell_height}));
 ```
@@ -100,28 +100,28 @@ concept has_in_view = requires(C &c) {
 ```
 
 One lazy child can also make only the part of itself that is in view. Give it a member
-`ui::rect_t in_view`. Before its view runs, the toolkit sets the member to the part of the child
+`vui::rect_t in_view`. Before its view runs, the toolkit sets the member to the part of the child
 that is in view, with half a view's worth around it, in the child's own units.
 
 ```cpp
 struct long_list_t
 {
-  ui::rect_t in_view;
+  vui::rect_t in_view;
   std::vector<std::string> names;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const int first = std::max(0, in_view.y / row_height);
     const int last = std::min(int(names.size()), (in_view.y + in_view.height) / row_height + 1);
-    std::vector<ui::node_t> rows;
+    std::vector<vui::node_t> rows;
     for (int i = first; i < last; ++i)
-      rows.push_back(ui::at_t{.y = float(i * row_height), .children = {ui::text_t{.text = names[i]}}});
-    return ui::at_t{.children = std::move(rows)};
+      rows.push_back(vui::at_t{.y = float(i * row_height), .children = {vui::text_t{.text = names[i]}}});
+    return vui::at_t{.children = std::move(rows)};
   }
 };
 
 // in the parent's view:
-ui::mount(list).lazy({400, int(list.names.size()) * row_height})
+vui::mount(list).lazy({400, int(list.names.size()) * row_height})
 ```
 
 The view runs again only when what is in view leaves the part it was last given. Scrolling by
@@ -130,7 +130,7 @@ less than that moves what was made and runs nothing.
 ## Dockable panels
 
 ```cpp
-ui::mount(inspector).dockable({.title = "Inspector"})
+vui::mount(inspector).dockable({.title = "Inspector"})
 ```
 
 A dockable child is a panel. It is shown under a tab with its title, and the user drags the tab
@@ -149,7 +149,7 @@ room, and the panel returns there when its floating window is closed.
 ### `dock_space`
 
 ```cpp
-ui::box_t{.grow = 1, .children = {ui::mount(document).dock_space()}}
+vui::box_t{.grow = 1, .children = {vui::mount(document).dock_space()}}
 ```
 
 Marks a child as what panels are docked around, as the document is in an editor. It stays where
@@ -158,10 +158,10 @@ divider to drag, and the child has the room that is left. Mount it in a box that
 
 <!-- from: examples/ui_dock.cpp -->
 ```cpp
-ui::row_t middle{.align = ui::align_t::stretch, .grow = 1};
-middle.children.push_back(ui::mount(files).dockable({.title = "Files"}));
-middle.children.push_back(ui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(document).dock_space()}});
-middle.children.push_back(ui::mount(inspector).dockable({.title = "Inspector"}));
+vui::row_t middle{.align = vui::align_t::stretch, .grow = 1};
+middle.children.push_back(vui::mount(files).dockable({.title = "Files"}));
+middle.children.push_back(vui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(document).dock_space()}});
+middle.children.push_back(vui::mount(inspector).dockable({.title = "Inspector"}));
 ```
 
 ### `dock_t` and `dock_style_t`

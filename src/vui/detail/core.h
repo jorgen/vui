@@ -708,18 +708,18 @@ struct subscribed_event<T>
 };
 
 template <typename... Ts>
-class subscription_awaitable_t : value_waiter_t<window_event_t>
+class window_subscription_awaitable_t : value_waiter_t<window_event_t>
 {
 public:
   using event_t = typename subscribed_event<Ts...>::type;
 
-  explicit subscription_awaitable_t(subscription_impl_t *subscription) noexcept
+  explicit window_subscription_awaitable_t(subscription_impl_t *subscription) noexcept
     : _subscription(subscription)
   {
   }
-  subscription_awaitable_t(const subscription_awaitable_t &) = delete;
-  subscription_awaitable_t &operator=(const subscription_awaitable_t &) = delete;
-  ~subscription_awaitable_t()
+  window_subscription_awaitable_t(const window_subscription_awaitable_t &) = delete;
+  window_subscription_awaitable_t &operator=(const window_subscription_awaitable_t &) = delete;
+  ~window_subscription_awaitable_t()
   {
     if (list)
       list->remove(*this);

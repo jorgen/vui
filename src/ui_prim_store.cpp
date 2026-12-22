@@ -25,7 +25,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <algorithm>
 #include <iterator>
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 const prim_store_t::plan_t &prim_store_t::plan(const display_list_t &list, std::uint64_t completed)
 {
@@ -227,4 +227,4 @@ void prim_store_t::let_go(const held_t &range)
 {
   _waiting.push_back(range);
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail

@@ -59,7 +59,7 @@ bytes. `format(name)` gives the bytes, or `nullptr`.
 
 ## Starting a drag
 
-### `ui::start_drag`
+### `vui::start_drag`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
@@ -72,22 +72,22 @@ Begins a drag from the input source the left button is held on. Call it from tha
 mean it:
 
 ```cpp
-auto drags = ui::subscribe<ui::drag_event_t>(chip);
+auto drags = vui::subscribe<vui::drag_event_t>(chip);
 vui::point_t pressed_at;
 bool dragging = false;
 while (auto drag = co_await drags)
 {
-  if (drag->phase == ui::drag_phase_t::begin)
+  if (drag->phase == vui::drag_phase_t::begin)
   {
     pressed_at = drag->position;
     dragging = false;
   }
-  else if (drag->phase == ui::drag_phase_t::move && !dragging
+  else if (drag->phase == vui::drag_phase_t::move && !dragging
            && std::hypot(drag->position.x - pressed_at.x, drag->position.y - pressed_at.y) >= 5)
   {
-    dragging = ui::start_drag(scope, vui::drag_data_t{.text = label});
+    dragging = vui::start_drag(scope, vui::drag_data_t{.text = label});
   }
-  else if (drag->phase == ui::drag_phase_t::end && dragging)
+  else if (drag->phase == vui::drag_phase_t::end && dragging)
   {
     if (drag->dropped == vui::drop_action_t::move)
       remove_chip();                  // a move of text is the source's to finish
@@ -106,18 +106,18 @@ another of the program's windows, or on another program.
 
 ### `drop_event_t`
 
-<!-- from: src/vui/ui/ui.h -->
+<!-- from: src/vui/events.h -->
 ```cpp
 struct drop_event_t
 {
-  const input_source_t *source = nullptr;
   drop_phase_t phase = drop_phase_t::enter;
   point_t position;
   modifier_t modifiers = modifier_t::none;
   drop_action_t allowed = drop_action_t::none;
   std::shared_ptr<const drag_data_t> data;
-  bool from_here = false;
   drop_action_t action = drop_action_t::none;
+  const input_source_t *source = nullptr;
+  bool from_here = false;
 };
 ```
 
@@ -139,7 +139,7 @@ On `enter` and `over`, answer with the input source's
 [`accept_drop`](input.md#input_source_t). On `drop`, do what `action` says:
 
 ```cpp
-auto drops = ui::subscribe<ui::drop_event_t>(zone);
+auto drops = vui::subscribe<vui::drop_event_t>(zone);
 while (auto drop = co_await drops)
 {
   switch (drop->phase)
@@ -160,10 +160,12 @@ while (auto drop = co_await drops)
 
 | Field | Meaning |
 | --- | --- |
-| `allowed` | What the source allows. |
+| `position` | Where the pointer is, in window layout units. |
+| `allowed` | What the dragging side allows. |
 | `data` | What is dragged. Some window systems show it only on the drop; until then it is empty. |
+| `action` | On `drop`: the one action to do. It is what the dragging side was told, from the answer given before the drop. |
+| `source` | The input source the drag is over. |
 | `from_here` | The drag began in this window. |
-| `action` | On `drop`: the one action to do. It is what the source was told, from the answer given before the drop. |
 
 A view can show the answer: `zone.drop_answer()` is what the input source last answered.
 
@@ -237,27 +239,20 @@ bool carries_window() const noexcept
 
 ### Window drop events
 
+A window reports a drag over it, from another program or from this one, as the same
+[`drop_event_t`](#drop_event_t). Subscribe to it like any [window event](events.md) and answer
+with `accept_drop`. From a window `position` is in the window system's units, `source` is null
+and `from_here` is false: those two are the toolkit's to fill in.
+
 <!-- from: src/vui/events.h -->
 ```cpp
-struct drop_event_t
-{
-  drop_phase_t phase = drop_phase_t::enter;
-  point_t position;
-  modifier_t modifiers = modifier_t::none;
-  drop_action_t allowed = drop_action_t::none;
-  std::shared_ptr<const drag_data_t> data;
-  drop_action_t action = drop_action_t::none;
-};
-
 struct drag_end_event_t
 {
   drop_action_t action = drop_action_t::none;
 };
 ```
 
-`vui::drop_event_t` is a drag over the window, from another program or from this one. Subscribe
-to it like any [window event](events.md) and answer with `accept_drop`. `drag_end_event_t` tells
-the window that started a drag how it ended.
+`drag_end_event_t` tells the window that started a drag how it ended.
 
 ### `local_drag_t`
 

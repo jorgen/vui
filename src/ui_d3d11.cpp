@@ -54,7 +54,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_dxbc.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -922,9 +922,9 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
   d.report_messages();
   return out;
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -981,4 +981,4 @@ native_texture_t d3d11_texture(void *shader_resource_view)
   out.keep = std::shared_ptr<const void>(view, [](const void *held) { static_cast<ID3D11ShaderResourceView *>(const_cast<void *>(held))->Release(); });
   return out;
 }
-} // namespace vui::ui
+} // namespace vui

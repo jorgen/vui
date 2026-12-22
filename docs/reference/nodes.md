@@ -3,12 +3,12 @@
 A view returns a tree of nodes. A node describes one thing to lay out and draw: a box, a row, a
 line of text. Nodes are plain structs, made new each time a view runs and thrown away after.
 
-`#include <vui/ui/ui.h>`, namespace `vui::ui`
+`#include <vui/ui/ui.h>`, namespace `vui`
 
 Build them with designated initializers and name only the fields you need:
 
 ```cpp
-ui::box_t{.size = {120, 40}, .color = blue, .radius = 6, .children = {ui::text_t{.text = "Save"}}}
+vui::box_t{.size = {120, 40}, .color = blue, .radius = 6, .children = {vui::text_t{.text = "Save"}}}
 ```
 
 ## `node_t`
@@ -183,10 +183,10 @@ A row gives each child the width it needs. Room left over goes to the children w
 in proportion:
 
 ```cpp
-ui::row_t{.children = {
-  ui::box_t{.size = {80, 30}},               // 80 wide
-  ui::box_t{.size = {0, 30}, .grow = 1},     // one third of what is left
-  ui::box_t{.size = {0, 30}, .grow = 2},     // two thirds
+vui::row_t{.children = {
+   vui::box_t{.size = {80, 30}},               // 80 wide
+   vui::box_t{.size = {0, 30}, .grow = 1},     // one third of what is left
+   vui::box_t{.size = {0, 30}, .grow = 2},     // two thirds
 }}
 ```
 
@@ -208,7 +208,7 @@ struct spacer_t
 Empty space that grows. In a row it pushes what follows to the far end:
 
 ```cpp
-ui::row_t{.children = {title, ui::spacer_t{}, close_button}}
+vui::row_t{.children = {title, vui::spacer_t{}, close_button}}
 ```
 
 ### `grid_t`
@@ -350,11 +350,11 @@ A path is a vector shape in a unit square, with (0, 0) at the top left. An icon 
 `size` units square, in one colour, as sharp as text at any scale.
 
 ```cpp
-auto check = std::make_shared<ui::path_t>();
+auto check = std::make_shared<vui::path_t>();
 check->move_to(0.15f, 0.55f).line_to(0.4f, 0.8f).line_to(0.85f, 0.25f)
       .line_to(0.75f, 0.15f).line_to(0.4f, 0.6f).line_to(0.25f, 0.45f).close();
 
-ui::icon_t{.path = check, .size = 16, .color = green}
+vui::icon_t{.path = check, .size = 16, .color = green}
 ```
 
 Make each path once and share it. The renderer keeps the drawn shape by the path's address.
@@ -467,12 +467,12 @@ has too many pieces for a node each: the cells of a terminal, a hex view, a pian
 in it is laid out or shaped.
 
 ```cpp
-auto paint = std::make_shared<ui::paint_t>();
+auto paint = std::make_shared<vui::paint_t>();
 const auto mono = paint->font(font, 14);
 paint->rect(0, 0, 200, 20, background);
 paint->text(mono, 4, 15, "ready", cell_width, ink);
 
-ui::canvas_t{.size = {200, 20}, .paint = paint}
+vui::canvas_t{.size = {200, 20}, .paint = paint}
 ```
 
 Every edge lands on a whole pixel, so two rectangles that share an edge show no seam. Keep the

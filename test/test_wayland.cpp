@@ -852,25 +852,24 @@ TEST_CASE("wayland: a real local drag moves a window with the pointer and gives 
   }(loop));
 }
 
-// The same through the toolkit (G111): a panel's tab is pulled out of a window that ui::run draws,
+// The same through the toolkit (G111): a panel's tab is pulled out of a window that vui::run draws,
 // its window goes with the pointer, and it is docked back, by the same pointer in the same private
 // compositor. Where no window can be carried the panel stays until it is let go.
 
 namespace
 {
-namespace ui = vui::ui;
 
 struct dock_part_t
 {
-  ui::input_source_t body;
+  vui::input_source_t body;
   int started = 0;
   int ended = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {160, 120}, .color = {0.2f, 0.3f, 0.45f, 1}, .events = body};
+    return vui::box_t{.size = {160, 120}, .color = {0.2f, 0.3f, 0.45f, 1}, .events = body};
   }
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
     struct ended_t
     {
@@ -881,7 +880,7 @@ struct dock_part_t
       }
     } at_end{ended};
     ++started;
-    auto presses = ui::subscribe<ui::press_event_t>(body);
+    auto presses = vui::subscribe<vui::press_event_t>(body);
     while (co_await presses)
     {
     }
@@ -891,29 +890,29 @@ struct dock_part_t
 struct dock_root_t
 {
   dock_part_t left, right;
-  ui::input_source_t slot_left, slot_right, idle;
-  ui::scope_t *scope = nullptr;
+  vui::input_source_t slot_left, slot_right, idle;
+  vui::scope_t *scope = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.align = ui::align_t::stretch};
-    row.children.push_back(ui::box_t{.events = slot_left, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(left).dockable({.title = "Left"})}});
-    row.children.push_back(ui::box_t{.events = slot_right, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {ui::mount(right).dockable({.title = "Right"})}});
+    vui::row_t row{.align = vui::align_t::stretch};
+    row.children.push_back(vui::box_t{.events = slot_left, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(left).dockable({.title = "Left"})}});
+    row.children.push_back(vui::box_t{.events = slot_right, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {vui::mount(right).dockable({.title = "Right"})}});
     return row;
   }
-  ui::behaviour_t behave(ui::scope_t &s)
+  vui::behaviour_t behave(vui::scope_t &s)
   {
     scope = &s;
-    auto never = ui::subscribe<ui::press_event_t>(idle);
+    auto never = vui::subscribe<vui::press_event_t>(idle);
     while (co_await never)
     {
     }
   }
 };
 
-using dock_seen_t = std::vector<std::pair<ui::rect_t, const ui::input_source_t *>>;
+using dock_seen_t = std::vector<std::pair<vui::rect_t, const vui::input_source_t *>>;
 
-ui::rect_t place_of(const dock_seen_t &seen, const ui::input_source_t *source)
+vui::rect_t place_of(const dock_seen_t &seen, const vui::input_source_t *source)
 {
   for (const auto &[rect, from] : seen)
   {
@@ -925,7 +924,7 @@ ui::rect_t place_of(const dock_seen_t &seen, const ui::input_source_t *source)
 
 // The middle of the square a drag is aimed at over a leaf, as the toolkit lays the squares out:
 // the one in the middle, or the one to its right.
-vui::point_t dock_square(const ui::rect_t &leaf, bool right)
+vui::point_t dock_square(const vui::rect_t &leaf, bool right)
 {
   const int size = std::clamp((std::min(leaf.width, leaf.height) - 24) / 3, 12, 34);
   const double x = leaf.x + (leaf.width - size) / 2 + size / 2.0;
@@ -959,14 +958,14 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
         auto main_listens = listen(*main, in_main);
         dock_root_t root;
         dock_seen_t seen;
-        ui::run_config_t config;
-        config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+        vui::run_config_t config;
+        config.on_layout = [&seen](std::span<const vui::draw_item_t> items)
         {
           seen.clear();
           for (const auto &item : items)
             seen.emplace_back(item.rect, item.box->events.source);
         };
-        auto running = ui::run(*main, root, std::move(config));
+        auto running = vui::run(*main, root, std::move(config));
         REQUIRE(co_await eventually(loop, [&] { return root.scope != nullptr && place_of(seen, &root.slot_left).width > 0; }));
         co_await vio::sleep(loop, 200ms);
         pointer.home();
@@ -978,7 +977,7 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
         const auto unit = root.scope->to_logical({1, 1});
         const auto in_window = [unit](double x, double y) { return vui::point_t{x / unit.x, y / unit.y}; };
         const auto on_output = [unit, origin = *found](double x, double y) { return vui::point_t{origin.x + x / unit.x, origin.y + y / unit.y}; };
-        const auto where = [&] { return ui::docked(*root.scope, root.left); };
+        const auto where = [&] { return vui::docked(*root.scope, root.left); };
         const bool carries = main->carries_window();
         MESSAGE("the main window's content is at " << found->x << "," << found->y << ", and a drag carries a window: " << carries);
 
@@ -994,9 +993,9 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
         if (carries)
         {
           // It is in a window of its own at once, and that window goes with the pointer.
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::floating; }));
           vui::window_t *floating = nullptr;
-          for (const auto &info : ui::detail::dock_panels(*root.scope))
+          for (const auto &info : vui::detail::dock_panels(*root.scope))
           {
             if (info.component == &root.left)
               floating = info.window;
@@ -1010,7 +1009,7 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           pointer.button(false);
           REQUIRE(co_await eventually(loop, [&] { return in_main.ends.size() == 1; }));
           CHECK(in_main.ends.back() == vui::drop_action_t::none);
-          CHECK(where() == ui::docked_t::floating);
+          CHECK(where() == vui::docked_t::floating);
           CHECK(root.left.started == 1);
           // The window is where the pointer let it go: straight down from the pointer, past the
           // frame the compositor gave it, is its content, as far in as the tab was held.
@@ -1035,7 +1034,7 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(square_x, square_y)); }));
           co_await vio::sleep(loop, 150ms);
           pointer.button(false);
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::home; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::home; }));
           CHECK(root.left.started == 1);
           CHECK(root.left.ended == 0);
           // The window it left is gone.
@@ -1051,14 +1050,14 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           pointer.button(true);
           REQUIRE(co_await eventually(loop, [&] { return in_main.presses == 2; }));
           co_await glide(loop, pointer, on_output(again.x + 30, again.y + 20));
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::floating; }));
           co_await vio::sleep(loop, 200ms);
           const auto aim = dock_square(place_of(seen, &root.slot_right), true);
           co_await glide(loop, pointer, on_output(aim.x, aim.y));
           REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(aim.x, aim.y)); }));
           co_await vio::sleep(loop, 150ms);
           pointer.button(false);
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::elsewhere; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::elsewhere; }));
           CHECK(root.left.started == 1);
           CHECK(root.right.started == 1);
         }
@@ -1067,19 +1066,19 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           // Nothing can go with the pointer here: the panel stays until it is let go. Over the
           // other panel's middle square it becomes a tab there.
           co_await vio::sleep(loop, 200ms);
-          CHECK(where() == ui::docked_t::home);
+          CHECK(where() == vui::docked_t::home);
           const auto aim = dock_square(place_of(seen, &root.slot_right), false);
           co_await glide(loop, pointer, on_output(aim.x, aim.y));
           REQUIRE(co_await eventually(loop, [&] { return in_main.over(in_window(aim.x, aim.y)); }));
           co_await vio::sleep(loop, 150ms);
           pointer.button(false);
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::elsewhere; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::elsewhere; }));
           CHECK(root.left.started == 1);
 
           // Home again, pulled out of the window and let go over nothing: it floats, where the
           // compositor puts its window.
-          ui::redock(*root.scope, root.left);
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::home; }));
+          vui::redock(*root.scope, root.left);
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::home; }));
           co_await vio::sleep(loop, 200ms);
           home = place_of(seen, &root.slot_left);
           const vui::point_t again{home.x + 12.0, home.y + 8.0};
@@ -1089,9 +1088,9 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           REQUIRE(co_await eventually(loop, [&] { return in_main.presses == 2; }));
           co_await glide(loop, pointer, on_output(-90, -90));
           co_await vio::sleep(loop, 100ms);
-          CHECK(where() == ui::docked_t::home);
+          CHECK(where() == vui::docked_t::home);
           pointer.button(false);
-          REQUIRE(co_await eventually(loop, [&] { return where() == ui::docked_t::floating; }));
+          REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::floating; }));
           CHECK(root.left.started == 1);
           CHECK(root.left.ended == 0);
         }
@@ -1426,7 +1425,7 @@ TEST_CASE("wayland: a drag dropped on a window of its own display hands back wha
 
 namespace
 {
-using ends_t = vui::subscription_t<vui::drag_end_event_t, vui::pointer_button_event_t>;
+using ends_t = vui::window_subscription_t<vui::drag_end_event_t, vui::pointer_button_event_t>;
 
 // The next two events of a window a drag was started on: how it ended, then the release.
 vio::task_t<vui::drop_action_t> ended_with(ends_t &ends)

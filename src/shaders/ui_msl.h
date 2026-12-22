@@ -2,7 +2,7 @@
 // target (G94). Compiled by: slangc from ui.slang, -DVUI_CLIP_Y_UP -target metal
 #pragma once
 
-namespace vui::ui::detail::shaders
+namespace vui::detail::shaders
 {
 inline constexpr char ui_msl[] = R"msl(#include <metal_stdlib>
 #include <metal_math>
@@ -1378,4 +1378,4 @@ struct vertexInput_0
 }
 
 )msl";
-} // namespace vui::ui::detail::shaders
+} // namespace vui::detail::shaders

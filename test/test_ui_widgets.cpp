@@ -39,15 +39,14 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
 // What the last layout put where, and what each place reports to.
 struct seen_t
 {
-  ui::rect_t rect;
-  const ui::input_source_t *source = nullptr;
+  vui::rect_t rect;
+  const vui::input_source_t *source = nullptr;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
@@ -66,14 +65,14 @@ void drive(C &root, std::vector<seen_t> &seen, act_t act)
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {400, 300}});
-                   ui::run_config_t config;
-                   config.on_layout = [&seen](std::span<const ui::draw_item_t> items)
+                   vui::run_config_t config;
+                   config.on_layout = [&seen](std::span<const vui::draw_item_t> items)
                    {
                      seen.clear();
                      for (const auto &item : items)
                        seen.push_back({item.rect, item.box->events.source});
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    (void)co_await vio::sleep(loop, 40ms);
                    co_await act(loop, *window);
                    window->close();
@@ -88,7 +87,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
   (void)co_await vio::sleep(loop, 40ms);
 }
 
-vui::point_t centre(const ui::rect_t &r)
+vui::point_t centre(const vui::rect_t &r)
 {
   return {r.x + r.width / 2.0, r.y + r.height / 2.0};
 }
@@ -96,8 +95,8 @@ vui::point_t centre(const ui::rect_t &r)
 void click(vui::window_t &window, vui::point_t at)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at});
 }
 
 void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::modifier_t::none)
@@ -107,7 +106,7 @@ void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::m
 }
 
 // The rect of the first box reporting to `source`.
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
+vui::rect_t rect_of(const std::vector<seen_t> &seen, const vui::input_source_t *source)
 {
   for (const auto &s : seen)
   {
@@ -117,7 +116,7 @@ ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *so
   return {};
 }
 
-std::size_t count_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
+std::size_t count_of(const std::vector<seen_t> &seen, const vui::input_source_t *source)
 {
   std::size_t n = 0;
   for (const auto &s : seen)
@@ -130,16 +129,16 @@ TEST_CASE("ui focus: Tab walks the focusable boxes in drawing order, and Space p
 {
   struct root_t
   {
-    ui::input_source_t a{ui::focusable}, b, c{ui::focusable};
+    vui::input_source_t a{vui::focusable}, b, c{vui::focusable};
     int presses_a = 0, presses_c = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.children = {ui::box_t{.size = {40, 40}, .events = a}, ui::box_t{.size = {40, 40}, .events = b}, ui::box_t{.size = {40, 40}, .events = c}}};
+      return vui::row_t{.children = {vui::box_t{.size = {40, 40}, .events = a}, vui::box_t{.size = {40, 40}, .events = b}, vui::box_t{.size = {40, 40}, .events = c}}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto presses = ui::subscribe<ui::press_event_t>(a, c);
+      auto presses = vui::subscribe<vui::press_event_t>(a, c);
       while (auto press = co_await presses)
         ++(press->source == &a ? presses_a : presses_c);
     }
@@ -178,16 +177,16 @@ TEST_CASE("ui raw input: keeps Tab and Shift+Tab, in order with its text, and fo
 {
   struct root_t
   {
-    ui::input_source_t terminal{ui::raw_input}, other{ui::focusable};
+    vui::input_source_t terminal{vui::raw_input}, other{vui::focusable};
     std::vector<std::string> typed;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.children = {ui::box_t{.size = {80, 40}, .events = terminal}, ui::box_t{.size = {40, 40}, .events = other}}};
+      return vui::row_t{.children = {vui::box_t{.size = {80, 40}, .events = terminal}, vui::box_t{.size = {40, 40}, .events = other}}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto typing = ui::subscribe<ui::typing_event_t>(terminal);
+      auto typing = vui::subscribe<vui::typing_event_t>(terminal);
       while (auto event = co_await typing)
       {
         if (const auto *k = std::get_if<vui::key_event_t>(&event->input))
@@ -227,27 +226,27 @@ TEST_CASE("ui raw input: every mouse button is pressed and released on the input
 {
   struct root_t
   {
-    ui::input_source_t terminal, beside;
-    std::vector<ui::mouse_event_t> events;
+    vui::input_source_t terminal, beside;
+    std::vector<vui::mouse_event_t> events;
     int contexts = 0;
     int navigates = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.children = {ui::box_t{.size = {80, 40}, .events = terminal}, ui::box_t{.size = {80, 40}, .events = beside}}};
+      return vui::row_t{.children = {vui::box_t{.size = {80, 40}, .events = terminal}, vui::box_t{.size = {80, 40}, .events = beside}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
       scope.spawn(others(scope));
-      auto mice = ui::subscribe<ui::mouse_event_t>(terminal);
+      auto mice = vui::subscribe<vui::mouse_event_t>(terminal);
       while (auto event = co_await mice)
         events.push_back(*event);
     }
-    ui::behaviour_t others(ui::scope_t &scope)
+    vui::behaviour_t others(vui::scope_t &scope)
     {
-      auto contexts_seen = ui::subscribe<ui::context_event_t>(terminal);
-      auto navigates_seen = ui::subscribe<ui::navigate_event_t>(terminal);
-      auto both = ui::merge(scope, contexts_seen, navigates_seen);
+      auto contexts_seen = vui::subscribe<vui::context_event_t>(terminal);
+      auto navigates_seen = vui::subscribe<vui::navigate_event_t>(terminal);
+      auto both = vui::merge(scope, contexts_seen, navigates_seen);
       while (auto event = co_await both)
         ++(event->index() == 0 ? contexts : navigates);
     }
@@ -259,53 +258,53 @@ TEST_CASE("ui raw input: every mouse button is pressed and released on the input
           const auto on = centre(rect_of(seen, &root.terminal));
           const auto off = centre(rect_of(seen, &root.beside));
           auto *impl = window.impl();
-          using vui::button_t;
+          using vui::pointer_button_t;
           impl->on_input(vui::pointer_move_event_t{on});
           co_await settle(loop);
-          impl->on_input(vui::pointer_button_event_t{button_t::middle, true, on, vui::modifier_t::control});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::middle, true, on, vui::modifier_t::control});
           co_await settle(loop);
           // Dragged off with the middle button down, the moves and the right button stay with it.
           impl->on_input(vui::pointer_move_event_t{off});
           co_await settle(loop);
-          impl->on_input(vui::pointer_button_event_t{button_t::right, true, off});
-          impl->on_input(vui::pointer_button_event_t{button_t::middle, false, off});
-          impl->on_input(vui::pointer_button_event_t{button_t::right, false, off});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::right, true, off});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::middle, false, off});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::right, false, off});
           co_await settle(loop);
           // With nothing down, a move off it is not its; a move over it is, and a back button too.
           impl->on_input(vui::pointer_move_event_t{{off.x + 5, off.y}});
           co_await settle(loop);
           impl->on_input(vui::pointer_move_event_t{on});
           co_await settle(loop);
-          impl->on_input(vui::pointer_button_event_t{button_t::back, true, on});
-          impl->on_input(vui::pointer_button_event_t{button_t::back, false, on});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::back, true, on});
+          impl->on_input(vui::pointer_button_event_t{pointer_button_t::back, false, on});
           co_await settle(loop);
         });
-  const auto bit = [](vui::button_t b) { return std::uint8_t(1u << unsigned(b)); };
-  using phase = ui::mouse_phase_t;
+  const auto bit = [](vui::pointer_button_t b) { return std::uint8_t(1u << unsigned(b)); };
+  using phase = vui::mouse_phase_t;
   const auto &e = root.events;
   REQUIRE(e.size() == 9);
   // The first move, over it with nothing down.
   CHECK(e[0].phase == phase::move);
   CHECK(e[0].held == 0);
-  CHECK(e[0].button == vui::button_t::other);
+  CHECK(e[0].button == vui::pointer_button_t::other);
   CHECK(e[1].phase == phase::press);
-  CHECK(e[1].button == vui::button_t::middle);
-  CHECK(e[1].held == bit(vui::button_t::middle));
+  CHECK(e[1].button == vui::pointer_button_t::middle);
+  CHECK(e[1].held == bit(vui::pointer_button_t::middle));
   CHECK(e[1].modifiers == vui::modifier_t::control);
   CHECK(e[2].phase == phase::move);
-  CHECK(e[2].button == vui::button_t::middle);
+  CHECK(e[2].button == vui::pointer_button_t::middle);
   CHECK(e[2].position.x > 80);
   CHECK(e[3].phase == phase::press);
-  CHECK(e[3].button == vui::button_t::right);
-  CHECK(e[3].held == (bit(vui::button_t::middle) | bit(vui::button_t::right)));
+  CHECK(e[3].button == vui::pointer_button_t::right);
+  CHECK(e[3].held == (bit(vui::pointer_button_t::middle) | bit(vui::pointer_button_t::right)));
   CHECK(e[4].phase == phase::release);
-  CHECK(e[4].button == vui::button_t::middle);
+  CHECK(e[4].button == vui::pointer_button_t::middle);
   CHECK(e[5].phase == phase::release);
-  CHECK(e[5].button == vui::button_t::right);
+  CHECK(e[5].button == vui::pointer_button_t::right);
   CHECK(e[5].held == 0);
   CHECK(e[6].phase == phase::move);
   CHECK(e[7].phase == phase::press);
-  CHECK(e[7].button == vui::button_t::back);
+  CHECK(e[7].button == vui::pointer_button_t::back);
   CHECK(e[8].phase == phase::release);
   // The right press off it opened no context menu on it; the back button still navigates.
   CHECK(root.contexts == 0);
@@ -318,32 +317,32 @@ TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
   // Most of the popup is no input source: the drag below is over its plain part.
   struct menu_t
   {
-    ui::input_source_t item;
-    ui::node_t view() const
+    vui::input_source_t item;
+    vui::node_t view() const
     {
-      return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .align_x = ui::align_t::end, .align_y = ui::align_t::end, .children = {ui::box_t{.size = {20, 20}, .events = item}}};
+      return vui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .align_x = vui::align_t::end, .align_y = vui::align_t::end, .children = {vui::box_t{.size = {20, 20}, .events = item}}};
     }
   };
   struct root_t
   {
     std::shared_ptr<menu_t> menu = std::make_shared<menu_t>();
-    ui::input_source_t under, close;
+    vui::input_source_t under, close;
     bool open = true;
     int heard = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      ui::column_t column{.children = {ui::box_t{.size = {50, 20}}}};
+      vui::column_t column{.children = {vui::box_t{.size = {50, 20}}}};
       if (open)
-        column.children.push_back(ui::mount(menu).on_top(close));
-      column.children.push_back(ui::box_t{.size = {50, 20}, .events = under});
-      return ui::at_t{.x = 300, .y = 0, .children = {std::move(column)}};
+        column.children.push_back(vui::mount(menu).on_top(close));
+      column.children.push_back(vui::box_t{.size = {50, 20}, .events = under});
+      return vui::at_t{.x = 300, .y = 0, .children = {std::move(column)}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto drops = ui::subscribe<ui::drop_event_t>(under);
-      auto presses = ui::subscribe<ui::press_event_t>(close);
-      auto events = ui::merge(scope, drops, presses);
+      auto drops = vui::subscribe<vui::drop_event_t>(under);
+      auto presses = vui::subscribe<vui::press_event_t>(close);
+      auto events = vui::merge(scope, drops, presses);
       while (auto event = co_await events)
       {
         if (event->index() == 1)
@@ -375,14 +374,14 @@ TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
 
           // A press on the popup's plain part is on the popup: it does not dismiss it.
           window.impl()->on_input(vui::pointer_move_event_t{on});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, on});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, on});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, on});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, on});
           co_await settle(loop);
           CHECK(root.open);
           // A press outside the popup dismisses it, and then the same drag is over `under`.
           window.impl()->on_input(vui::pointer_move_event_t{{10, 200}});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {10, 200}});
-          window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {10, 200}});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {10, 200}});
+          window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {10, 200}});
           co_await settle(loop);
           REQUIRE_FALSE(root.open);
           drag(vui::drop_phase_t::enter);
@@ -398,31 +397,31 @@ TEST_CASE("ui popup: takes no room, is drawn last and kept in the window, and a 
 {
   struct menu_t
   {
-    ui::input_source_t item;
-    ui::node_t view() const
+    vui::input_source_t item;
+    vui::node_t view() const
     {
-      return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .events = item};
+      return vui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .events = item};
     }
   };
   struct root_t
   {
     std::shared_ptr<menu_t> menu = std::make_shared<menu_t>();
-    ui::input_source_t under, close;
+    vui::input_source_t under, close;
     bool open = true;
     int under_presses = 0, closes = 0;
 
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      ui::column_t column{.children = {ui::box_t{.size = {50, 20}}}};
+      vui::column_t column{.children = {vui::box_t{.size = {50, 20}}}};
       if (open)
-        column.children.push_back(ui::mount(menu).on_top(close));
-      column.children.push_back(ui::box_t{.size = {50, 20}, .events = under});
+        column.children.push_back(vui::mount(menu).on_top(close));
+      column.children.push_back(vui::box_t{.size = {50, 20}, .events = under});
       // Placed at x 300, which leaves the 150-wide popup 100 short of the 400-wide window.
-      return ui::at_t{.x = 300, .y = 0, .children = {std::move(column)}};
+      return vui::at_t{.x = 300, .y = 0, .children = {std::move(column)}};
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto presses = ui::subscribe<ui::press_event_t>(under, close);
+      auto presses = vui::subscribe<vui::press_event_t>(under, close);
       while (auto press = co_await presses)
       {
         if (press->source == &under)
@@ -440,10 +439,10 @@ TEST_CASE("ui popup: takes no room, is drawn last and kept in the window, and a 
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
           // The box after the popup sits right under the first: the popup took no room.
-          CHECK(rect_of(seen, &root.under) == ui::rect_t{300, 20, 50, 20});
+          CHECK(rect_of(seen, &root.under) == vui::rect_t{300, 20, 50, 20});
           // Moved left to fit, and drawn after `under`, which comes later in the view.
-          CHECK(rect_of(seen, &root.menu->item) == ui::rect_t{250, 20, 150, 100});
-          CHECK(rect_of(seen, &root.close) == ui::rect_t{0, 0, 400, 300});
+          CHECK(rect_of(seen, &root.menu->item) == vui::rect_t{250, 20, 150, 100});
+          CHECK(rect_of(seen, &root.close) == vui::rect_t{0, 0, 400, 300});
           std::size_t under_at = 0, item_at = 0;
           for (std::size_t i = 0; i < seen.size(); ++i)
           {
@@ -474,14 +473,14 @@ TEST_CASE("ui widgets: a checkbox asks to change and the parent decides; disable
     bool on = false;
     bool enabled = true;
     int changes = 0;
-    ui::checkbox_t box;
-    ui::node_t view() const
+    vui::checkbox_t box;
+    vui::node_t view() const
     {
-      return ui::mount(box, {.label = "Remember", .checked = on, .enabled = enabled});
+      return vui::mount(box, {.label = "Remember", .checked = on, .enabled = enabled});
     }
-    ui::behaviour_t behave(ui::scope_t &)
+    vui::behaviour_t behave(vui::scope_t &)
     {
-      auto changes_ = ui::subscribe<ui::toggle_event_t>(box.changed);
+      auto changes_ = vui::subscribe<vui::toggle_event_t>(box.changed);
       while (auto change = co_await changes_)
       {
         CHECK(change->source == &box);
@@ -498,7 +497,7 @@ TEST_CASE("ui widgets: a checkbox asks to change and the parent decides; disable
         {
           REQUIRE(!seen.empty());
           // The first hit-testable box is the whole checkbox, label and all.
-          ui::rect_t whole;
+          vui::rect_t whole;
           for (const auto &s : seen)
           {
             if (s.source)
@@ -530,18 +529,18 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
   {
     int selected = -1;
     std::vector<std::size_t> picks;
-    ui::combobox_t combo;
-    ui::button_t after;
+    vui::combobox_t combo;
+    vui::button_t after;
     int after_presses = 0;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.gap = 8, .children = {ui::mount(combo, {.options = {"one", "two", "three"}, .selected = selected, .placeholder = "choose"}), ui::mount(after, {.label = "after"})}};
+      return vui::column_t{.gap = 8, .children = {vui::mount(combo, {.options = {"one", "two", "three"}, .selected = selected, .placeholder = "choose"}), vui::mount(after, {.label = "after"})}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto selections = ui::subscribe<ui::select_event_t>(combo.changed);
-      auto presses = ui::subscribe<ui::press_event_t>(after.press);
-      auto events = ui::merge(scope, selections, presses);
+      auto selections = vui::subscribe<vui::select_event_t>(combo.changed);
+      auto presses = vui::subscribe<vui::press_event_t>(after.press);
+      auto events = vui::merge(scope, selections, presses);
       while (auto event = co_await events)
       {
         if (event->index() == 0)
@@ -561,7 +560,7 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
           const auto after_rect = rect_of(seen, &root.after.press);
           REQUIRE(after_rect.width > 0);
           // The field is the box that is neither the button nor anything else input source yet.
-          ui::rect_t field;
+          vui::rect_t field;
           for (const auto &s : seen)
           {
             if (s.source && s.source != &root.after.press)
@@ -577,11 +576,11 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
           // Opening moved nothing.
           CHECK(rect_of(seen, &root.after.press) == after_rect);
           // Three rows under the field, as wide as it, the second over the button.
-          std::vector<ui::rect_t> rows;
+          std::vector<vui::rect_t> rows;
           bool past_backdrop = false;
           for (const auto &s : seen)
           {
-            if (s.rect == ui::rect_t{0, 0, 400, 300} && s.source)
+            if (s.rect == vui::rect_t{0, 0, 400, 300} && s.source)
               past_backdrop = true;
             else if (past_backdrop && s.source)
               rows.push_back(s.rect);
@@ -638,7 +637,7 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
 namespace
 {
 // The rect of the first box of this size: for a widget's parts, whose input sources are its own.
-ui::rect_t rect_sized(const std::vector<seen_t> &seen, int width, int height)
+vui::rect_t rect_sized(const std::vector<seen_t> &seen, int width, int height)
 {
   for (const auto &s : seen)
   {
@@ -651,10 +650,10 @@ ui::rect_t rect_sized(const std::vector<seen_t> &seen, int width, int height)
 void drag(vui::window_t &window, vui::point_t from, vui::point_t to)
 {
   window.impl()->on_input(vui::pointer_move_event_t{from});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, from});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, from});
   window.impl()->on_input(vui::pointer_move_event_t{{(from.x + to.x) / 2, (from.y + to.y) / 2}});
   window.impl()->on_input(vui::pointer_move_event_t{to});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, to});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, to});
 }
 
 void wheel(vui::window_t &window, vui::point_t at, double lines)
@@ -673,11 +672,11 @@ struct drawer_content_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::input_source_t inside;
+  vui::input_source_t inside;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {props.width, props.height}, .events = inside};
+    return vui::box_t{.size = {props.width, props.height}, .events = inside};
   }
 };
 
@@ -685,38 +684,38 @@ struct drawer_content_t
 // box changes `open` from the parent's side; the wheel over it is counted.
 struct drawer_root_t
 {
-  ui::drawer_t drawer;
+  vui::drawer_t drawer;
   drawer_content_t content;
-  ui::input_source_t under{ui::focusable};
+  vui::input_source_t under{vui::focusable};
   bool open = true;
   int width = 200;
   int content_height = 50;
-  std::vector<ui::drawer_event_t> asked;
+  std::vector<vui::drawer_event_t> asked;
   int under_presses = 0;
   int under_wheels = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.align = ui::align_t::stretch,
-                        .children = {ui::box_t{.size = {1, 1},
-                                               .events = under,
-                                               .grow = 1,
-                                               .align_x = ui::align_t::start,
-                                               .align_y = ui::align_t::start,
-                                               .clip = true,
-                                               .children = {ui::mount(drawer, {.content = ui::mount(content, {.width = 100, .height = content_height}),
-                                                                               .open = open,
-                                                                               .width = width,
-                                                                               .height = 300,
-                                                                               .min_width = 100,
-                                                                               .max_width = 300})}}}};
+    return vui::column_t{.align = vui::align_t::stretch,
+                         .children = {vui::box_t{.size = {1, 1},
+                                                 .events = under,
+                                                 .grow = 1,
+                                                 .align_x = vui::align_t::start,
+                                                 .align_y = vui::align_t::start,
+                                                 .clip = true,
+                                                 .children = {vui::mount(drawer, {.content = vui::mount(content, {.width = 100, .height = content_height}),
+                                                                                  .open = open,
+                                                                                  .width = width,
+                                                                                  .height = 300,
+                                                                                  .min_width = 100,
+                                                                                  .max_width = 300})}}}};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto changes = ui::subscribe<ui::drawer_event_t>(drawer.changed);
-    auto presses = ui::subscribe<ui::press_event_t>(under);
-    auto wheels = ui::subscribe<ui::wheel_event_t>(under);
-    auto events = ui::merge(scope, changes, presses, wheels);
+    auto changes = vui::subscribe<vui::drawer_event_t>(drawer.changed);
+    auto presses = vui::subscribe<vui::press_event_t>(under);
+    auto wheels = vui::subscribe<vui::wheel_event_t>(under);
+    auto events = vui::merge(scope, changes, presses, wheels);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -739,19 +738,19 @@ struct drawer_root_t
 // A drawer that was given nothing to hold.
 struct empty_drawer_root_t
 {
-  ui::drawer_t drawer;
-  ui::input_source_t area;
+  vui::drawer_t drawer;
+  vui::input_source_t area;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.align = ui::align_t::stretch,
-                        .children = {ui::box_t{.size = {1, 1},
-                                               .events = area,
-                                               .grow = 1,
-                                               .align_x = ui::align_t::start,
-                                               .align_y = ui::align_t::start,
-                                               .clip = true,
-                                               .children = {ui::mount(drawer, {.width = 120, .height = 300})}}}};
+    return vui::column_t{.align = vui::align_t::stretch,
+                         .children = {vui::box_t{.size = {1, 1},
+                                                 .events = area,
+                                                 .grow = 1,
+                                                 .align_x = vui::align_t::start,
+                                                 .align_y = vui::align_t::start,
+                                                 .clip = true,
+                                                 .children = {vui::mount(drawer, {.width = 120, .height = 300})}}}};
   }
 };
 
@@ -767,25 +766,25 @@ TEST_CASE("ui widgets: a drawer with nothing in it is an empty panel")
         {
           co_await settle(loop);
           CHECK(root.drawer.edge() == 120);
-          CHECK(rect_sized(seen, 120, 300) == ui::rect_t{0, 0, 120, 300});
-          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{128, 8, handle, handle});
+          CHECK(rect_sized(seen, 120, 300) == vui::rect_t{0, 0, 120, 300});
+          CHECK(rect_sized(seen, handle, handle) == vui::rect_t{128, 8, handle, handle});
         });
 }
 
 TEST_CASE("ui mount: two mounts are equal until the child, how it is mounted or what it is given changes")
 {
   drawer_content_t a, b;
-  CHECK(ui::mount(a) == ui::mount(a));
-  CHECK_FALSE(ui::mount(a) == ui::mount(b));
-  CHECK_FALSE(ui::mount(a) == ui::mount(a).scaled(2));
-  CHECK_FALSE(ui::mount(a) == ui::mount(a).on_top());
+  CHECK(vui::mount(a) == vui::mount(a));
+  CHECK_FALSE(vui::mount(a) == vui::mount(b));
+  CHECK_FALSE(vui::mount(a) == vui::mount(a).scaled(2));
+  CHECK_FALSE(vui::mount(a) == vui::mount(a).on_top());
   // Props the child has are no change, whichever side they are on; props it has not are one.
-  CHECK(ui::mount(a, {.width = 100, .height = 50}) == ui::mount(a, {.width = 100, .height = 50}));
-  CHECK(ui::mount(a) == ui::mount(a, {.width = 100, .height = 50}));
-  CHECK_FALSE(ui::mount(a, {.width = 100, .height = 50}) == ui::mount(a, {.width = 120, .height = 50}));
-  CHECK_FALSE(ui::mount(a, {.width = 120, .height = 50}) == ui::mount(a, {.width = 100, .height = 50}));
+  CHECK(vui::mount(a, {.width = 100, .height = 50}) == vui::mount(a, {.width = 100, .height = 50}));
+  CHECK(vui::mount(a) == vui::mount(a, {.width = 100, .height = 50}));
+  CHECK_FALSE(vui::mount(a, {.width = 100, .height = 50}) == vui::mount(a, {.width = 120, .height = 50}));
+  CHECK_FALSE(vui::mount(a, {.width = 120, .height = 50}) == vui::mount(a, {.width = 100, .height = 50}));
   a.props.width = 120;
-  CHECK(ui::mount(a, {.width = 120, .height = 50}) == ui::mount(a, {.width = 120, .height = 50}));
+  CHECK(vui::mount(a, {.width = 120, .height = 50}) == vui::mount(a, {.width = 120, .height = 50}));
 }
 
 TEST_CASE("ui widgets: a drawer asks to be shut and open through its handle, slides there, and leaves only the handle")
@@ -797,8 +796,8 @@ TEST_CASE("ui widgets: a drawer asks to be shut and open through its handle, sli
         {
           // Open, as it was given: no slide at the start. The handle is beside the edge.
           CHECK(root.drawer.edge() == 200);
-          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 50});
-          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{208, 8, handle, handle});
+          CHECK(rect_of(seen, &root.content.inside) == vui::rect_t{0, 0, 100, 50});
+          CHECK(rect_sized(seen, handle, handle) == vui::rect_t{208, 8, handle, handle});
 
           // The handle asks, the parent applies, and the panel is on its way for a while: frames
           // are laid out with it part of the way, the handle beside its edge, without anything
@@ -821,7 +820,7 @@ TEST_CASE("ui widgets: a drawer asks to be shut and open through its handle, sli
           // Shut: the panel is not laid out at all, and the handle is in the corner.
           CHECK(root.drawer.edge() == 0);
           CHECK(count_of(seen, &root.content.inside) == 0);
-          CHECK(rect_sized(seen, handle, handle) == ui::rect_t{8, 8, handle, handle});
+          CHECK(rect_sized(seen, handle, handle) == vui::rect_t{8, 8, handle, handle});
 
           // And back, by the keyboard this time: the handle has the focus from the click.
           key(window, vui::key_t::space);
@@ -832,7 +831,7 @@ TEST_CASE("ui widgets: a drawer asks to be shut and open through its handle, sli
           CHECK(root.asked[1].open);
           CHECK(root.open);
           CHECK(root.drawer.edge() == 200);
-          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 50});
+          CHECK(rect_of(seen, &root.content.inside) == vui::rect_t{0, 0, 100, 50});
         });
 }
 
@@ -883,7 +882,7 @@ TEST_CASE("ui widgets: a drawer's edge is dragged to another width, within its l
         {
           // The strip around the edge, the height of the panel.
           const auto strip = rect_sized(seen, 8, 300);
-          CHECK(strip == ui::rect_t{196, 0, 8, 300});
+          CHECK(strip == vui::rect_t{196, 0, 8, 300});
           // Taken hold of two units right of the edge, it stays two units left of the pointer.
           drag(window, {202, 150}, {262, 150});
           co_await settle(loop);
@@ -936,8 +935,8 @@ TEST_CASE("ui widgets: a drawer takes the pointer over its panel, scrolls what i
           CHECK(root.under_wheels == 2);
           CHECK(root.content.props.height == 500);
           // All of it is laid out, and the panel shows what its height has room for.
-          CHECK(root.content.inside.laid_out() == ui::rect_t{0, 0, 100, 500});
-          CHECK(rect_of(seen, &root.content.inside) == ui::rect_t{0, 0, 100, 300});
+          CHECK(root.content.inside.laid_out() == vui::rect_t{0, 0, 100, 500});
+          CHECK(rect_of(seen, &root.content.inside) == vui::rect_t{0, 0, 100, 300});
 
           // Two lines towards the user bring what is below into view, 40 units a line; and it
           // stops where the content's end is at the panel's.

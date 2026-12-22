@@ -37,10 +37,10 @@ The toolkit shows components. A component has three parts:
 struct counter_t
 {
   int count = 0;                       // state: plain members
-  ui::input_source_t inc;
+  vui::input_source_t inc;
 
-  ui::node_t view() const;             // what it shows, from the state
-  ui::behaviour_t behave(ui::scope_t &); // waits for events and changes the state
+  vui::node_t view() const;             // what it shows, from the state
+  vui::behaviour_t behave(vui::scope_t &); // waits for events and changes the state
 };
 ```
 
@@ -53,14 +53,14 @@ again before the next frame. You never tell the toolkit what changed.
 
 ## Data goes down, events come up
 
-A parent shows a child with [`ui::mount`](reference/components.md#uimount). The child is a member
+A parent shows a child with [`vui::mount`](reference/components.md#vuimount). The child is a member
 of the parent, and its address is its identity: the toolkit knows it is the same child in every
 frame, so the child keeps its state.
 
-- **Down:** `ui::mount(child, props)` hands the child a `props_t`. The child's view runs again
+- **Down:** `vui::mount(child, props)` hands the child a `props_t`. The child's view runs again
   only when the props differ from the ones it has.
-- **Up:** the child has an `ui::event_source_t<E>` member. The parent subscribes to it, and the
-  child's behaviour sends events with `ui::emit`.
+- **Up:** the child has an `vui::event_source_t<E>` member. The parent subscribes to it, and the
+  child's behaviour sends events with `vui::emit`.
 
 The [widgets](reference/widgets.md) work this way. A checkbox does not hold its own value. The
 parent holds it, passes it down, and applies the change the checkbox asks for.

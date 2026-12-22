@@ -36,24 +36,23 @@ Copyright (c) 2026 Jørgen Lind
 #include <vui/ui/widgets.h>
 #include <vui/vui.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
-constexpr ui::color_t panel{0.16f, 0.16f, 0.19f, 1};
+constexpr vui::color_t panel{0.16f, 0.16f, 0.19f, 1};
 
-ui::node_t field(const char *name, ui::node_t control)
+vui::node_t field(const char *name, vui::node_t control)
 {
-  return ui::row_t{.gap = 12,
-                   .align = ui::align_t::center,
-                   .children = {ui::box_t{.size = {90, 0}, .color = {0, 0, 0, 0}, .align_x = ui::align_t::start, .children = {ui::label({.text = name, .muted = true})}}, std::move(control)}};
+  return vui::row_t{.gap = 12,
+                    .align = vui::align_t::center,
+                    .children = {vui::box_t{.size = {90, 0}, .color = {0, 0, 0, 0}, .align_x = vui::align_t::start, .children = {vui::label({.text = name, .muted = true})}}, std::move(control)}};
 }
 
 // A child that takes the room it is given: a share of its row, all of its height.
-ui::node_t filling(ui::node_t child)
+vui::node_t filling(vui::node_t child)
 {
-  return ui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = ui::align_t::stretch, .align_y = ui::align_t::stretch, .children = {std::move(child)}};
+  return vui::box_t{.color = {0, 0, 0, 0}, .grow = 1, .align_x = vui::align_t::stretch, .align_y = vui::align_t::stretch, .children = {std::move(child)}};
 }
 
 struct console_t
@@ -63,45 +62,45 @@ struct console_t
   std::string command;
   int ticks = 0;
 
-  ui::line_edit_t host_edit, port_edit, command_edit;
-  ui::text_edit_t notes{"Notes go here.\nType, select with the mouse or Shift and the arrows,\nand Ctrl+C, Ctrl+X, Ctrl+V."};
-  ui::text_edit_t log;
+  vui::line_edit_t host_edit, port_edit, command_edit;
+  vui::text_edit_t notes{"Notes go here.\nType, select with the mouse or Shift and the arrows,\nand Ctrl+C, Ctrl+X, Ctrl+V."};
+  vui::text_edit_t log;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{
+    return vui::column_t{
       .gap = 14,
-      .align = ui::align_t::stretch,
+      .align = vui::align_t::stretch,
       .padding = 24,
       .children = {
-        ui::label({.text = "vui: text", .size = 22}),
-        ui::box_t{.color = panel,
-                  .radius = 10,
-                  .padding = 16,
-                  .align_x = ui::align_t::start,
-                  .children = {ui::column_t{.gap = 10,
-                                            .children = {field("Host", ui::mount(host_edit, {.text = host, .placeholder = "name or address", .columns = 28})),
-                                                         field("Port", ui::mount(port_edit, {.text = port, .columns = 6})),
-                                                         field("Connects to", ui::label({.text = host + ":" + port, .monospace = true}))}}}},
-        ui::row_t{.gap = 14,
-                  .align = ui::align_t::stretch,
-                  .grow = 1,
-                  .children = {filling(ui::column_t{.gap = 6, .align = ui::align_t::stretch, .children = {ui::label({.text = "Notes", .muted = true}), filling(ui::mount(notes, {.columns = 30, .rows = 8}))}}),
-                               filling(ui::column_t{.gap = 6,
-                                                    .align = ui::align_t::stretch,
-                                                    .children = {ui::label({.text = "Log", .muted = true}),
-                                                                 filling(ui::mount(log, {.read_only = true, .columns = 40, .rows = 8, .follow = true, .max_lines = 5000})),
-                                                                 ui::mount(command_edit, {.text = command, .placeholder = "type a command and press Enter"})}})}},
-        ui::label({.text = "Tab moves between the fields. The log keeps its last 5000 lines,\nand follows the end while it is scrolled there.", .muted = true}),
+        vui::label({.text = "vui: text", .size = 22}),
+        vui::box_t{.color = panel,
+                   .radius = 10,
+                   .padding = 16,
+                   .align_x = vui::align_t::start,
+                   .children = {vui::column_t{.gap = 10,
+                                              .children = {field("Host", vui::mount(host_edit, {.text = host, .placeholder = "name or address", .columns = 28})),
+                                                           field("Port", vui::mount(port_edit, {.text = port, .columns = 6})),
+                                                           field("Connects to", vui::label({.text = host + ":" + port, .monospace = true}))}}}},
+        vui::row_t{.gap = 14,
+                   .align = vui::align_t::stretch,
+                   .grow = 1,
+                   .children = {filling(vui::column_t{.gap = 6, .align = vui::align_t::stretch, .children = {vui::label({.text = "Notes", .muted = true}), filling(vui::mount(notes, {.columns = 30, .rows = 8}))}}),
+                                filling(vui::column_t{.gap = 6,
+                                                      .align = vui::align_t::stretch,
+                                                      .children = {vui::label({.text = "Log", .muted = true}),
+                                                                   filling(vui::mount(log, {.read_only = true, .columns = 40, .rows = 8, .follow = true, .max_lines = 5000})),
+                                                                   vui::mount(command_edit, {.text = command, .placeholder = "type a command and press Enter"})}})}},
+        vui::label({.text = "Tab moves between the fields. The log keeps its last 5000 lines,\nand follows the end while it is scrolled there.", .muted = true}),
       }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto edits = ui::subscribe<ui::line_edit_event_t>(host_edit.changed, port_edit.changed, command_edit.changed);
-    auto submits = ui::subscribe<ui::line_edit_event_t>(command_edit.submitted, host_edit.submitted, port_edit.submitted);
-    auto clock = ui::every(scope, 250ms);
-    auto events = ui::merge(scope, edits, submits, clock);
+    auto edits = vui::subscribe<vui::line_edit_event_t>(host_edit.changed, port_edit.changed, command_edit.changed);
+    auto submits = vui::subscribe<vui::line_edit_event_t>(command_edit.submitted, host_edit.submitted, port_edit.submitted);
+    auto clock = vui::every(scope, 250ms);
+    auto events = vui::merge(scope, edits, submits, clock);
     log.append_line(scope, "[log] started");
     while (auto event = co_await events)
     {
@@ -161,7 +160,7 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      co_await ui::run(*window, console_t{});
+      co_await vui::run(*window, console_t{});
       co_await std::move(closing);
       co_return 0;
     });

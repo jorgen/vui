@@ -37,23 +37,22 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/operation/sleep.h>
 #include <vio/run.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
 {
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t row_colour{0.18f, 0.18f, 0.21f, 1};
-constexpr ui::color_t selected_colour{0.22f, 0.3f, 0.45f, 1};
-constexpr ui::color_t button_colour{0.3f, 0.3f, 0.36f, 1};
-constexpr ui::color_t hover_colour{0.4f, 0.4f, 0.48f, 1};
-constexpr ui::color_t remove_colour{0.6f, 0.22f, 0.22f, 1};
-constexpr ui::color_t accent{0.3f, 0.5f, 0.9f, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t row_colour{0.18f, 0.18f, 0.21f, 1};
+constexpr vui::color_t selected_colour{0.22f, 0.3f, 0.45f, 1};
+constexpr vui::color_t button_colour{0.3f, 0.3f, 0.36f, 1};
+constexpr vui::color_t hover_colour{0.4f, 0.4f, 0.48f, 1};
+constexpr vui::color_t remove_colour{0.6f, 0.22f, 0.22f, 1};
+constexpr vui::color_t accent{0.3f, 0.5f, 0.9f, 1};
 
-ui::node_t button(const ui::input_source_t &p, std::string label, ui::color_t colour = button_colour, int width = 32)
+vui::node_t button(const vui::input_source_t &p, std::string label, vui::color_t colour = button_colour, int width = 32)
 {
-  return ui::box_t{.size = {width, 28}, .color = p.hovered() ? hover_colour : colour, .radius = 6, .events = p, .children = {ui::text_t{.text = std::move(label), .size = 15, .color = ink, .tight = true}}};
+  return vui::box_t{.size = {width, 28}, .color = p.hovered() ? hover_colour : colour, .radius = 6, .events = p, .children = {vui::text_t{.text = std::move(label), .size = 15, .color = ink, .tight = true}}};
 }
 
 struct row_t
@@ -68,32 +67,32 @@ struct row_t
   int number = 0;
   int count = 0;
   std::string status;
-  ui::input_source_t select, inc, dec, work, remove;
+  vui::input_source_t select, inc, dec, work, remove;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.color = props.selected ? selected_colour : row_colour,
-                     .radius = 8,
-                     .padding = {12, 8},
-                     .align_x = ui::align_t::stretch,
-                     .children = {ui::row_t{
-                       .gap = 8,
-                       .align = ui::align_t::center,
-                       .children = {
-                         ui::box_t{.size = {90, 28}, .color = {0, 0, 0, 0}, .events = select, .align_x = ui::align_t::start, .children = {ui::text_t{.text = "row " + std::to_string(number), .size = 16, .color = ink}}},
-                         ui::text_t{.text = "count " + std::to_string(count), .size = 14, .color = grey},
-                         ui::text_t{.text = status, .size = 14, .color = accent},
-                         ui::spacer_t{},
-                         button(dec, "\xE2\x88\x92"),
-                         button(inc, "+"),
-                         button(work, "work", button_colour, 56),
-                         button(remove, "\xC3\x97", remove_colour),
-                       }}}};
+    return vui::box_t{.color = props.selected ? selected_colour : row_colour,
+                      .radius = 8,
+                      .padding = {12, 8},
+                      .align_x = vui::align_t::stretch,
+                      .children = {vui::row_t{
+                        .gap = 8,
+                        .align = vui::align_t::center,
+                        .children = {
+                          vui::box_t{.size = {90, 28}, .color = {0, 0, 0, 0}, .events = select, .align_x = vui::align_t::start, .children = {vui::text_t{.text = "row " + std::to_string(number), .size = 16, .color = ink}}},
+                          vui::text_t{.text = "count " + std::to_string(count), .size = 14, .color = grey},
+                          vui::text_t{.text = status, .size = 14, .color = accent},
+                          vui::spacer_t{},
+                          button(dec, "\xE2\x88\x92"),
+                          button(inc, "+"),
+                          button(work, "work", button_colour, 56),
+                          button(remove, "\xC3\x97", remove_colour),
+                        }}}};
   }
 
   // A job: three steps of made-up work, reporting as it goes. Cancelled, it stops at its next
   // step; its scope's cancellation reaches the sleep, which resolves at once.
-  static ui::job_t<int> crunch(ui::scope_t &scope, row_t &row)
+  static vui::job_t<int> crunch(vui::scope_t &scope, row_t &row)
   {
     int total = 0;
     for (int step = 1; step <= 3; ++step)
@@ -106,9 +105,9 @@ struct row_t
     co_return total;
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec, work);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec, work);
     while (auto press = co_await presses)
     {
       if (press->source == &inc)
@@ -118,7 +117,7 @@ struct row_t
       else
       {
         // Work runs in a child scope, so the row stays responsive and the job ends with the row.
-        ui::scope_t sub(scope);
+        vui::scope_t sub(scope);
         auto result = sub.spawn(crunch(sub, *this));
         auto value = co_await result;
         co_await sub.join();
@@ -130,47 +129,47 @@ struct row_t
 
 struct app_t
 {
-  ui::list_t<row_t> rows;
-  ui::input_source_t add;
+  vui::list_t<row_t> rows;
+  vui::input_source_t add;
   int next = 1;
   const row_t *selected = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> children;
+    std::vector<vui::node_t> children;
     for (std::size_t i = 0; i < rows.size(); ++i)
       children.push_back(rows.mount(i, row_t::props_t{.selected = &rows[i] == selected}));
-    return ui::column_t{.gap = 12,
-                        .align = ui::align_t::stretch,
-                        .padding = 16,
-                        .children = {
-                          ui::row_t{.gap = 12,
-                                    .align = ui::align_t::center,
-                                    .children = {ui::text_t{.text = "vui: a list", .size = 20, .color = ink}, ui::spacer_t{}, ui::text_t{.text = std::to_string(rows.size()) + " rows", .size = 14, .color = grey},
-                                                 button(add, "add", accent, 56)}},
-                          ui::column_t{.gap = 6, .align = ui::align_t::stretch, .children = std::move(children)},
-                        }};
+    return vui::column_t{.gap = 12,
+                         .align = vui::align_t::stretch,
+                         .padding = 16,
+                         .children = {
+                           vui::row_t{.gap = 12,
+                                      .align = vui::align_t::center,
+                                      .children = {vui::text_t{.text = "vui: a list", .size = 20, .color = ink}, vui::spacer_t{}, vui::text_t{.text = std::to_string(rows.size()) + " rows", .size = 14, .color = grey},
+                                                   button(add, "add", accent, 56)}},
+                           vui::column_t{.gap = 6, .align = vui::align_t::stretch, .children = std::move(children)},
+                         }};
   }
 
   // The list's own events: add, and from every row, select and remove. A row's sources are
   // subscribed when it is added; erasing the row ends that subscription with the row's sources.
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     for (int i = 0; i < 3; ++i)
       watch(scope, rows.emplace_back(row_t{.number = next++}));
-    auto adds = ui::subscribe<ui::press_event_t>(add);
+    auto adds = vui::subscribe<vui::press_event_t>(add);
     while (co_await adds)
       watch(scope, rows.emplace(0, row_t{.number = next++}));
   }
 
-  void watch(ui::scope_t &scope, row_t &row)
+  void watch(vui::scope_t &scope, row_t &row)
   {
     scope.spawn(watch_row(scope, row));
   }
 
-  ui::behaviour_t watch_row(ui::scope_t &, row_t &row)
+  vui::behaviour_t watch_row(vui::scope_t &, row_t &row)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(row.select, row.remove);
+    auto presses = vui::subscribe<vui::press_event_t>(row.select, row.remove);
     while (auto press = co_await presses)
     {
       if (press->source == &row.select)
@@ -214,7 +213,7 @@ int main(int argc, char **argv)
             co_await requests;
           window.close();
         }(*window, limit);
-        co_await ui::run(*window, app_t{});
+        co_await vui::run(*window, app_t{});
         co_await std::move(closing);
       }
       co_return 0;

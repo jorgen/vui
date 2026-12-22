@@ -22,7 +22,7 @@ Copyright (c) 2026 Jørgen Lind
 
 // The file dialog on X11 and Wayland (G81): org.freedesktop.portal.FileChooser on the session bus,
 // which GNOME, KDE and the wlroots desktops each answer with their own dialog. Without a session
-// bus, or without a portal on it, a dialog is errc::not_supported, and ui::file_dialog draws one.
+// bus, or without a portal on it, a dialog is errc::not_supported, and vui::file_dialog draws one.
 
 #pragma once
 

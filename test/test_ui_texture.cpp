@@ -42,18 +42,17 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
 
 // A texture no renderer will read: only its address matters here.
-ui::native_texture_t fake_texture(int &object)
+vui::native_texture_t fake_texture(int &object)
 {
-  ui::native_texture_t texture;
-  texture.api = ui::render_api_t::vulkan;
+  vui::native_texture_t texture;
+  texture.api = vui::render_api_t::vulkan;
   texture.handle = &object;
   return texture;
 }
@@ -61,17 +60,17 @@ ui::native_texture_t fake_texture(int &object)
 // One frame's display list, as much of it as these tests look at.
 struct frame_copy_t
 {
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   // The handle of each texture the list names. Not the textures: a copy would hold what they keep.
   std::vector<void *> handles;
   // Whatever the test noted when the frame was laid out.
   bool noted = false;
 
   // The runs that draw a texture.
-  [[nodiscard]] std::vector<ui::run_t> texture_runs() const
+  [[nodiscard]] std::vector<vui::run_t> texture_runs() const
   {
-    std::vector<ui::run_t> out;
+    std::vector<vui::run_t> out;
     for (const auto &run : runs)
     {
       if (run.texture != 0)
@@ -101,8 +100,8 @@ frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std
                  REQUIRE(display.has_value());
                  {
                    auto window = vui::window_t::create(*display, {.size = {200, 100}});
-                   ui::run_config_t config;
-                   config.on_display_list = [&frames, &note](const ui::display_list_t &list)
+                   vui::run_config_t config;
+                   config.on_display_list = [&frames, &note](const vui::display_list_t &list)
                    {
                      auto &frame = frames.emplace_back();
                      frame.prims.assign(list.prims.begin(), list.prims.end());
@@ -111,7 +110,7 @@ frames_t frames_of(C &root, std::function<bool(const frames_t &)> done = {}, std
                        frame.handles.push_back(texture.handle);
                      frame.noted = note && note();
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    // Two frames by default: the first lays out, the second has the bounds it gave.
                    for (int i = 0; i < 200 && !(done ? done(frames) : frames.size() >= 2); ++i)
                    {
@@ -133,16 +132,16 @@ TEST_CASE("ui texture: a texture node is a run of its own, which names the textu
   static int object = 0;
   struct root_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
       auto texture = fake_texture(object);
-      texture.alpha = ui::texture_alpha_t::premultiplied;
+      texture.alpha = vui::texture_alpha_t::premultiplied;
       texture.encoded = true;
-      return ui::column_t{.children = {
-                            ui::box_t{.size = {40, 10}, .color = red},
-                            ui::texture_t{.size = {60, 40}, .texture = texture, .source = {0.25f, 1, 0.5f, -1}, .radius = 6, .opacity = 0.5f},
-                            ui::box_t{.size = {40, 10}, .color = blue},
-                          }};
+      return vui::column_t{.children = {
+                             vui::box_t{.size = {40, 10}, .color = red},
+                             vui::texture_t{.size = {60, 40}, .texture = texture, .source = {0.25f, 1, 0.5f, -1}, .radius = 6, .opacity = 0.5f},
+                             vui::box_t{.size = {40, 10}, .color = blue},
+                           }};
     }
   } root;
   const auto frames = frames_of(root);
@@ -157,7 +156,7 @@ TEST_CASE("ui texture: a texture node is a run of its own, which names the textu
   REQUIRE(frame.handles.size() == 1);
   CHECK(frame.handles[0] == &object);
   const auto &prim = frame.prims[frame.runs[1].first];
-  CHECK(prim.kind == ui::prim_kind_t::texture);
+  CHECK(prim.kind == vui::prim_kind_t::texture);
   CHECK(prim.x + frame.runs[1].x == 0);
   CHECK(prim.y + frame.runs[1].y == 10);
   CHECK(prim.width == 60);
@@ -169,7 +168,7 @@ TEST_CASE("ui texture: a texture node is a run of its own, which names the textu
   CHECK(prim.radii[3] == -1);
   CHECK(prim.border_width == 6);
   CHECK(prim.fill.a == 0.5f);
-  CHECK(prim.border_color.r == float(ui::texture_alpha_t::premultiplied));
+  CHECK(prim.border_color.r == float(vui::texture_alpha_t::premultiplied));
   CHECK(prim.border_color.g == 1);
   // It takes its size in layout: the box after it starts below it.
   const auto &after = frame.prims[frame.runs[2].first];
@@ -181,13 +180,13 @@ TEST_CASE("ui texture: a node without a texture or a size takes its room and dra
   static int object = 0;
   struct root_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {
-                            ui::texture_t{.size = {60, 40}},
-                            ui::texture_t{.size = {0, 20}, .texture = fake_texture(object)},
-                            ui::box_t{.size = {40, 10}, .color = blue},
-                          }};
+      return vui::column_t{.children = {
+                             vui::texture_t{.size = {60, 40}},
+                             vui::texture_t{.size = {0, 20}, .texture = fake_texture(object)},
+                             vui::box_t{.size = {40, 10}, .color = blue},
+                           }};
     }
   } root;
   const auto frames = frames_of(root);
@@ -207,9 +206,9 @@ int other_object = 0;
 // A child small enough to be drawn in its parent's chunk.
 struct thumbnail_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::texture_t{.size = {20, 20}, .texture = fake_texture(other_object)};
+    return vui::texture_t{.size = {20, 20}, .texture = fake_texture(other_object)};
   }
 };
 } // namespace
@@ -220,16 +219,16 @@ TEST_CASE("ui texture: a clip, a scale and a child's place all reach the texture
   {
     thumbnail_t inlined;
     thumbnail_t scaled;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {
-                            // Cut to 30 by 20 by the box around it.
-                            ui::box_t{.size = {30, 20}, .clip = true, .children = {ui::texture_t{.size = {60, 40}, .texture = fake_texture(shared_object)}}},
-                            // The same texture again, whole.
-                            ui::texture_t{.size = {10, 10}, .texture = fake_texture(shared_object)},
-                            ui::mount(inlined),
-                            ui::mount(scaled).scaled(2),
-                          }};
+      return vui::column_t{.children = {
+                             // Cut to 30 by 20 by the box around it.
+                             vui::box_t{.size = {30, 20}, .clip = true, .children = {vui::texture_t{.size = {60, 40}, .texture = fake_texture(shared_object)}}},
+                             // The same texture again, whole.
+                             vui::texture_t{.size = {10, 10}, .texture = fake_texture(shared_object)},
+                             vui::mount(inlined),
+                             vui::mount(scaled).scaled(2),
+                           }};
     }
   } root;
   const auto frames = frames_of(root);
@@ -253,7 +252,7 @@ TEST_CASE("ui texture: a clip, a scale and a child's place all reach the texture
   CHECK(runs[0].clip[1] == 0);
   CHECK(runs[0].clip[2] == 30);
   CHECK(runs[0].clip[3] == 20);
-  CHECK(runs[1].clip[2] == ui::run_t::clip_none);
+  CHECK(runs[1].clip[2] == vui::run_t::clip_none);
   // The inlined child's texture is placed where the child is: below the box and the small one.
   const auto &inlined = frame.prims[runs[2].first];
   CHECK(inlined.y + runs[2].y == 30);
@@ -268,14 +267,14 @@ namespace
 // Shows a texture whose owner it is told of, and after a few ticks shows nothing.
 struct fading_t
 {
-  ui::native_texture_t texture;
-  ui::node_t view() const
+  vui::native_texture_t texture;
+  vui::node_t view() const
   {
-    return ui::texture_t{.size = {40, 40}, .texture = texture};
+    return vui::texture_t{.size = {40, 40}, .texture = texture};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto ticks = ui::every(scope, 10ms);
+    auto ticks = vui::every(scope, 10ms);
     while (auto tick = co_await ticks)
     {
       if (tick->count == 3)
@@ -335,7 +334,7 @@ TEST_CASE("ui texture: two textures are the same when they read the same object 
   CHECK(a == b);
   b.encoded = true;
   CHECK(!(a == b));
-  CHECK(!ui::native_texture_t{});
+  CHECK(!vui::native_texture_t{});
   CHECK(bool(a));
 }
 
@@ -345,26 +344,26 @@ TEST_CASE("ui texture: a behaviour hears when the box it fills changes")
 {
   struct root_t
   {
-    ui::input_source_t area;
+    vui::input_source_t area;
     int width = 40;
-    std::vector<ui::rect_t> heard;
-    ui::node_t view() const
+    std::vector<vui::rect_t> heard;
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {ui::box_t{.size = {20, 10}, .color = blue}, ui::box_t{.size = {width, 30}, .color = red, .events = area}}};
+      return vui::column_t{.children = {vui::box_t{.size = {20, 10}, .color = blue}, vui::box_t{.size = {width, 30}, .color = red, .events = area}}};
     }
-    ui::behaviour_t widen(ui::scope_t &scope)
+    vui::behaviour_t widen(vui::scope_t &scope)
     {
-      auto ticks = ui::every(scope, 10ms);
+      auto ticks = vui::every(scope, 10ms);
       while (auto tick = co_await ticks)
       {
         if (tick->count == 2)
           width = 70;
       }
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
       scope.spawn(widen(scope));
-      auto changes = ui::subscribe<ui::bounds_event_t>(area);
+      auto changes = vui::subscribe<vui::bounds_event_t>(area);
       while (auto change = co_await changes)
       {
         CHECK(change->source == &area);
@@ -378,8 +377,8 @@ TEST_CASE("ui texture: a behaviour hears when the box it fills changes")
   int after = 0;
   frames_of(root, [&](const frames_t &) { return root.heard.size() >= 2 && ++after > 5; });
   REQUIRE(root.heard.size() == 2);
-  CHECK(root.heard[0] == ui::rect_t{0, 10, 40, 30});
-  CHECK(root.heard[1] == ui::rect_t{0, 10, 70, 30});
+  CHECK(root.heard[0] == vui::rect_t{0, 10, 40, 30});
+  CHECK(root.heard[1] == vui::rect_t{0, 10, 70, 30});
 }
 
 // A box keeps its place and size in layout units when the window moves to a display of another
@@ -388,18 +387,18 @@ TEST_CASE("ui texture: a behaviour hears of a new scale as it does of a new box"
 {
   struct root_t
   {
-    ui::input_source_t area;
+    vui::input_source_t area;
     std::vector<float> scales;
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {ui::box_t{.size = {60, 30}, .color = red, .events = area}}};
+      return vui::column_t{.children = {vui::box_t{.size = {60, 30}, .color = red, .events = area}}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto changes = ui::subscribe<ui::bounds_event_t>(area);
+      auto changes = vui::subscribe<vui::bounds_event_t>(area);
       while (auto change = co_await changes)
       {
-        CHECK(change->laid_out == ui::rect_t{0, 0, 60, 30});
+        CHECK(change->laid_out == vui::rect_t{0, 0, 60, 30});
         scales.push_back(scope.scale());
       }
     }
@@ -416,14 +415,14 @@ namespace
 // Shows a texture until its sixth tick, then nothing.
 struct lets_go_t
 {
-  ui::native_texture_t texture;
-  ui::node_t view() const
+  vui::native_texture_t texture;
+  vui::node_t view() const
   {
-    return ui::texture_t{.size = {20, 20}, .texture = texture};
+    return vui::texture_t{.size = {20, 20}, .texture = texture};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto ticks = ui::every(scope, 10ms);
+    auto ticks = vui::every(scope, 10ms);
     while (auto tick = co_await ticks)
     {
       if (tick->count == 6)
@@ -442,14 +441,14 @@ TEST_CASE("ui texture: a subtree out of view lets go of a texture it stopped sho
   {
     lets_go_t child;
     int above = 0;
-    ui::node_t view() const
+    vui::node_t view() const
     {
       // A scaled mount always holds its own chunk. The box above it pushes it out of the window.
-      return ui::column_t{.children = {ui::box_t{.size = {10, above}, .color = blue}, ui::mount(child).scaled(2)}};
+      return vui::column_t{.children = {vui::box_t{.size = {10, above}, .color = blue}, vui::mount(child).scaled(2)}};
     }
-    ui::behaviour_t behave(ui::scope_t &scope)
+    vui::behaviour_t behave(vui::scope_t &scope)
     {
-      auto ticks = ui::every(scope, 10ms);
+      auto ticks = vui::every(scope, 10ms);
       while (auto tick = co_await ticks)
       {
         if (tick->count == 2)

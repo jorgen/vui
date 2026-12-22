@@ -42,7 +42,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <hb-ot.h>
 #include <hb.h>
 
-namespace vui::ui
+namespace vui
 {
 namespace detail
 {
@@ -1853,4 +1853,4 @@ std::uint32_t text_engine_t::nominal_glyph(const font_t &font, char32_t codepoin
   return glyph;
 }
 } // namespace detail
-} // namespace vui::ui
+} // namespace vui

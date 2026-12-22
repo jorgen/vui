@@ -88,11 +88,11 @@ struct stage_t
 
   static void press(vui::window_t &window, vui::point_t point)
   {
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, point, vui::modifier_t::none});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, point, vui::modifier_t::none});
   }
   static void release(vui::window_t &window, vui::point_t point)
   {
-    window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, point, vui::modifier_t::none});
+    window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, point, vui::modifier_t::none});
   }
   static void move(vui::window_t &window, vui::point_t point)
   {

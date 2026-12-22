@@ -53,7 +53,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "vui/ui/widgets.h"
 #include "vui/vui.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 namespace
 {
@@ -350,7 +350,7 @@ public:
   // How large a site was when it last held something: the room a drag shows for it while it
   // holds nothing and has no size of its own.
   extent_t held;
-  // A floating window: the window, and the runtime ui::run made for it while it runs.
+  // A floating window: the window, and the runtime vui::run made for it while it runs.
   window_t window;
   runtime_t *shown_in = nullptr;
   bool finished = false;
@@ -429,7 +429,7 @@ public:
       place->own->settings = *declared.dock;
       put(place->own, *place);
     }
-    return ui::mount(place, declared);
+    return vui::mount(place, declared);
   }
 
   // A site's parent no longer mounts it: its panel is no more, wherever it was, and what else had
@@ -872,7 +872,7 @@ public:
     config.on_display_list = nullptr;
     config.on_stats = nullptr;
     config.gl_context = nullptr;
-    auto shown = run_root(place->window, ui::mount(place), std::move(config), shared_from_this(), &place->shown_in);
+    auto shown = run_root(place->window, vui::mount(place), std::move(config), shared_from_this(), &place->shown_in);
     (void)co_await closes;
     if (place->window && !closing)
     {
@@ -1110,7 +1110,7 @@ public:
         homes.push_back(site.get());
       else if (site->own && site->own->settings.space)
       {
-        const auto node = ui::mount(*site);
+        const auto node = vui::mount(*site);
         if (runtime_placed(runtime, node.component, node.view))
           return found;
       }
@@ -1137,7 +1137,7 @@ public:
     {
       // Asked of the layout: a box with no size has no bounds. One it did not reach is in a tab
       // that is not shown, or scrolled out of sight.
-      const auto node = ui::mount(*home);
+      const auto node = vui::mount(*home);
       const auto at = runtime_placed(runtime, node.component, node.view);
       if (!at || at->x > window.width || at->y > window.height || at->x + at->width < 0 || at->y + at->height < 0 || holds(within, *at))
         continue;
@@ -1504,7 +1504,7 @@ node_t dock_tree_t::view() const
     // Two panes that divide the room by `ratio`, each cutting what it holds to its share.
     const auto pane = [](const input_source_t &events, const std::shared_ptr<dock_tree_t> &side, float share)
     {
-      return box_t{.color = clear, .events = events, .grow = share, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {ui::mount(side)}};
+      return box_t{.color = clear, .events = events, .grow = share, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {vui::mount(side)}};
     };
     const bool lit = divider.hovered() || divider.held();
     box_t bar{.size = horizontal ? extent_t{divider_width, 0} : extent_t{0, divider_width},
@@ -1521,7 +1521,7 @@ node_t dock_tree_t::view() const
                    .align_x = align_t::stretch,
                    .align_y = align_t::stretch,
                    .clip = true,
-                   .children = {ui::mount(side)}};
+                   .children = {vui::mount(side)}};
     };
     std::vector<node_t> sides;
     sides.push_back(length > 0 && length_of_a ? kept(pane_a, a) : pane(pane_a, a, length > 0 ? 1 : share));
@@ -1533,7 +1533,7 @@ node_t dock_tree_t::view() const
   }
   row_t tabs;
   for (const auto &panel : panels)
-    tabs.children.push_back(ui::mount(panel));
+    tabs.children.push_back(vui::mount(panel));
   column_t whole{.align = align_t::stretch};
   // The strip is the title bar of what the leaf shows, and looks as that panel asks. A dock space
   // has none: it is no panel, and nothing takes it anywhere.
@@ -1637,7 +1637,7 @@ node_t dock_place_t::view() const
   }
   box_t whole{.color = clear, .events = area, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = !site};
   if (root)
-    whole.children.push_back(ui::mount(root));
+    whole.children.push_back(vui::mount(root));
   if (!manager.drag)
     return whole;
   const auto &aim = manager.drag->aim;
@@ -1646,7 +1646,7 @@ node_t dock_place_t::view() const
     // Where the dragged panel would go, and the squares it is aimed at, over everything here.
     const auto origin = area.laid_out();
     const auto from = [&](rect_t r) { return rect_t{r.x - origin.x, r.y - origin.y, r.width, r.height}; };
-    whole.children.push_back(ui::mount(overlay, {.area = from(aim.area), .zone = aim.zone, .room = from(aim.room), .middle = !dock_manager_t::is_space(*aim.leaf)}).on_top());
+    whole.children.push_back(vui::mount(overlay, {.area = from(aim.area), .zone = aim.zone, .room = from(aim.room), .middle = !dock_manager_t::is_space(*aim.leaf)}).on_top());
   }
   else if (!root)
   {
@@ -1658,7 +1658,7 @@ node_t dock_place_t::view() const
     if (here != vacant.end())
     {
       const auto from = [&](rect_t r) { return rect_t{r.x - here->at.x, r.y - here->at.y, r.width, r.height}; };
-      whole.children.push_back(ui::mount(overlay, {.zone = aim.place.get() == this ? zone_t::center : zone_t::none, .room = from(here->room), .home = from(here->square)}).on_top());
+      whole.children.push_back(vui::mount(overlay, {.zone = aim.place.get() == this ? zone_t::center : zone_t::none, .room = from(here->room), .home = from(here->square)}).on_top());
     }
   }
   return whole;
@@ -1901,4 +1901,4 @@ std::vector<dock_panel_info_t> dock_panels(scope_t &scope)
 {
   return dock_panels(scope_runtime(scope));
 }
-} // namespace vui::ui::detail
+} // namespace vui::detail

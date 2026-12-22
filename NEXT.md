@@ -32,7 +32,7 @@ shader keeps corners inside the target now, which was the fix tried from Windows
 it, and `compare_with_gl` in `test/test_ui_metal.mm` prints where GL and Metal differ if they do.
 
 **A lent GL context (G109) has run on Windows only.** A program lends its `gl_context_t`
-(`run_config_t::gl_context`) and `ui::gl_texture` shows a texture made in it. The four `gl:` tests
+(`run_config_t::gl_context`) and `vui::gl_texture` shows a texture made in it. The four `gl:` tests
 at the end of `test/test_ui_render.cpp` make a 4.1 context on a window and lend it: see them pass
 on X11, on Wayland and on the Mac, where the context is `NSOpenGLContext`'s and 4.1 is all there
 is. The renderer's side is `src/ui_gl.cpp` alone and the backends were not touched, so what could
@@ -76,7 +76,7 @@ stutter or doubled frames. Two things were done for Windows only and are open qu
   Direct3D 12 does, G108). Then write the Metal twin of `examples/ui_texture.cpp`, which is
   Direct3D 11 only: a device of the program's own, lent, a shader that draws into an
   `MTLTexture` with `MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead`, shown by
-  `ui::texture_t`.
+  `vui::texture_t`.
 
 **Linux only:**
 

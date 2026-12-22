@@ -22,11 +22,11 @@ Copyright (c) 2026 Jørgen Lind
 
 // A picture the program draws with its own Direct3D 11 code, shown in a view (G107): what a video
 // program does with the frame it composited. The program makes a device, lends it to the toolkit
-// (G98), and draws a moving test picture into a texture with a shader of its own; ui::texture_t
+// (G98), and draws a moving test picture into a texture with a shader of its own; vui::texture_t
 // shows that texture between ordinary widgets, rounded, with a caption drawn over it.
 //
 // The picture is drawn at the size its box has in pixels, and again when the box or the window's
-// scale changes (ui::bounds_event_t), so it stays sharp while the window is resized, playing or
+// scale changes (vui::bounds_event_t), so it stays sharp while the window is resized, playing or
 // paused. "Half size" draws it at half that instead, which the toolkit then stretches: the texture
 // need not match the box.
 //
@@ -59,7 +59,6 @@ Copyright (c) 2026 Jørgen Lind
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 using Microsoft::WRL::ComPtr;
 
@@ -70,7 +69,7 @@ namespace
 // A triangle over the whole target, and a picture that moves: colour that drifts, a ring that
 // breathes, hairlines every 64 pixels and a white line sweeping across, so both motion and
 // sharpness show. Or colour bars. The colours are written as a screen is sent them, which is what
-// a plain UNORM target holds; ui::d3d11_texture reads that off the format.
+// a plain UNORM target holds; vui::d3d11_texture reads that off the format.
 constexpr std::string_view shader_source = R"(
 cbuffer frame : register(b0)
 {
@@ -173,14 +172,14 @@ public:
 
   // The picture as it is at `seconds`, `pixels` large, and the texture it is in. Called on the loop
   // thread, which is where the toolkit draws: the two take turns with the one immediate context.
-  ui::native_texture_t draw(vui::extent_t pixels, float seconds, bool bars)
+  vui::native_texture_t draw(vui::extent_t pixels, float seconds, bool bars)
   {
     if (pixels.width <= 0 || pixels.height <= 0)
       return _shown;
     if (pixels != _size)
     {
       // A new size is a new texture. The one before lives until no view shows it: the toolkit
-      // holds what ui::d3d11_texture took a reference to.
+      // holds what vui::d3d11_texture took a reference to.
       D3D11_TEXTURE2D_DESC desc{};
       desc.Width = UINT(pixels.width);
       desc.Height = UINT(pixels.height);
@@ -196,7 +195,7 @@ public:
         return _shown;
       _target = target;
       _size = pixels;
-      _shown = ui::d3d11_texture(view.Get());
+      _shown = vui::d3d11_texture(view.Get());
     }
     // Every piece of state the draw depends on, each time: the toolkit drew with this context
     // since, and left it as it had it.
@@ -227,14 +226,14 @@ private:
   ComPtr<ID3D11Buffer> _constants;
   ComPtr<ID3D11RenderTargetView> _target;
   vui::extent_t _size;
-  ui::native_texture_t _shown;
+  vui::native_texture_t _shown;
 };
 
 // ---- the view.
 
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t faint{0.75f, 0.76f, 0.8f, 1};
-constexpr ui::color_t black{0, 0, 0, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t faint{0.75f, 0.76f, 0.8f, 1};
+constexpr vui::color_t black{0, 0, 0, 1};
 
 struct viewer_t
 {
@@ -249,61 +248,62 @@ struct viewer_t
   int run = 0;
   int drawn = 0;
   std::string status = "starting";
-  ui::native_texture_t picture;
+  vui::native_texture_t picture;
 
-  ui::button_t play_button;
-  ui::checkbox_t round_box, half_box, bars_box;
+  vui::button_t play_button;
+  vui::checkbox_t round_box, half_box, bars_box;
   // The box the picture fills. Its bounds are what the picture is drawn to fit.
-  ui::input_source_t area;
+  vui::input_source_t area;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const auto room = area.laid_out();
-    return ui::column_t{.gap = 10,
-                        .align = ui::align_t::stretch,
-                        .padding = 12,
-                        .children = {
-                          ui::row_t{.gap = 14,
-                                    .align = ui::align_t::center,
-                                    .children = {
-                                      ui::mount(play_button, {.label = playing ? "Pause" : "Play", .primary = true}),
-                                      ui::mount(round_box, {.label = "Round corners", .checked = rounded}),
-                                      ui::mount(half_box, {.label = "Half size", .checked = half}),
-                                      ui::mount(bars_box, {.label = "Colour bars", .checked = bars}),
-                                    }},
-                          // Clipping and with a size of its own, however small, so the box is as
-                          // large as the column makes it and never as large as what is in it: the
-                          // picture follows the box, and the box can shrink again.
-                          ui::box_t{.size = {1, 1},
-                                    .color = black,
-                                    .radius = rounded ? 18.0f : 0.0f,
-                                    .events = area,
-                                    .grow = 1,
-                                    .align_x = ui::align_t::start,
-                                    .align_y = ui::align_t::start,
-                                    .clip = true,
-                                    .children = {
-                                      ui::texture_t{.size = {room.width, room.height}, .texture = picture, .radius = rounded ? 18.0f : 0.0f},
-                                      // Ordinary nodes over the picture, drawn after it. Here, so
-                                      // that a long line cannot widen the layout the picture fills.
-                                      ui::at_t{.x = 14,
-                                               .y = 14,
-                                               .children = {ui::box_t{.color = {0, 0, 0, 0.55f},
-                                                                      .radius = 6,
-                                                                      .padding = {10, 6},
-                                                                      .align_x = ui::align_t::start,
-                                                                      .children = {ui::column_t{.gap = 2,
-                                                                                                .children = {
-                                                                                                  ui::text_t{.text = "drawn by the program's own Direct3D 11 code", .size = 13, .color = ink},
-                                                                                                  ui::text_t{.text = status, .size = 12, .color = faint},
-                                                                                                }}}}}},
-                                    }},
-                        }};
+    return vui::column_t{.gap = 10,
+                         .align = vui::align_t::stretch,
+                         .padding = 12,
+                         .children = {
+                           vui::row_t{.gap = 14,
+                                      .align = vui::align_t::center,
+                                      .children = {
+                                        vui::mount(play_button, {.label = playing ? "Pause" : "Play", .primary = true}),
+                                        vui::mount(round_box, {.label = "Round corners", .checked = rounded}),
+                                        vui::mount(half_box, {.label = "Half size", .checked = half}),
+                                        vui::mount(bars_box, {.label = "Colour bars", .checked = bars}),
+                                      }},
+                           // Clipping and with a size of its own, however small, so the box is as
+                           // large as the column makes it and never as large as what is in it: the
+                           // picture follows the box, and the box can shrink again.
+                           vui::box_t{.size = {1, 1},
+                                      .color = black,
+                                      .radius = rounded ? 18.0f : 0.0f,
+                                      .events = area,
+                                      .grow = 1,
+                                      .align_x = vui::align_t::start,
+                                      .align_y = vui::align_t::start,
+                                      .clip = true,
+                                      .children = {
+                                        vui::texture_t{.size = {room.width, room.height}, .texture = picture, .radius = rounded ? 18.0f : 0.0f},
+                                        // Ordinary nodes over the picture, drawn after it. Here, so
+                                        // that a long line cannot widen the layout the picture
+                                        // fills.
+                                        vui::at_t{.x = 14,
+                                                  .y = 14,
+                                                  .children = {vui::box_t{.color = {0, 0, 0, 0.55f},
+                                                                          .radius = 6,
+                                                                          .padding = {10, 6},
+                                                                          .align_x = vui::align_t::start,
+                                                                          .children = {vui::column_t{.gap = 2,
+                                                                                                     .children = {
+                                                                                                       vui::text_t{.text = "drawn by the program's own Direct3D 11 code", .size = 13, .color = ink},
+                                                                                                       vui::text_t{.text = status, .size = 12, .color = faint},
+                                                                                                     }}}}}},
+                                      }},
+                         }};
   }
 
   // The picture at the size its box has in pixels, or half of it. The whole box, laid_out(), not
   // bounds(), which is only the part of it a clipping box around it leaves.
-  void draw(ui::scope_t &scope)
+  void draw(vui::scope_t &scope)
   {
     const auto room = area.laid_out();
     const float pixels = scope.scale() * (half ? 0.5f : 1.0f);
@@ -313,7 +313,7 @@ struct viewer_t
 
   // A picture every 16 ms for as long as it plays. Resuming is what makes the toolkit draw a frame,
   // so nothing runs, and nothing is drawn, while it is paused.
-  ui::behaviour_t play(ui::scope_t &scope)
+  vui::behaviour_t play(vui::scope_t &scope)
   {
     const int mine = ++run;
     auto before = std::chrono::steady_clock::now();
@@ -336,13 +336,13 @@ struct viewer_t
     }
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     scope.spawn(play(scope));
-    auto presses = ui::subscribe<ui::press_event_t>(play_button.press);
-    auto toggles = ui::subscribe<ui::toggle_event_t>(round_box.changed, half_box.changed, bars_box.changed);
-    auto resizes = ui::subscribe<ui::bounds_event_t>(area);
-    auto events = ui::merge(scope, presses, toggles, resizes);
+    auto presses = vui::subscribe<vui::press_event_t>(play_button.press);
+    auto toggles = vui::subscribe<vui::toggle_event_t>(round_box.changed, half_box.changed, bars_box.changed);
+    auto resizes = vui::subscribe<vui::bounds_event_t>(area);
+    auto events = vui::merge(scope, presses, toggles, resizes);
     while (auto event = co_await events)
     {
       if (event->index() == 0)
@@ -400,12 +400,12 @@ int main(int argc, char **argv)
           co_await requests;
         window.close();
       }(*window, limit);
-      ui::run_config_t config;
+      vui::run_config_t config;
       // The device the picture is drawn with is the one the toolkit draws with: lending it is what
       // makes the texture the toolkit's to read. Lending selects Direct3D 11; it is named as well,
       // so the environment's VUI_RENDER_API cannot pick a renderer that shows an empty box.
-      config.api = ui::render_api_t::d3d11;
-      config.d3d11_device = ui::d3d11_device_t{painter.device()};
+      config.api = vui::render_api_t::d3d11;
+      config.d3d11_device = vui::d3d11_device_t{painter.device()};
       bool ours = false;
       config.on_renderer = [&ours](std::string_view what)
       {
@@ -414,7 +414,7 @@ int main(int argc, char **argv)
       };
       viewer_t viewer;
       viewer.painter = &painter;
-      co_await ui::run(*window, viewer, std::move(config));
+      co_await vui::run(*window, viewer, std::move(config));
       co_await std::move(closing);
       // Another renderer would have shown an empty box: say so rather than pass for working.
       co_return ours ? 0 : 1;

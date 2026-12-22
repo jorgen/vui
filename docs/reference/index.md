@@ -16,7 +16,7 @@ as it stands in the header, then says what it does.
 
 ## The toolkit
 
-`<vui/ui/ui.h>` and `<vui/ui/widgets.h>`, in namespace `vui::ui`. Link `vui::ui`.
+`<vui/ui/ui.h>` and `<vui/ui/widgets.h>`, in namespace `vui` as well. Link `vui::ui`.
 
 | Page | What is on it |
 | --- | --- |
@@ -26,7 +26,7 @@ as it stands in the header, then says what it does.
 | [Mounts](mounts.md) | Scaled, popup, lazy and dockable children. |
 | [Widgets](widgets.md) | Label, button, checkbox, combobox, line edit, text edit, menu, drawer, file dialog. |
 | [Drag and drop](drag-and-drop.md) | Dragging out of a program, into it and inside it. |
-| [Running and rendering](run.md) | `ui::run`, its settings, the renderers, lending a GPU device, frame statistics. |
+| [Running and rendering](run.md) | `vui::run`, its settings, the renderers, lending a GPU device, frame statistics. |
 
 ## Conventions
 

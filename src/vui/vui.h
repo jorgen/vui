@@ -79,8 +79,8 @@ private:
 // A file dialog, awaited: `co_await window.file_dialog({.mode = vui::file_dialog_mode_t::save})`
 // (G81). The window system's own dialog, for the window it belongs to; it yields the chosen paths,
 // UTF-8, none when the user cancelled. errc::not_supported means this window system has none, which
-// is what ui::file_dialog falls back from; errc::canceled, that the window closed first. The dialog
-// is shown when the awaitable is first awaited, not when it is made.
+// is what vui::file_dialog falls back from; errc::canceled, that the window closed first. The
+// dialog is shown when the awaitable is first awaited, not when it is made.
 class file_dialog_awaitable_t : detail::waiter_t
 {
 public:
@@ -219,20 +219,20 @@ private:
 // after the window's first size does not see it; size() answers that. One coroutine at a time
 // should await a given subscription; several are served in the order they started waiting.
 template <typename... Ts>
-class subscription_t
+class window_subscription_t
 {
 public:
   using event_t = typename detail::subscribed_event<Ts...>::type;
-  using awaitable_t = detail::subscription_awaitable_t<Ts...>;
+  using awaitable_t = detail::window_subscription_awaitable_t<Ts...>;
 
-  subscription_t() = default;
-  explicit subscription_t(std::unique_ptr<detail::subscription_impl_t> impl) noexcept
+  window_subscription_t() = default;
+  explicit window_subscription_t(std::unique_ptr<detail::subscription_impl_t> impl) noexcept
     : _impl(std::move(impl))
   {
   }
-  subscription_t(subscription_t &&) noexcept = default;
-  subscription_t &operator=(subscription_t &&) noexcept = default;
-  ~subscription_t() = default;
+  window_subscription_t(window_subscription_t &&) noexcept = default;
+  window_subscription_t &operator=(window_subscription_t &&) noexcept = default;
+  ~window_subscription_t() = default;
 
   [[nodiscard]] awaitable_t next() noexcept
   {
@@ -284,9 +284,9 @@ public:
     return frame_awaitable_t(_impl.get());
   }
   template <typename... Ts>
-  [[nodiscard]] subscription_t<Ts...> subscribe()
+  [[nodiscard]] window_subscription_t<Ts...> subscribe()
   {
-    return subscription_t<Ts...>(std::make_unique<detail::subscription_impl_t>(_impl.get(), detail::event_mask<Ts...>()));
+    return window_subscription_t<Ts...>(std::make_unique<detail::subscription_impl_t>(_impl.get(), detail::event_mask<Ts...>()));
   }
 
   void close() noexcept
@@ -404,7 +404,7 @@ public:
 
   // The window system's file dialog over this window (G81): Windows' common item dialog, an
   // NSOpenPanel or NSSavePanel sheet on macOS, the desktop portal's FileChooser on X11 and Wayland.
-  // errc::not_supported where there is none; ui::file_dialog then draws its own.
+  // errc::not_supported where there is none; vui::file_dialog then draws its own.
   [[nodiscard]] file_dialog_awaitable_t file_dialog(file_dialog_t options) noexcept
   {
     return file_dialog_awaitable_t(_impl.get(), std::move(options));

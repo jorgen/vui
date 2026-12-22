@@ -72,20 +72,19 @@ Copyright (c) 2026 Jørgen Lind
 #include <windows.h>
 #endif
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 using vui::drop_action_t;
 
 namespace
 {
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t panel{0.16f, 0.16f, 0.19f, 1};
-constexpr ui::color_t zone_idle{0.22f, 0.22f, 0.27f, 1};
-constexpr ui::color_t zone_yes{0.18f, 0.42f, 0.25f, 1};
-constexpr ui::color_t zone_no{0.45f, 0.18f, 0.18f, 1};
-constexpr ui::color_t chip_color{0.25f, 0.4f, 0.65f, 1};
-constexpr ui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t panel{0.16f, 0.16f, 0.19f, 1};
+constexpr vui::color_t zone_idle{0.22f, 0.22f, 0.27f, 1};
+constexpr vui::color_t zone_yes{0.18f, 0.42f, 0.25f, 1};
+constexpr vui::color_t zone_no{0.45f, 0.18f, 0.18f, 1};
+constexpr vui::color_t chip_color{0.25f, 0.4f, 0.65f, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
 
 constexpr drop_action_t all_actions = drop_action_t::copy | drop_action_t::move | drop_action_t::link;
 constexpr int chip_count = 8;
@@ -227,7 +226,7 @@ struct model_t
   std::vector<log_entry_t> log;
 
   // Per window: its scope (to rebuild it from the other), frames drawn, the marker, the lag.
-  std::array<ui::scope_t *, 2> scopes{};
+  std::array<vui::scope_t *, 2> scopes{};
   std::array<std::uint64_t, 2> frames{};
   std::array<std::optional<vui::point_t>, 2> marker;
   std::array<std::optional<std::pair<std::uint64_t, std::chrono::steady_clock::time_point>>, 2> drop_pending;
@@ -319,14 +318,14 @@ struct dragdrop_t
   model_t *model = nullptr;
   int index = 0; // which window
 
-  std::array<ui::input_source_t, chip_count> chips;
-  std::array<ui::input_source_t, row_count> row_press;
-  std::array<ui::input_source_t, file_count> file_press;
-  std::array<ui::input_source_t, scrolled_count> scrolled_press;
-  ui::input_source_t sentence_press;
-  ui::input_source_t scroller;
-  std::array<ui::input_source_t, zone_count> zones;
-  ui::input_source_t reset_press;
+  std::array<vui::input_source_t, chip_count> chips;
+  std::array<vui::input_source_t, row_count> row_press;
+  std::array<vui::input_source_t, file_count> file_press;
+  std::array<vui::input_source_t, scrolled_count> scrolled_press;
+  vui::input_source_t sentence_press;
+  vui::input_source_t scroller;
+  std::array<vui::input_source_t, zone_count> zones;
+  vui::input_source_t reset_press;
 
   // What each zone answered last, for its colour; where the list's marker is.
   std::array<std::optional<drop_action_t>, zone_count> answering;
@@ -335,46 +334,46 @@ struct dragdrop_t
 
   // ---- view
 
-  static ui::node_t heading(const std::string &text)
+  static vui::node_t heading(const std::string &text)
   {
-    return ui::text_t{.text = text, .size = 15, .color = ink};
+    return vui::text_t{.text = text, .size = 15, .color = ink};
   }
-  static ui::node_t note(const std::string &text)
+  static vui::node_t note(const std::string &text)
   {
-    return ui::text_t{.text = text, .size = 12, .color = grey};
+    return vui::text_t{.text = text, .size = 12, .color = grey};
   }
-  static ui::node_t section(const std::string &title, ui::node_t body, int width = 0)
+  static vui::node_t section(const std::string &title, vui::node_t body, int width = 0)
   {
-    return ui::box_t{.size = {width, 0},
-                     .color = panel,
-                     .radius = 8,
-                     .padding = 10,
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .children = {ui::column_t{.gap = 6, .children = {heading(title), std::move(body)}}}};
-  }
-
-  static ui::node_t chip(const std::string &label, const ui::input_source_t &press, bool held)
-  {
-    return ui::box_t{.size = {0, 24},
-                     .color = held ? ui::color_t{0.35f, 0.5f, 0.8f, 1} : chip_color,
-                     .radius = 12,
-                     .events = press,
-                     .cursor = vui::cursor_t::hand,
-                     .padding = {10, 0},
-                     .children = {ui::text_t{.text = label, .size = 13, .color = ink}}};
+    return vui::box_t{.size = {width, 0},
+                      .color = panel,
+                      .radius = 8,
+                      .padding = 10,
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .children = {vui::column_t{.gap = 6, .children = {heading(title), std::move(body)}}}};
   }
 
-  ui::color_t zone_color(int zone) const
+  static vui::node_t chip(const std::string &label, const vui::input_source_t &press, bool held)
+  {
+    return vui::box_t{.size = {0, 24},
+                      .color = held ? vui::color_t{0.35f, 0.5f, 0.8f, 1} : chip_color,
+                      .radius = 12,
+                      .events = press,
+                      .cursor = vui::cursor_t::hand,
+                      .padding = {10, 0},
+                      .children = {vui::text_t{.text = label, .size = 13, .color = ink}}};
+  }
+
+  vui::color_t zone_color(int zone) const
   {
     if (!answering[std::size_t(zone)])
       return zone_idle;
     return *answering[std::size_t(zone)] == drop_action_t::none ? zone_no : zone_yes;
   }
 
-  ui::node_t zone(int z, const std::string &caption, int width, int height, std::vector<ui::node_t> extra = {}) const
+  vui::node_t zone(int z, const std::string &caption, int width, int height, std::vector<vui::node_t> extra = {}) const
   {
-    std::vector<ui::node_t> lines{ui::text_t{.text = caption, .size = 13, .color = ink}};
+    std::vector<vui::node_t> lines{vui::text_t{.text = caption, .size = 13, .color = ink}};
     const auto &held = model->held[std::size_t(z)];
     std::string contents;
     for (std::size_t i = held.size() > 4 ? held.size() - 4 : 0; i < held.size(); ++i)
@@ -383,62 +382,62 @@ struct dragdrop_t
     lines.push_back(note(model->last[std::size_t(z)]));
     for (auto &node : extra)
       lines.push_back(std::move(node));
-    return ui::box_t{.size = {width, height},
-                     .color = zone_color(z),
-                     .radius = 6,
-                     .border_width = 1,
-                     .border_color = {0.4f, 0.4f, 0.5f, 1},
-                     .events = zones[std::size_t(z)],
-                     .padding = 8,
-                     .align_x = ui::align_t::start,
-                     .align_y = ui::align_t::start,
-                     .clip = true,
-                     .children = {ui::column_t{.gap = 3, .children = std::move(lines)}}};
+    return vui::box_t{.size = {width, height},
+                      .color = zone_color(z),
+                      .radius = 6,
+                      .border_width = 1,
+                      .border_color = {0.4f, 0.4f, 0.5f, 1},
+                      .events = zones[std::size_t(z)],
+                      .padding = 8,
+                      .align_x = vui::align_t::start,
+                      .align_y = vui::align_t::start,
+                      .clip = true,
+                      .children = {vui::column_t{.gap = 3, .children = std::move(lines)}}};
   }
 
-  ui::node_t chips_panel() const
+  vui::node_t chips_panel() const
   {
-    std::vector<ui::node_t> items;
+    std::vector<vui::node_t> items;
     for (int id : model->tray)
       items.push_back(chip(model->chip_labels[std::size_t(id)], chips[std::size_t(id)], chips[std::size_t(id)].held()));
     if (items.empty())
       items.push_back(note("(all moved away)"));
-    return section("Chips", ui::column_t{.gap = 6, .children = {ui::grid_t{.columns = 2, .gap_x = 6, .gap_y = 6, .children = std::move(items)}, note("Drag onto a zone. Allowed: copy|move|link."), ui::box_t{.size = {0, 24}, .color = zone_idle, .radius = 4, .events = reset_press, .padding = {8, 0}, .children = {note("Reset everything")}}}}, 210);
+    return section("Chips", vui::column_t{.gap = 6, .children = {vui::grid_t{.columns = 2, .gap_x = 6, .gap_y = 6, .children = std::move(items)}, note("Drag onto a zone. Allowed: copy|move|link."), vui::box_t{.size = {0, 24}, .color = zone_idle, .radius = 4, .events = reset_press, .padding = {8, 0}, .children = {note("Reset everything")}}}}, 210);
   }
 
-  ui::node_t zones_panel() const
+  vui::node_t zones_panel() const
   {
     // The keys zone holds a copy-only zone of its own: the topmost one under the pointer takes a drop.
     auto inner = zone(zone_inner, "inner: copy only", 150, 64);
     return section("Drop zones",
-                   ui::column_t{.gap = 6,
-                                .children = {ui::row_t{.gap = 6, .children = {zone(zone_copy, "copy only", 130, 80), zone(zone_move, "move only", 130, 80), zone(zone_link, "link only", 130, 80)}},
-                                             ui::row_t{.gap = 6, .children = {zone(zone_keys, "keys: ctrl copy, shift move", 200, 150, {std::move(inner)}), zone(zone_half, "half: only the left half takes it", 202, 150)}}}},
+                   vui::column_t{.gap = 6,
+                                 .children = {vui::row_t{.gap = 6, .children = {zone(zone_copy, "copy only", 130, 80), zone(zone_move, "move only", 130, 80), zone(zone_link, "link only", 130, 80)}},
+                                              vui::row_t{.gap = 6, .children = {zone(zone_keys, "keys: ctrl copy, shift move", 200, 150, {std::move(inner)}), zone(zone_half, "half: only the left half takes it", 202, 150)}}}},
                    420);
   }
 
-  ui::node_t list_panel() const
+  vui::node_t list_panel() const
   {
-    std::vector<ui::node_t> rows;
+    std::vector<vui::node_t> rows;
     for (int i = 0; i < row_count; ++i)
     {
       const bool marker_here = insert_at == i;
-      rows.push_back(ui::box_t{.size = {150, 2}, .color = marker_here ? ui::color_t{1, 0.8f, 0.2f, 1} : clear});
-      rows.push_back(ui::box_t{.size = {150, int(row_h) - 2},
-                               .color = row_press[std::size_t(i)].held() ? ui::color_t{0.3f, 0.3f, 0.4f, 1} : ui::color_t{0.24f, 0.24f, 0.3f, 1},
-                               .radius = 3,
-                               .events = row_press[std::size_t(i)],
-                               .padding = {8, 0},
-                               .align_x = ui::align_t::start,
-                               .children = {ui::text_t{.text = model->rows[std::size_t(i)], .size = 13, .color = ink}}});
+      rows.push_back(vui::box_t{.size = {150, 2}, .color = marker_here ? vui::color_t{1, 0.8f, 0.2f, 1} : clear});
+      rows.push_back(vui::box_t{.size = {150, int(row_h) - 2},
+                                .color = row_press[std::size_t(i)].held() ? vui::color_t{0.3f, 0.3f, 0.4f, 1} : vui::color_t{0.24f, 0.24f, 0.3f, 1},
+                                .radius = 3,
+                                .events = row_press[std::size_t(i)],
+                                .padding = {8, 0},
+                                .align_x = vui::align_t::start,
+                                .children = {vui::text_t{.text = model->rows[std::size_t(i)], .size = 13, .color = ink}}});
     }
-    rows.push_back(ui::box_t{.size = {150, 2}, .color = insert_at == row_count ? ui::color_t{1, 0.8f, 0.2f, 1} : clear});
-    return section("Reorder", ui::column_t{.gap = 4, .children = {ui::box_t{.color = answering[zone_list] ? zone_idle : clear, .events = zones[zone_list], .children = {ui::column_t{.children = std::move(rows)}}}, note(model->last[zone_list])}}, 175);
+    rows.push_back(vui::box_t{.size = {150, 2}, .color = insert_at == row_count ? vui::color_t{1, 0.8f, 0.2f, 1} : clear});
+    return section("Reorder", vui::column_t{.gap = 4, .children = {vui::box_t{.color = answering[zone_list] ? zone_idle : clear, .events = zones[zone_list], .children = {vui::column_t{.children = std::move(rows)}}}, note(model->last[zone_list])}}, 175);
   }
 
-  ui::node_t files_panel() const
+  vui::node_t files_panel() const
   {
-    std::vector<ui::node_t> items;
+    std::vector<vui::node_t> items;
     for (int i = 0; i < file_count; ++i)
     {
       std::error_code error;
@@ -446,67 +445,67 @@ struct dragdrop_t
       const auto name = from_utf8(model->files[std::size_t(i)]).filename().u8string();
       items.push_back(chip(std::string(name.begin(), name.end()) + (there ? "" : " (gone)"), file_press[std::size_t(i)], file_press[std::size_t(i)].held()));
     }
-    std::vector<ui::node_t> dropped;
+    std::vector<vui::node_t> dropped;
     const auto &held = model->held[zone_files];
     for (std::size_t i = held.size() > 3 ? held.size() - 3 : 0; i < held.size(); ++i)
       dropped.push_back(note(held[i]));
     return section("Files",
-                   ui::column_t{.gap = 6,
-                                .children = {ui::column_t{.gap = 4, .children = std::move(items)}, note("Drag out (copy|move); a move is the target's (G91)."),
-                                             ui::box_t{.size = {230, 90},
-                                                       .color = zone_color(zone_files),
-                                                       .radius = 6,
-                                                       .events = zones[zone_files],
-                                                       .padding = 6,
-                                                       .align_x = ui::align_t::start,
-                                                       .align_y = ui::align_t::start,
-                                                       .clip = true,
-                                                       .children = {ui::column_t{.gap = 2, .children = {ui::text_t{.text = "Drop files here (copy|link)", .size = 13, .color = ink}, ui::column_t{.children = std::move(dropped)}, note(model->last[zone_files])}}}}}},
+                   vui::column_t{.gap = 6,
+                                 .children = {vui::column_t{.gap = 4, .children = std::move(items)}, note("Drag out (copy|move); a move is the target's (G91)."),
+                                              vui::box_t{.size = {230, 90},
+                                                         .color = zone_color(zone_files),
+                                                         .radius = 6,
+                                                         .events = zones[zone_files],
+                                                         .padding = 6,
+                                                         .align_x = vui::align_t::start,
+                                                         .align_y = vui::align_t::start,
+                                                         .clip = true,
+                                                         .children = {vui::column_t{.gap = 2, .children = {vui::text_t{.text = "Drop files here (copy|link)", .size = 13, .color = ink}, vui::column_t{.children = std::move(dropped)}, note(model->last[zone_files])}}}}}},
                    250);
   }
 
-  ui::node_t text_panel() const
+  vui::node_t text_panel() const
   {
     return section("Text with other programs",
-                   ui::column_t{.gap = 6,
-                                .children = {model->sentence.empty() ? note("(moved away)") : chip(model->sentence, sentence_press, sentence_press.held()), note("Drag out: copy|move. A move deletes it here."),
-                                             ui::box_t{.size = {230, 70},
-                                                       .color = zone_color(zone_text),
-                                                       .radius = 6,
-                                                       .events = zones[zone_text],
-                                                       .padding = 6,
-                                                       .align_x = ui::align_t::start,
-                                                       .align_y = ui::align_t::start,
-                                                       .clip = true,
-                                                       .children = {ui::column_t{.gap = 2,
-                                                                                 .children = {ui::text_t{.text = "Drop text here (by keys)", .size = 13, .color = ink},
-                                                                                              note(model->held[zone_text].empty() ? "(nothing yet)" : model->held[zone_text].back().substr(0, 40)), note(model->last[zone_text])}}}}}},
+                   vui::column_t{.gap = 6,
+                                 .children = {model->sentence.empty() ? note("(moved away)") : chip(model->sentence, sentence_press, sentence_press.held()), note("Drag out: copy|move. A move deletes it here."),
+                                              vui::box_t{.size = {230, 70},
+                                                         .color = zone_color(zone_text),
+                                                         .radius = 6,
+                                                         .events = zones[zone_text],
+                                                         .padding = 6,
+                                                         .align_x = vui::align_t::start,
+                                                         .align_y = vui::align_t::start,
+                                                         .clip = true,
+                                                         .children = {vui::column_t{.gap = 2,
+                                                                                    .children = {vui::text_t{.text = "Drop text here (by keys)", .size = 13, .color = ink},
+                                                                                                 note(model->held[zone_text].empty() ? "(nothing yet)" : model->held[zone_text].back().substr(0, 40)), note(model->last[zone_text])}}}}}},
                    250);
   }
 
   // Chips inside a clipped box scrolled by the wheel: their bounds are cut by the clip. These start
   // their drag on the press itself, with no distance moved first.
-  ui::node_t scrolled_panel() const
+  vui::node_t scrolled_panel() const
   {
-    std::vector<ui::node_t> items;
+    std::vector<vui::node_t> items;
     for (int i = 0; i < scrolled_count; ++i)
       items.push_back(chip("Scrolled " + std::to_string(i + 1), scrolled_press[std::size_t(i)], scrolled_press[std::size_t(i)].held()));
     return section("Clipped, scrolled",
-                   ui::column_t{.gap = 4,
-                                .children = {ui::box_t{.size = {150, 120},
-                                                       .color = {0.12f, 0.12f, 0.15f, 1},
-                                                       .events = scroller,
-                                                       .align_x = ui::align_t::start,
-                                                       .align_y = ui::align_t::start,
-                                                       .clip = true,
-                                                       .children = {ui::box_t{.color = clear, .padding = {4, 4 - int(scroll), 4, 4}, .children = {ui::column_t{.gap = 4, .children = std::move(items)}}}}},
-                                             note("Wheel scrolls. Drag starts on press.")}},
+                   vui::column_t{.gap = 4,
+                                 .children = {vui::box_t{.size = {150, 120},
+                                                         .color = {0.12f, 0.12f, 0.15f, 1},
+                                                         .events = scroller,
+                                                         .align_x = vui::align_t::start,
+                                                         .align_y = vui::align_t::start,
+                                                         .clip = true,
+                                                         .children = {vui::box_t{.color = clear, .padding = {4, 4 - int(scroll), 4, 4}, .children = {vui::column_t{.gap = 4, .children = std::move(items)}}}}},
+                                              note("Wheel scrolls. Drag starts on press.")}},
                    175);
   }
 
-  ui::node_t log_panel() const
+  vui::node_t log_panel() const
   {
-    std::vector<ui::node_t> lines;
+    std::vector<vui::node_t> lines;
     {
       std::lock_guard lock(model->log_mutex);
       const auto &log = model->log;
@@ -515,40 +514,40 @@ struct dragdrop_t
         const auto &e = log[i];
         std::string line = fixed(e.t, 3) + " w" + std::to_string(e.window + 1) + " " + e.where + " " + e.what + " at " + fixed(e.position.x, 0) + "," + fixed(e.position.y, 0) + " mods " + mods(e.modifiers) + " offered " + actions(e.allowed) +
                            " -> " + actions(e.answer) + (e.from_here ? " (from here)" : "") + " " + e.data;
-        lines.push_back(ui::text_t{.text = line, .size = 11, .color = grey});
+        lines.push_back(vui::text_t{.text = line, .size = 11, .color = grey});
       }
     }
-    return section("Event log", ui::column_t{.gap = 1, .children = std::move(lines)}, 600);
+    return section("Event log", vui::column_t{.gap = 1, .children = std::move(lines)}, 600);
   }
 
-  ui::node_t stats_panel() const
+  vui::node_t stats_panel() const
   {
     const std::string drop_lag = model->last_drop_frames < 0 ? "-" : std::to_string(model->last_drop_frames) + " frame(s), " + fixed(model->last_drop_ms, 1) + " ms";
     return section("Feedback and lag",
-                   ui::column_t{.gap = 4,
-                                .children = {note(std::string("Mode: ") + (model->carried ? "toolkit carries drags (--carried)" : "window system carries drags")), note("Drop to frame that showed it: " + drop_lag), note("Drops: " + model->drop_lag.text()),
-                                             note("Pointer marker, event to frame: " + model->marker_lag.text()), note("The yellow ring is drawn by the program at the last drag position; compare it with the system cursor."),
-                                             note("A drag image is the system's: the shell's picture of the first file, none for text.")}},
+                   vui::column_t{.gap = 4,
+                                 .children = {note(std::string("Mode: ") + (model->carried ? "toolkit carries drags (--carried)" : "window system carries drags")), note("Drop to frame that showed it: " + drop_lag), note("Drops: " + model->drop_lag.text()),
+                                              note("Pointer marker, event to frame: " + model->marker_lag.text()), note("The yellow ring is drawn by the program at the last drag position; compare it with the system cursor."),
+                                              note("A drag image is the system's: the shell's picture of the first file, none for text.")}},
                    290);
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    auto content = ui::column_t{.gap = 10,
-                                .padding = 12,
-                                .children = {ui::text_t{.text = index == 0 ? "vui: drag and drop" : "vui: drag and drop, second window", .size = 18, .color = ink},
-                                             ui::row_t{.gap = 10, .children = {chips_panel(), zones_panel(), scrolled_panel()}},
-                                             ui::row_t{.gap = 10, .children = {list_panel(), files_panel(), text_panel()}},
-                                             ui::row_t{.gap = 10, .children = {log_panel(), stats_panel()}}}};
-    std::vector<ui::node_t> layers{std::move(content)};
+    auto content = vui::column_t{.gap = 10,
+                                 .padding = 12,
+                                 .children = {vui::text_t{.text = index == 0 ? "vui: drag and drop" : "vui: drag and drop, second window", .size = 18, .color = ink},
+                                              vui::row_t{.gap = 10, .children = {chips_panel(), zones_panel(), scrolled_panel()}},
+                                              vui::row_t{.gap = 10, .children = {list_panel(), files_panel(), text_panel()}},
+                                              vui::row_t{.gap = 10, .children = {log_panel(), stats_panel()}}}};
+    std::vector<vui::node_t> layers{std::move(content)};
     // The marker under the pointer while a drag is over the window, drawn by the program.
     if (const auto &at = model->marker[std::size_t(index)])
     {
-      layers.push_back(ui::box_t{.color = clear,
-                                 .padding = {std::max(0, int(at->x) - 8), std::max(0, int(at->y) - 8), 0, 0},
-                                 .children = {ui::box_t{.size = {16, 16}, .color = clear, .radius = 8, .border_width = 3, .border_color = {1, 0.85f, 0.1f, 1}}}});
+      layers.push_back(vui::box_t{.color = clear,
+                                  .padding = {std::max(0, int(at->x) - 8), std::max(0, int(at->y) - 8), 0, 0},
+                                  .children = {vui::box_t{.size = {16, 16}, .color = clear, .radius = 8, .border_width = 3, .border_color = {1, 0.85f, 0.1f, 1}}}});
     }
-    return ui::box_t{.color = clear, .align_x = ui::align_t::start, .align_y = ui::align_t::start, .children = std::move(layers)};
+    return vui::box_t{.color = clear, .align_x = vui::align_t::start, .align_y = vui::align_t::start, .children = std::move(layers)};
   }
 
   // ---- behaviour
@@ -559,7 +558,7 @@ struct dragdrop_t
   }
 
   // A zone's answer to what is over it.
-  drop_action_t answer_for(int z, const ui::drop_event_t &e) const
+  drop_action_t answer_for(int z, const vui::drop_event_t &e) const
   {
     const bool has_text = e.data && !e.data->text.empty();
     const bool has_paths = e.data && !e.data->paths.empty();
@@ -586,14 +585,14 @@ struct dragdrop_t
     }
   }
 
-  int insertion(const ui::drop_event_t &e) const
+  int insertion(const vui::drop_event_t &e) const
   {
     const auto box = zones[zone_list].bounds();
     const int at = int(std::floor((e.position.y - box.y) / row_h + 0.5));
     return std::clamp(at, 0, row_count);
   }
 
-  void dropped(int z, const ui::drop_event_t &e, drop_action_t action)
+  void dropped(int z, const vui::drop_event_t &e, drop_action_t action)
   {
     auto &flight = model->flight;
     const std::string text = e.data ? e.data->text : std::string{};
@@ -639,10 +638,10 @@ struct dragdrop_t
     model->changed();
   }
 
-  void start(ui::scope_t &scope, flight_t flight, vui::drag_data_t data, drop_action_t allowed, vui::point_t at)
+  void start(vui::scope_t &scope, flight_t flight, vui::drag_data_t data, drop_action_t allowed, vui::point_t at)
   {
     const auto summary_text = data.paths.empty() ? "\"" + data.text + "\"" : data.paths.front();
-    const bool started = ui::start_drag(scope, std::move(data), allowed);
+    const bool started = vui::start_drag(scope, std::move(data), allowed);
     log("source", started ? "start" : "start refused", allowed, drop_action_t::none, vui::modifier_t::none, at, true, summary_text);
     if (started)
       model->flight = std::move(flight);
@@ -650,20 +649,20 @@ struct dragdrop_t
 
   // Drags from every source: a chip, a row or a file starts once the pointer has moved 5 units with
   // the button down; a scrolled chip on the press.
-  ui::behaviour_t sources(ui::scope_t &scope)
+  vui::behaviour_t sources(vui::scope_t &scope)
   {
-    auto chip_drags = ui::subscribe<ui::drag_event_t>(chips);
-    auto row_drags = ui::subscribe<ui::drag_event_t>(row_press);
-    auto file_drags = ui::subscribe<ui::drag_event_t>(file_press);
-    auto scrolled_drags = ui::subscribe<ui::drag_event_t>(scrolled_press);
-    auto sentence_drags = ui::subscribe<ui::drag_event_t>(sentence_press);
-    auto events = ui::merge(scope, chip_drags, row_drags, file_drags, scrolled_drags, sentence_drags);
+    auto chip_drags = vui::subscribe<vui::drag_event_t>(chips);
+    auto row_drags = vui::subscribe<vui::drag_event_t>(row_press);
+    auto file_drags = vui::subscribe<vui::drag_event_t>(file_press);
+    auto scrolled_drags = vui::subscribe<vui::drag_event_t>(scrolled_press);
+    auto sentence_drags = vui::subscribe<vui::drag_event_t>(sentence_press);
+    auto events = vui::merge(scope, chip_drags, row_drags, file_drags, scrolled_drags, sentence_drags);
     vui::point_t pressed_at;
     bool started = false;
     while (auto event = co_await events)
     {
       const auto kind = flight_t::kind_t(event->index() == 0 ? flight_t::chip : event->index() == 1 ? flight_t::row : event->index() == 2 ? flight_t::file : event->index() == 3 ? flight_t::scrolled : flight_t::sentence);
-      const ui::drag_event_t &drag = std::visit([](const auto &e) -> const ui::drag_event_t & { return e; }, *event);
+      const vui::drag_event_t &drag = std::visit([](const auto &e) -> const vui::drag_event_t & { return e; }, *event);
       int i = 0;
       if (kind == flight_t::chip)
         i = int(drag.source - chips.data());
@@ -673,16 +672,16 @@ struct dragdrop_t
         i = int(drag.source - file_press.data());
       else if (kind == flight_t::scrolled)
         i = int(drag.source - scrolled_press.data());
-      if (model->print && drag.phase != ui::drag_phase_t::move)
-        std::printf("%8.3f w%d press %s on source %d, dropped %s\n", model->now(), index, drag.phase == ui::drag_phase_t::begin ? "begin" : "end", i, actions(drag.dropped).c_str());
-      if (drag.phase == ui::drag_phase_t::begin)
+      if (model->print && drag.phase != vui::drag_phase_t::move)
+        std::printf("%8.3f w%d press %s on source %d, dropped %s\n", model->now(), index, drag.phase == vui::drag_phase_t::begin ? "begin" : "end", i, actions(drag.dropped).c_str());
+      if (drag.phase == vui::drag_phase_t::begin)
       {
         pressed_at = drag.position;
         started = false;
         if (kind != flight_t::scrolled)
           continue;
       }
-      if (drag.phase == ui::drag_phase_t::end)
+      if (drag.phase == vui::drag_phase_t::end)
       {
         if (started && model->flight && model->flight->window == index)
         {
@@ -723,12 +722,12 @@ struct dragdrop_t
   }
 
   // Every zone hears drops; each answers by its own rule.
-  ui::behaviour_t targets(ui::scope_t &scope)
+  vui::behaviour_t targets(vui::scope_t &scope)
   {
-    auto drops = ui::subscribe<ui::drop_event_t>(zones);
-    auto resets = ui::subscribe<ui::press_event_t>(reset_press);
-    auto wheels = ui::subscribe<ui::wheel_event_t>(scroller);
-    auto events = ui::merge(scope, drops, resets, wheels);
+    auto drops = vui::subscribe<vui::drop_event_t>(zones);
+    auto resets = vui::subscribe<vui::press_event_t>(reset_press);
+    auto wheels = vui::subscribe<vui::wheel_event_t>(scroller);
+    auto events = vui::merge(scope, drops, resets, wheels);
     while (auto event = co_await events)
     {
       if (event->index() == 1)
@@ -781,7 +780,7 @@ struct dragdrop_t
 
   // The window's own drop events, which every subscriber sees (G19): the marker follows them, from
   // anywhere over the window. A drag the toolkit carries makes none, so pointer moves stand in.
-  ui::behaviour_t marker(ui::scope_t &scope)
+  vui::behaviour_t marker(vui::scope_t &scope)
   {
     auto events = scope.window().subscribe<vui::drop_event_t, vui::pointer_move_event_t, vui::pointer_button_event_t>();
     while (auto event = co_await events)
@@ -829,7 +828,7 @@ struct dragdrop_t
     model->changed();
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     model->scopes[std::size_t(index)] = &scope;
     scope.spawn(sources(scope));
@@ -859,9 +858,9 @@ void frame_drawn(model_t &model, int index)
   }
 }
 
-ui::run_config_t config_for(model_t &model, int index)
+vui::run_config_t config_for(model_t &model, int index)
 {
-  return ui::run_config_t{.system_drag = !model.carried, .on_stats = [&model, index](const ui::frame_stats_t &) { frame_drawn(model, index); }};
+  return vui::run_config_t{.system_drag = !model.carried, .on_stats = [&model, index](const vui::frame_stats_t &) { frame_drawn(model, index); }};
 }
 
 std::filesystem::path own_folder()
@@ -882,7 +881,7 @@ vio::task_t<void> pause(vio::event_loop_t &loop, int milliseconds)
 }
 
 // Layout units to the window system's, which is what input arrives in (G9).
-vui::point_t window_point(ui::scope_t &scope, ui::rect_t box, double fx = 0.5, double fy = 0.5)
+vui::point_t window_point(vui::scope_t &scope, vui::rect_t box, double fx = 0.5, double fy = 0.5)
 {
   const auto f = scope.to_logical({1000, 1000});
   return {(box.x + box.width * fx) * 1000 / f.x, (box.y + box.height * fy) * 1000 / f.y};
@@ -891,7 +890,7 @@ vui::point_t window_point(ui::scope_t &scope, ui::rect_t box, double fx = 0.5, d
 vio::task_t<void> drag(vio::event_loop_t &loop, vui::window_t &window, const model_t &model, vui::point_t from, vui::point_t to, vui::modifier_t m = vui::modifier_t::none, bool escape = false)
 {
   window.impl()->on_input(vui::pointer_move_event_t{from, m});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, from, m});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, from, m});
   co_await pause(loop, 60);
   for (int step = 1; step <= 3; ++step)
   {
@@ -914,7 +913,7 @@ vio::task_t<void> drag(vio::event_loop_t &loop, vui::window_t &window, const mod
   // The next drag must find every box where the drop left it: bounds() are the last frame's, and a
   // loaded machine can take longer than the pause to draw the frame the drop rebuilt.
   const auto frames = model.frames[0];
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {to.x + 1, to.y}, m});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {to.x + 1, to.y}, m});
   co_await pause(loop, 120);
   for (int i = 0; i < 100 && model.frames[0] < frames + 1; ++i)
     co_await pause(loop, 10);
@@ -972,7 +971,7 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, dragdr
     still = before.x == after.x && before.y == after.y && before.width == after.width ? still + 1 : 0;
   }
   auto &scope = *model.scopes[0];
-  const auto at = [&](const ui::input_source_t &p, double fx = 0.5, double fy = 0.5) { return window_point(scope, p.bounds(), fx, fy); };
+  const auto at = [&](const vui::input_source_t &p, double fx = 0.5, double fy = 0.5) { return window_point(scope, p.bounds(), fx, fy); };
 
   // A copy leaves the chip on the tray.
   co_await drag(loop, window, model, at(root.chips[0]), at(root.zones[zone_copy]));
@@ -1071,7 +1070,7 @@ int ui_test_main()
         co_return 1;
       dragdrop_t root{&model, 0};
       auto test = ui_test(loop, *window, root, model, c);
-      co_await ui::run(*window, root, config_for(model, 0));
+      co_await vui::run(*window, root, config_for(model, 0));
       co_await std::move(test);
       co_return 0;
     });
@@ -1100,7 +1099,7 @@ struct real_point_t
 };
 
 // A point of an input source in window `w`, on the screen in physical pixels.
-real_point_t screen_point(vui::window_t &window, ui::scope_t &scope, const ui::input_source_t &p, double fx = 0.5, double fy = 0.5)
+real_point_t screen_point(vui::window_t &window, vui::scope_t &scope, const vui::input_source_t &p, double fx = 0.5, double fy = 0.5)
 {
   const auto at = window_point(scope, p.bounds(), fx, fy);
   POINT point{LONG(at.x), LONG(at.y)};
@@ -1404,14 +1403,14 @@ int windows_main(model_t &model, int limit_ms, bool two, bool real_test_mode)
 #endif
       if (second)
       {
-        auto other = ui::run(*second, b, config_for(model, 1));
-        co_await ui::run(*first, a, config_for(model, 0));
+        auto other = vui::run(*second, b, config_for(model, 1));
+        co_await vui::run(*first, a, config_for(model, 0));
         // The first window closing ends the second too.
         second->close();
         co_await std::move(other);
       }
       else
-        co_await ui::run(*first, a, config_for(model, 0));
+        co_await vui::run(*first, a, config_for(model, 0));
       if (test)
         co_await std::move(*test);
       if (!closed)

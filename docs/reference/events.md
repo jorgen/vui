@@ -135,7 +135,7 @@ position, not every one on the way.
 
 <!-- from: src/vui/events.h -->
 ```cpp
-enum class button_t : std::uint8_t
+enum class pointer_button_t : std::uint8_t
 {
   left,
   right,
@@ -147,7 +147,7 @@ enum class button_t : std::uint8_t
 
 struct pointer_button_event_t
 {
-  button_t button = button_t::left;
+  pointer_button_t button = pointer_button_t::left;
   bool pressed = false;
   point_t position;
   modifier_t modifiers = modifier_t::none;

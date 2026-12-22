@@ -56,7 +56,7 @@ int main(int argc, char **argv)
       }(*window, close);
 
       id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-      auto layer_pointer = vui::metal::create_layer(*window);
+      auto layer_pointer = vui::metal_create_layer(*window);
       if (!device || !layer_pointer)
       {
         std::println(stderr, "no Metal device");

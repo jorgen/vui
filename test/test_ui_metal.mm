@@ -53,13 +53,12 @@ Copyright (c) 2026 Jørgen Lind
 #import <Metal/Metal.h>
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
 constexpr std::array<int, 4> white{255, 255, 255, 255};
 
 bool have_metal()
@@ -67,7 +66,7 @@ bool have_metal()
   return MTLCreateSystemDefaultDevice() != nil;
 }
 
-std::array<int, 4> pixel(const ui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * std::size_t(image.extent.width) + std::size_t(x)) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -85,10 +84,10 @@ bool matches(std::array<int, 4> a, std::array<int, 4> b, int tolerance = 2)
 
 // Where a Vulkan device is too (MoltenVK), the two images of the same lists agree pixel for pixel
 // but for rounding: the same shader, blending and formats.
-void compare_with_vulkan(std::span<const ui::display_list_t> lists, const ui::detail::offscreen_image_t &metal)
+void compare_with_vulkan(std::span<const vui::display_list_t> lists, const vui::detail::offscreen_image_t &metal)
 {
   std::string why;
-  auto vulkan = ui::detail::render_offscreen_vulkan(lists, why);
+  auto vulkan = vui::detail::render_offscreen_vulkan(lists, why);
   if (!vulkan)
   {
     MESSAGE("no Vulkan to compare with: " << why);
@@ -111,18 +110,18 @@ void compare_with_vulkan(std::span<const ui::display_list_t> lists, const ui::de
 
 // The GL renderer (G106) draws the same lists with the same shader, made GLSL: its image agrees
 // with Metal's as Metal's does with Vulkan's. Its context needs a window, which is never shown.
-void compare_with_gl(std::span<const ui::display_list_t> lists, const ui::detail::offscreen_image_t &metal)
+void compare_with_gl(std::span<const vui::display_list_t> lists, const vui::detail::offscreen_image_t &metal)
 {
   vio::event_loop_t loop;
-  std::optional<ui::detail::offscreen_image_t> gl;
+  std::optional<vui::detail::offscreen_image_t> gl;
   std::string why;
-  run_gui_test(loop, [](vio::event_loop_t &loop, std::span<const ui::display_list_t> lists, std::optional<ui::detail::offscreen_image_t> &gl, std::string &why) -> vio::task_t<void> {
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::span<const vui::display_list_t> lists, std::optional<vui::detail::offscreen_image_t> &gl, std::string &why) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     REQUIRE(display.has_value());
     {
       auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
       REQUIRE(window.has_value());
-      gl = ui::detail::render_offscreen_gl(*window, lists, why);
+      gl = vui::detail::render_offscreen_gl(*window, lists, why);
     }
     loop.stop();
     co_return;
@@ -173,10 +172,10 @@ void compare_with_gl(std::span<const ui::display_list_t> lists, const ui::detail
   CHECK(different <= metal.rgba.size() / 200);
 }
 
-std::vector<ui::prim_t> shapes()
+std::vector<vui::prim_t> shapes()
 {
   // A 100x100 target at scale 2: 50x50 logical units, as the Vulkan test of the same draws.
-  std::vector<ui::prim_t> prims(3);
+  std::vector<vui::prim_t> prims(3);
   prims[0].x = 5;
   prims[0].y = 5;
   prims[0].width = 30;
@@ -205,7 +204,7 @@ std::vector<ui::prim_t> shapes()
 // the screen recording permission. CGWindowListCreateImage is gone from the macOS 15 SDK but not
 // from the system, so it is looked up; where it is not there either, or the screen is locked, the
 // caller skips.
-std::optional<ui::detail::offscreen_image_t> capture_window(vui::window_t &window)
+std::optional<vui::detail::offscreen_image_t> capture_window(vui::window_t &window)
 {
   using capture_t = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
   static const auto capture = reinterpret_cast<capture_t>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
@@ -219,7 +218,7 @@ std::optional<ui::detail::offscreen_image_t> capture_window(vui::window_t &windo
   CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID([ns_window windowNumber]), kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
   if (!image)
     return std::nullopt;
-  ui::detail::offscreen_image_t out;
+  vui::detail::offscreen_image_t out;
   out.extent = {int(CGImageGetWidth(image)), int(CGImageGetHeight(image))};
   out.rgba.resize(std::size_t(out.extent.width) * std::size_t(out.extent.height) * 4);
   // Drawn into a bitmap of our own layout, whatever the window server's is.
@@ -242,8 +241,8 @@ TEST_CASE("metal: the UI pipeline draws rounded corners, borders and shadows")
     return;
   }
   const auto prims = shapes();
-  const std::vector<ui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -252,7 +251,7 @@ TEST_CASE("metal: the UI pipeline draws rounded corners, borders and shadows")
   list.scale = 2;
 
   std::string why;
-  auto image = ui::detail::render_offscreen_metal(list, why);
+  auto image = vui::detail::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   MESSAGE("rendered on " << image->device);
   CHECK(image->extent == vui::extent_t{100, 100});
@@ -272,8 +271,8 @@ TEST_CASE("metal: the UI pipeline draws rounded corners, borders and shadows")
   CHECK(edge[0] > shadow[0]);
   CHECK(edge[0] < 255);
   CHECK(matches(pixel(*image, 50, 95), white));
-  compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
-  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_vulkan(std::span<const vui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const vui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
@@ -283,18 +282,18 @@ TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
     MESSAGE("no Metal device here, skipped");
     return;
   }
-  std::vector<ui::prim_t> prims(1);
+  std::vector<vui::prim_t> prims(1);
   prims[0].width = 40;
   prims[0].height = 40;
   prims[0].fill = blue;
   // Clipped to x 10..20, y 5..25 in logical units, at scale 2.
-  std::vector<ui::run_t> runs(1);
+  std::vector<vui::run_t> runs(1);
   runs[0].count = 1;
   runs[0].clip[0] = 10;
   runs[0].clip[1] = 5;
   runs[0].clip[2] = 20;
   runs[0].clip[3] = 25;
-  ui::display_list_t list;
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -302,7 +301,7 @@ TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
   list.framebuffer = {80, 80};
   list.scale = 2;
   std::string why;
-  auto image = ui::detail::render_offscreen_metal(list, why);
+  auto image = vui::detail::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   CHECK(matches(pixel(*image, 20, 10), {0, 0, 255, 255}));
   CHECK(matches(pixel(*image, 39, 49), {0, 0, 255, 255}));
@@ -310,8 +309,8 @@ TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
   CHECK(matches(pixel(*image, 40, 10), white));
   CHECK(matches(pixel(*image, 20, 9), white));
   CHECK(matches(pixel(*image, 20, 50), white));
-  compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
-  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_vulkan(std::span<const vui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const vui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dirty rectangle reaches it")
@@ -329,15 +328,15 @@ TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dir
   // The same atlas a frame later, its right half written too: one generation, one dirty rectangle.
   std::vector<std::uint8_t> after(8 * 8, 255);
   // A black 8x8 coverage prim anchored at (10, 10), reading the atlas from texel (0, 0).
-  std::vector<ui::prim_t> prims(1);
-  prims[0].kind = ui::prim_kind_t::coverage;
+  std::vector<vui::prim_t> prims(1);
+  prims[0].kind = vui::prim_kind_t::coverage;
   prims[0].x = 10;
   prims[0].y = 10;
   prims[0].width = 8;
   prims[0].height = 8;
   prims[0].fill = {0, 0, 0, 1};
-  const std::vector<ui::run_t> runs{{0, 1, 0, 0}};
-  std::vector<ui::display_list_t> lists(2);
+  const std::vector<vui::run_t> runs{{0, 1, 0, 0}};
+  std::vector<vui::display_list_t> lists(2);
   for (auto &list : lists)
   {
     list.prims = prims;
@@ -351,13 +350,13 @@ TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dir
   lists[1].atlas = {after, {8, 8}, {4, 0, 4, 8}, 7, 1};
 
   std::string why;
-  auto first = ui::detail::render_offscreen_metal(std::span<const ui::display_list_t>(lists).first(1), why);
+  auto first = vui::detail::render_offscreen_metal(std::span<const vui::display_list_t>(lists).first(1), why);
   REQUIRE_MESSAGE(first.has_value(), why);
   CHECK(matches(pixel(*first, 11, 12), {0, 0, 0, 255}));
   CHECK(matches(pixel(*first, 13, 17), {0, 0, 0, 255}));
   CHECK(matches(pixel(*first, 14, 12), white));
   CHECK(matches(pixel(*first, 9, 12), white));
-  auto second = ui::detail::render_offscreen_metal(lists, why);
+  auto second = vui::detail::render_offscreen_metal(lists, why);
   REQUIRE_MESSAGE(second.has_value(), why);
   CHECK(matches(pixel(*second, 11, 12), {0, 0, 0, 255}));
   CHECK(matches(pixel(*second, 16, 12), {0, 0, 0, 255}));
@@ -386,10 +385,10 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
       std::copy(c.begin(), c.end(), atlas.begin() + (std::ptrdiff_t(y) * 6 + x) * 4);
     }
   }
-  std::vector<ui::prim_t> prims(2);
+  std::vector<vui::prim_t> prims(2);
   for (auto &p : prims)
   {
-    p.kind = ui::prim_kind_t::image;
+    p.kind = vui::prim_kind_t::image;
     p.radii[0] = 1;
     p.radii[1] = 1;
     p.radii[2] = 4;
@@ -406,8 +405,8 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
   prims[1].width = 20;
   prims[1].height = 20;
   prims[1].fill = {1, 1, 1, 0.5f};
-  const std::vector<ui::run_t> runs{{0, 2, 0, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, 2, 0, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -417,7 +416,7 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
   list.images = {atlas, {6, 6}, {0, 0, 6, 6}, 1, 4};
 
   std::string why;
-  auto image = ui::detail::render_offscreen_metal(list, why);
+  auto image = vui::detail::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   CHECK(matches(pixel(*image, 30, 30), {255, 0, 0, 255}));
   CHECK(matches(pixel(*image, 70, 30), {0, 255, 0, 255}));
@@ -429,8 +428,8 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
   CHECK(faded[0] > 240);
   CHECK(faded[1] > 100);
   CHECK(faded[1] < 230);
-  compare_with_vulkan(std::span<const ui::display_list_t>(&list, 1), *image);
-  compare_with_gl(std::span<const ui::display_list_t>(&list, 1), *image);
+  compare_with_vulkan(std::span<const vui::display_list_t>(&list, 1), *image);
+  compare_with_gl(std::span<const vui::display_list_t>(&list, 1), *image);
 }
 
 TEST_CASE("metal: a window asked for Metal draws its frames through it")
@@ -442,9 +441,9 @@ TEST_CASE("metal: a window asked for Metal draws its frames through it")
   }
   struct boxes_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.gap = 4, .children = {ui::box_t{.size = {40, 30}, .color = red, .radius = 6}, ui::box_t{.size = {40, 30}, .color = green}}};
+      return vui::row_t{.gap = 4, .children = {vui::box_t{.size = {40, 30}, .color = red, .radius = 6}, vui::box_t{.size = {40, 30}, .color = green}}};
     }
   };
   struct seen_t
@@ -461,11 +460,11 @@ TEST_CASE("metal: a window asked for Metal draws its frames through it")
       auto window = vui::window_t::create(*display, {.title = "metal", .size = {200, 120}});
       REQUIRE(window.has_value());
       boxes_t root;
-      ui::run_config_t config;
-      config.api = ui::render_api_t::metal;
+      vui::run_config_t config;
+      config.api = vui::render_api_t::metal;
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
-      auto running = ui::run(*window, root, std::move(config));
+      config.on_stats = [&seen](const vui::frame_stats_t &) { ++seen.frames; };
+      auto running = vui::run(*window, root, std::move(config));
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       window->close();
@@ -491,9 +490,9 @@ TEST_CASE("metal: a window draws on a device the program lends")
   }
   struct boxes_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.gap = 4, .children = {ui::box_t{.size = {40, 30}, .color = red, .radius = 6}, ui::box_t{.size = {40, 30}, .color = green}}};
+      return vui::row_t{.gap = 4, .children = {vui::box_t{.size = {40, 30}, .color = red, .radius = 6}, vui::box_t{.size = {40, 30}, .color = green}}};
     }
   };
   struct seen_t
@@ -511,11 +510,11 @@ TEST_CASE("metal: a window draws on a device the program lends")
       auto window = vui::window_t::create(*display, {.title = "metal, lent", .size = {200, 120}});
       REQUIRE(window.has_value());
       boxes_t root;
-      ui::run_config_t config;
-      config.metal_device = ui::metal_device_t{device};
+      vui::run_config_t config;
+      config.metal_device = vui::metal_device_t{device};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
-      auto running = ui::run(*window, root, std::move(config));
+      config.on_stats = [&seen](const vui::frame_stats_t &) { ++seen.frames; };
+      auto running = vui::run(*window, root, std::move(config));
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       window->close();
@@ -534,39 +533,39 @@ namespace
 {
 // A window drawn through `api` shows text, a rounded box and its colour on the screen, read back
 // from the window server; the renderer that drew it describes itself starting with `drawn_by`.
-void check_on_screen(ui::render_api_t api, std::string_view drawn_by)
+void check_on_screen(vui::render_api_t api, std::string_view drawn_by)
 {
   struct scene_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::row_t{.gap = 10,
-                       .padding = {10, 10},
-                       .children = {ui::box_t{.size = {60, 60}, .color = red, .radius = 12}, ui::text_t{.text = "Hello", .size = 40, .color = {0, 0, 0, 1}}}};
+      return vui::row_t{.gap = 10,
+                        .padding = {10, 10},
+                        .children = {vui::box_t{.size = {60, 60}, .color = red, .radius = 12}, vui::text_t{.text = "Hello", .size = 40, .color = {0, 0, 0, 1}}}};
     }
   };
   struct seen_t
   {
     std::vector<std::string> reports;
     int frames = 0;
-    std::optional<ui::detail::offscreen_image_t> image;
+    std::optional<vui::detail::offscreen_image_t> image;
     float scale = 1;
   };
   vio::event_loop_t loop;
   seen_t seen;
-  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen, ui::render_api_t api) -> vio::task_t<void> {
+  run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen, vui::render_api_t api) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     REQUIRE(display.has_value());
     {
       auto window = vui::window_t::create(*display, {.title = "on the screen", .size = {240, 80}});
       REQUIRE(window.has_value());
       scene_t root;
-      ui::run_config_t config;
+      vui::run_config_t config;
       config.api = api;
       config.background = {1, 1, 1, 1};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
-      auto running = ui::run(*window, root, std::move(config));
+      config.on_stats = [&seen](const vui::frame_stats_t &) { ++seen.frames; };
+      auto running = vui::run(*window, root, std::move(config));
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       // A frame presented is on the screen by the next refresh or two.
@@ -633,13 +632,13 @@ TEST_CASE("metal: a window left at automatic draws text and boxes on the screen 
     MESSAGE("VUI_RENDER_API is set, skipped");
     return;
   }
-  check_on_screen(ui::render_api_t::automatic, "metal: ");
+  check_on_screen(vui::render_api_t::automatic, "metal: ");
 }
 
 // The GL renderer draws the same, text included, which the stopgap before it never did (G106).
 TEST_CASE("gl: a window asked for GL draws text and boxes on the screen")
 {
-  check_on_screen(ui::render_api_t::gl, "gl: ");
+  check_on_screen(vui::render_api_t::gl, "gl: ");
 }
 
 // A live resize, driven by events posted to the application's own queue (the real pointer is not
@@ -654,9 +653,9 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
   }
   struct scene_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::box_t{.color = red, .radius = 12};
+      return vui::box_t{.color = red, .radius = 12};
     }
   };
   struct seen_t
@@ -669,7 +668,7 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
     std::vector<std::string> reports;
     vui::extent_t before;
     vui::extent_t after;
-    std::optional<ui::detail::offscreen_image_t> image;
+    std::optional<vui::detail::offscreen_image_t> image;
     float scale = 1;
   };
   vio::event_loop_t loop;
@@ -684,18 +683,18 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
       NSWindow *ns_window = (__bridge NSWindow *)window->native().handle;
       NSView *view = (__bridge NSView *)window->native().view;
       scene_t root;
-      ui::run_config_t config;
-      config.api = ui::render_api_t::metal;
+      vui::run_config_t config;
+      config.api = vui::render_api_t::metal;
       config.background = {1, 1, 1, 1};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_stats = [&seen, view](const ui::frame_stats_t &stats) {
+      config.on_stats = [&seen, view](const vui::frame_stats_t &stats) {
         ++seen.frames;
         if (stats.presented)
           ++seen.frames_drawn;
         if ([view inLiveResize])
           ++seen.frames_resizing;
       };
-      auto running = ui::run(*window, root, std::move(config));
+      auto running = vui::run(*window, root, std::move(config));
       seen.stage = "waiting for the first frames";
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
@@ -790,10 +789,10 @@ constexpr std::array<int, 4> blue_texel{0, 0, 255, 255};
 constexpr std::array<int, 4> brown_texel{128, 64, 32, 255};
 
 // A texture prim as the toolkit makes one: the whole texture, opaque, its colour encoded.
-ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture_alpha_t alpha = ui::texture_alpha_t::opaque, bool is_encoded = true)
+vui::prim_t texture_prim(float x, float y, float width, float height, vui::texture_alpha_t alpha = vui::texture_alpha_t::opaque, bool is_encoded = true)
 {
-  ui::prim_t p;
-  p.kind = ui::prim_kind_t::texture;
+  vui::prim_t p;
+  p.kind = vui::prim_kind_t::texture;
   p.x = x;
   p.y = y;
   p.width = width;
@@ -807,16 +806,16 @@ ui::prim_t texture_prim(float x, float y, float width, float height, ui::texture
 
 // Draw `prims`, each a run of its own showing the texture of the same index, 50 by 50 at twice the
 // size on white, on the device the textures were made on.
-std::optional<ui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device, const std::vector<ui::prim_t> &prims, const std::vector<ui::native_texture_t> &textures)
+std::optional<vui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device, const std::vector<vui::prim_t> &prims, const std::vector<vui::native_texture_t> &textures)
 {
-  std::vector<ui::run_t> runs;
+  std::vector<vui::run_t> runs;
   for (std::uint32_t i = 0; i < prims.size(); ++i)
   {
-    ui::run_t run{i, 1, 0, 0};
+    vui::run_t run{i, 1, 0, 0};
     run.texture = i + 1;
     runs.push_back(run);
   }
-  ui::display_list_t list;
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.textures = textures;
@@ -824,9 +823,9 @@ std::optional<ui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device,
   list.logical = {50, 50};
   list.framebuffer = {100, 100};
   list.scale = 2;
-  const ui::metal_device_t lent{(__bridge void *)device};
+  const vui::metal_device_t lent{(__bridge void *)device};
   std::string why;
-  auto image = ui::detail::render_offscreen_metal(list, why, &lent);
+  auto image = vui::detail::render_offscreen_metal(list, why, &lent);
   if (!image)
     FAIL("the program's device did not draw: " << why);
   return image;
@@ -849,9 +848,9 @@ TEST_CASE("metal: a texture of the program's own is drawn texel for texel")
     id<MTLTexture> made = texture_of(device, format, 2, 2, four_texels);
     const bool was_made = made != nil;
     REQUIRE(was_made);
-    const auto texture = ui::metal_texture((__bridge void *)made);
+    const auto texture = vui::metal_texture((__bridge void *)made);
     REQUIRE(bool(texture));
-    CHECK(texture.api == ui::render_api_t::metal);
+    CHECK(texture.api == vui::render_api_t::metal);
     CHECK(texture.encoded == (format == MTLPixelFormatRGBA8Unorm));
     auto image = draw_textures(device, {texture_prim(5, 5, 40, 40, texture.alpha, texture.encoded)}, {texture});
     REQUIRE(image.has_value());
@@ -868,7 +867,7 @@ TEST_CASE("metal: a texture of the program's own is drawn texel for texel")
   }
   // Told that plain bytes are linear light, the shader does not decode them: brighter.
   id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
-  auto image = draw_textures(device, {texture_prim(5, 5, 40, 40, ui::texture_alpha_t::opaque, false)}, {ui::metal_texture((__bridge void *)made)});
+  auto image = draw_textures(device, {texture_prim(5, 5, 40, 40, vui::texture_alpha_t::opaque, false)}, {vui::metal_texture((__bridge void *)made)});
   REQUIRE(image.has_value());
   CHECK(matches(pixel(*image, 80, 80), {encoded8(128 / 255.0), encoded8(64 / 255.0), encoded8(32 / 255.0), 255}));
 }
@@ -883,10 +882,10 @@ TEST_CASE("metal: a texture's alpha is ignored, straight or premultiplied, as it
   }
   // One texel, half red at half alpha.
   id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 1, 1, {128, 0, 0, 128});
-  const auto texture = ui::metal_texture((__bridge void *)made);
+  const auto texture = vui::metal_texture((__bridge void *)made);
   auto image = draw_textures(device,
-                             {texture_prim(0, 0, 10, 10, ui::texture_alpha_t::opaque), texture_prim(10, 0, 10, 10, ui::texture_alpha_t::straight),
-                              texture_prim(20, 0, 10, 10, ui::texture_alpha_t::premultiplied)},
+                             {texture_prim(0, 0, 10, 10, vui::texture_alpha_t::opaque), texture_prim(10, 0, 10, 10, vui::texture_alpha_t::straight),
+                              texture_prim(20, 0, 10, 10, vui::texture_alpha_t::premultiplied)},
                              {texture, texture, texture});
   REQUIRE(image.has_value());
   const double alpha = 128 / 255.0;
@@ -907,7 +906,7 @@ TEST_CASE("metal: a part of a texture, turned over, and a texture that is not th
     return;
   }
   id<MTLTexture> made = texture_of(device, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
-  const auto texture = ui::metal_texture((__bridge void *)made);
+  const auto texture = vui::metal_texture((__bridge void *)made);
   {
     // The right half: green over brown, and no red or blue even at its left edge.
     auto prim = texture_prim(5, 5, 40, 40);
@@ -935,8 +934,8 @@ TEST_CASE("metal: a part of a texture, turned over, and a texture that is not th
   {
     // Made for another renderer, or nothing at all: the background shows.
     auto for_vulkan = texture;
-    for_vulkan.api = ui::render_api_t::vulkan;
-    auto image = draw_textures(device, {texture_prim(5, 5, 20, 40), texture_prim(25, 5, 20, 40)}, {for_vulkan, ui::native_texture_t{}});
+    for_vulkan.api = vui::render_api_t::vulkan;
+    auto image = draw_textures(device, {texture_prim(5, 5, 20, 40), texture_prim(25, 5, 20, 40)}, {for_vulkan, vui::native_texture_t{}});
     REQUIRE(image.has_value());
     CHECK(matches(pixel(*image, 20, 20), white));
     CHECK(matches(pixel(*image, 80, 80), white));
@@ -951,19 +950,19 @@ TEST_CASE("metal: metal_texture reads the texture's format and holds the texture
     MESSAGE("no Metal device here, skipped");
     return;
   }
-  CHECK(!ui::metal_texture(nullptr));
+  CHECK(!vui::metal_texture(nullptr));
   __weak id<MTLTexture> watch = nil;
   @autoreleasepool
   {
-    ui::native_texture_t held;
+    vui::native_texture_t held;
     @autoreleasepool
     {
       id<MTLTexture> made = texture_of(device, MTLPixelFormatBGRA8Unorm, 2, 2, four_texels);
       watch = made;
-      held = ui::metal_texture((__bridge void *)made);
+      held = vui::metal_texture((__bridge void *)made);
       CHECK(held.handle == (__bridge void *)made);
       CHECK(held.encoded);
-      CHECK(held.alpha == ui::texture_alpha_t::opaque);
+      CHECK(held.alpha == vui::texture_alpha_t::opaque);
     }
     // The program has let go; the texture lives by what `held` keeps.
     const bool kept = watch != nil;
@@ -979,7 +978,7 @@ TEST_CASE("metal: metal_texture reads the texture's format and holds the texture
     id<MTLTexture> linear = [device newTextureWithDescriptor:floats];
     const bool have_linear = linear != nil;
     REQUIRE(have_linear);
-    CHECK(!ui::metal_texture((__bridge void *)linear).encoded);
+    CHECK(!vui::metal_texture((__bridge void *)linear).encoded);
     // A texture no shader may read is no texture to show.
     MTLTextureDescriptor *target = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:2 height:2 mipmapped:NO];
     target.usage = MTLTextureUsageRenderTarget;
@@ -987,14 +986,14 @@ TEST_CASE("metal: metal_texture reads the texture's format and holds the texture
     id<MTLTexture> unread = [device newTextureWithDescriptor:target];
     const bool have_unread = unread != nil;
     REQUIRE(have_unread);
-    CHECK(!ui::metal_texture((__bridge void *)unread));
+    CHECK(!vui::metal_texture((__bridge void *)unread));
     // Nor one of integers, which the shader's float sampler cannot read.
     MTLTextureDescriptor *integers = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:2 height:2 mipmapped:NO];
     integers.usage = MTLTextureUsageShaderRead;
     id<MTLTexture> counted = [device newTextureWithDescriptor:integers];
     const bool have_counted = counted != nil;
     REQUIRE(have_counted);
-    CHECK(!ui::metal_texture((__bridge void *)counted));
+    CHECK(!vui::metal_texture((__bridge void *)counted));
   }
 }
 
@@ -1010,14 +1009,14 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
   }
   struct shows_texture_t
   {
-    ui::native_texture_t texture;
-    ui::node_t view() const
+    vui::native_texture_t texture;
+    vui::node_t view() const
     {
-      return ui::column_t{.children = {
-                            ui::box_t{.size = {40, 10}, .color = blue},
-                            ui::texture_t{.size = {40, 40}, .texture = texture},
-                            ui::box_t{.size = {40, 10}, .color = blue},
-                          }};
+      return vui::column_t{.children = {
+                             vui::box_t{.size = {40, 10}, .color = blue},
+                             vui::texture_t{.size = {40, 40}, .texture = texture},
+                             vui::box_t{.size = {40, 10}, .color = blue},
+                           }};
     }
   };
   struct seen_t
@@ -1026,7 +1025,7 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
     int frames = 0;
     bool shape_checked = false;
     float pixels_per_unit = 1;
-    std::optional<ui::detail::offscreen_image_t> image;
+    std::optional<vui::detail::offscreen_image_t> image;
   };
   id<MTLTexture> made = texture_of(lent, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
   const bool was_made = made != nil;
@@ -1042,11 +1041,11 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
       auto window = vui::window_t::create(*display, {.title = "metal, a texture", .size = {200, 120}});
       REQUIRE(window.has_value());
       shows_texture_t root;
-      root.texture = ui::metal_texture(texture);
-      ui::run_config_t config;
-      config.metal_device = ui::metal_device_t{device};
+      root.texture = vui::metal_texture(texture);
+      vui::run_config_t config;
+      config.metal_device = vui::metal_device_t{device};
       config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-      config.on_display_list = [&seen, device, texture](const ui::display_list_t &list) {
+      config.on_display_list = [&seen, device, texture](const vui::display_list_t &list) {
         if (seen.shape_checked || list.textures.size() != 1)
           return;
         // The box, the texture alone in a run that names it, the box.
@@ -1056,12 +1055,12 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
         CHECK(list.runs[1].count == 1);
         CHECK(list.textures[0].handle == texture);
         seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
-        const ui::metal_device_t shared{device};
+        const vui::metal_device_t shared{device};
         std::string why;
-        seen.image = ui::detail::render_offscreen_metal(list, why, &shared);
+        seen.image = vui::detail::render_offscreen_metal(list, why, &shared);
       };
-      config.on_stats = [&seen](const ui::frame_stats_t &) { ++seen.frames; };
-      auto running = ui::run(*window, root, std::move(config));
+      config.on_stats = [&seen](const vui::frame_stats_t &) { ++seen.frames; };
+      auto running = vui::run(*window, root, std::move(config));
       for (int i = 0; i < 100 && seen.frames < 3; ++i)
         (void)co_await vio::sleep(loop, 20ms);
       window->close();

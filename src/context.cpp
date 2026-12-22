@@ -120,7 +120,7 @@ struct vk_properties2_t
 };
 
 template <typename Function>
-Function vk_proc(vulkan::get_instance_proc_addr_t get, void *instance, const char *name)
+Function vk_proc(vulkan_get_instance_proc_addr_t get, void *instance, const char *name)
 {
   return reinterpret_cast<Function>(get(instance, name));
 }
@@ -235,16 +235,14 @@ std::expected<std::array<std::uint8_t, 16>, vio::error_t> gl_context_t::device_u
   return uuid;
 }
 
-namespace vulkan
-{
-std::vector<const char *> required_instance_extensions(const display_t &display)
+std::vector<const char *> vulkan_required_instance_extensions(const display_t &display)
 {
   if (!display)
     return {};
-  return required_instance_extensions(display.platform());
+  return vulkan_required_instance_extensions(display.platform());
 }
 
-std::vector<const char *> required_instance_extensions(platform_t platform)
+std::vector<const char *> vulkan_required_instance_extensions(platform_t platform)
 {
   switch (platform)
   {
@@ -262,7 +260,7 @@ std::vector<const char *> required_instance_extensions(platform_t platform)
   return {};
 }
 
-std::expected<std::uint64_t, vio::error_t> create_surface(window_t &window, void *instance, get_instance_proc_addr_t get_instance_proc_addr, const void *allocator)
+std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &window, void *instance, vulkan_get_instance_proc_addr_t get_instance_proc_addr, const void *allocator)
 {
   if (!window)
     return std::unexpected(vio::make_error(vio::errc::canceled));
@@ -311,7 +309,7 @@ std::expected<std::uint64_t, vio::error_t> create_surface(window_t &window, void
     auto create = detail::vk_proc<detail::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateMetalSurfaceEXT");
     if (!create)
       return std::unexpected(vio::make_error(vio::errc::not_supported));
-    auto layer = metal::create_layer(window);
+    auto layer = metal_create_layer(window);
     if (!layer)
       return std::unexpected(layer.error());
     detail::vk_metal_surface_info_t info;
@@ -327,7 +325,7 @@ std::expected<std::uint64_t, vio::error_t> create_surface(window_t &window, void
   return surface;
 }
 
-std::expected<std::array<std::uint8_t, 16>, vio::error_t> device_uuid(void *instance, void *physical_device, get_instance_proc_addr_t get_instance_proc_addr)
+std::expected<std::array<std::uint8_t, 16>, vio::error_t> vulkan_device_uuid(void *instance, void *physical_device, vulkan_get_instance_proc_addr_t get_instance_proc_addr)
 {
   if (!instance || !physical_device || !get_instance_proc_addr)
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
@@ -345,31 +343,24 @@ std::expected<std::array<std::uint8_t, 16>, vio::error_t> device_uuid(void *inst
   std::memcpy(uuid.data(), ids.device_uuid, uuid.size());
   return uuid;
 }
-} // namespace vulkan
 
 #if !defined(__APPLE__)
-namespace metal
-{
-std::expected<void *, vio::error_t> create_layer(window_t &)
+std::expected<void *, vio::error_t> metal_create_layer(window_t &)
 {
   return std::unexpected(vio::make_error(vio::errc::not_supported));
 }
-} // namespace metal
 #endif
 
 #if !defined(_WIN32)
-namespace d3d12
-{
-std::expected<void *, vio::error_t> create_swap_chain(window_t &, void *, const swap_chain_config_t &)
+std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &, void *, const d3d12_swap_chain_config_t &)
 {
   return std::unexpected(vio::make_error(vio::errc::not_supported));
 }
 
-std::expected<void, vio::error_t> resize_swap_chain(void *, extent_t)
+std::expected<void, vio::error_t> d3d12_resize_swap_chain(void *, extent_t)
 {
   return std::unexpected(vio::make_error(vio::errc::not_supported));
 }
-} // namespace d3d12
 
 std::expected<std::array<std::uint8_t, 8>, vio::error_t> adapter_luid(window_t &)
 {

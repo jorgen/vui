@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace vui::ui::detail::shaders
+namespace vui::detail::shaders
 {
 inline constexpr std::uint32_t ui_vertex[] = {
   0x07230203u, 0x00010000u, 0x00280000u, 0x00000422u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0006000bu,
@@ -1092,4 +1092,4 @@ inline constexpr std::uint32_t ui_fragment[] = {
   0x0003003eu, 0x000003beu, 0x000003bcu, 0x000100fdu, 0x00010038u,
 };
 
-} // namespace vui::ui::detail::shaders
+} // namespace vui::detail::shaders

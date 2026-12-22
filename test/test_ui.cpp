@@ -35,13 +35,12 @@ Copyright (c) 2026 Jørgen Lind
 #include "gui_test_helpers.h"
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t grey{0.5f, 0.5f, 0.5f, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t grey{0.5f, 0.5f, 0.5f, 1};
 
 vui::display_t open_null(vio::event_loop_t &loop)
 {
@@ -56,8 +55,8 @@ vui::display_t open_null(vio::event_loop_t &loop)
 void click(vui::window_t &window, vui::point_t at)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at});
 }
 
 // Long enough for the pointer events to be delivered, the behaviours to run and a frame to follow.
@@ -69,24 +68,24 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc;
-  ui::input_source_t dec;
+  vui::input_source_t inc;
+  vui::input_source_t dec;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::row_t{.gap = 8,
-                     .children = {
-                       ui::box_t{.size = {60, 60}, .color = red, .events = dec},
-                       ui::box_t{.size = {60, 60}, .color = green, .events = inc},
-                       ui::box_t{.size = {20 * count + 1, 60}, .color = grey},
-                     }};
+    return vui::row_t{.gap = 8,
+                      .children = {
+                        vui::box_t{.size = {60, 60}, .color = red, .events = dec},
+                        vui::box_t{.size = {60, 60}, .color = green, .events = inc},
+                        vui::box_t{.size = {20 * count + 1, 60}, .color = grey},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }
@@ -98,8 +97,8 @@ TEST_CASE("ui: a press reaches the behaviour, and the view is rebuilt from the n
   vio::event_loop_t loop;
   struct seen_t
   {
-    std::vector<ui::rect_t> first;
-    std::vector<ui::rect_t> last;
+    std::vector<vui::rect_t> first;
+    std::vector<vui::rect_t> last;
     int count_after_two = 0;
     int count_after_three = 0;
     bool hovered = false;
@@ -110,14 +109,14 @@ TEST_CASE("ui: a press reaches the behaviour, and the view is rebuilt from the n
       auto window = vui::window_t::create(display, {.size = {640, 480}});
       REQUIRE(window.has_value());
       counter_t counter;
-      auto on_layout = [&seen](std::span<const ui::draw_item_t> items) {
+      auto on_layout = [&seen](std::span<const vui::draw_item_t> items) {
         seen.last.clear();
         for (const auto &item : items)
           seen.last.push_back(item.rect);
         if (seen.first.empty())
           seen.first = seen.last;
       };
-      auto running = ui::run(*window, counter, {.on_layout = on_layout});
+      auto running = vui::run(*window, counter, {.on_layout = on_layout});
       co_await settle(loop);
       click(*window, {90, 30});
       click(*window, {90, 30});
@@ -133,9 +132,9 @@ TEST_CASE("ui: a press reaches the behaviour, and the view is rebuilt from the n
     loop.stop();
   }(loop, seen));
   REQUIRE(seen.first.size() == 3);
-  CHECK(seen.first[0] == ui::rect_t{0, 0, 60, 60});
-  CHECK(seen.first[1] == ui::rect_t{68, 0, 60, 60});
-  CHECK(seen.first[2] == ui::rect_t{136, 0, 1, 60});
+  CHECK(seen.first[0] == vui::rect_t{0, 0, 60, 60});
+  CHECK(seen.first[1] == vui::rect_t{68, 0, 60, 60});
+  CHECK(seen.first[2] == vui::rect_t{136, 0, 1, 60});
   CHECK(seen.count_after_two == 2);
   CHECK(seen.hovered);
   CHECK(seen.count_after_three == 1);
@@ -153,12 +152,12 @@ TEST_CASE("ui: a press released off the box it started on is abandoned")
     {
       auto window = vui::window_t::create(display, {.size = {640, 480}});
       counter_t counter;
-      auto running = ui::run(*window, counter);
+      auto running = vui::run(*window, counter);
       co_await settle(loop);
-      window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {90, 30}});
+      window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {90, 30}});
       co_await settle(loop);
       held_while_down = counter.inc.held();
-      window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {400, 300}});
+      window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {400, 300}});
       co_await settle(loop);
       count = counter.count;
       window->close();
@@ -177,10 +176,10 @@ struct handler_t
   int presses = 0;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::box_t{.size = {50, 50}, .color = red, .on_press = [this] { ++const_cast<handler_t *>(this)->presses; }};
+    return vui::box_t{.size = {50, 50}, .color = red, .on_press = [this] { ++const_cast<handler_t *>(this)->presses; }};
   }
 };
 } // namespace
@@ -195,7 +194,7 @@ TEST_CASE("ui: an on_press handler in the literal runs, and its component is reb
     {
       auto window = vui::window_t::create(display, {.size = {640, 480}});
       handler_t handler;
-      auto running = ui::run(*window, handler);
+      auto running = vui::run(*window, handler);
       co_await settle(loop);
       const int before = handler.views;
       click(*window, {10, 10});
@@ -219,10 +218,10 @@ struct pair_t
   counter_t right;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::column_t{.gap = 10, .children = {ui::mount(left), ui::mount(right)}};
+    return vui::column_t{.gap = 10, .children = {vui::mount(left), vui::mount(right)}};
   }
 };
 } // namespace
@@ -237,18 +236,18 @@ TEST_CASE("ui: only the component that changed re-runs its view")
     int parent = 0;
     int left_count = 0;
     int right_count = 0;
-    ui::rect_t right_inc;
+    vui::rect_t right_inc;
   } seen;
   run_gui_test(loop, [](vio::event_loop_t &loop, seen_t &seen) -> vio::task_t<void> {
     auto display = open_null(loop);
     {
       auto window = vui::window_t::create(display, {.size = {640, 480}});
       pair_t pair;
-      auto on_layout = [&seen](std::span<const ui::draw_item_t> items) {
+      auto on_layout = [&seen](std::span<const vui::draw_item_t> items) {
         if (items.size() == 6)
           seen.right_inc = items[4].rect;
       };
-      auto running = ui::run(*window, pair, {.on_layout = on_layout});
+      auto running = vui::run(*window, pair, {.on_layout = on_layout});
       co_await settle(loop);
       // Move the pointer away first, so hovering does not count as a change of its own.
       window->impl()->on_input(vui::pointer_move_event_t{{600, 400}});
@@ -256,8 +255,8 @@ TEST_CASE("ui: only the component that changed re-runs its view")
       const int left = pair.left.views;
       const int right = pair.right.views;
       const int parent = pair.views;
-      window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, {90, 30}});
-      window->impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, {90, 30}});
+      window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, {90, 30}});
+      window->impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, {90, 30}});
       co_await settle(loop);
       seen.left = pair.left.views - left;
       seen.right = pair.right.views - right;
@@ -274,7 +273,7 @@ TEST_CASE("ui: only the component that changed re-runs its view")
   CHECK(seen.left >= 1);
   CHECK(seen.right == 0);
   CHECK(seen.parent == 0);
-  CHECK(seen.right_inc == ui::rect_t{68, 70, 60, 60});
+  CHECK(seen.right_inc == vui::rect_t{68, 70, 60, 60});
 }
 
 namespace
@@ -290,18 +289,18 @@ struct witness_t
 
 struct child_t
 {
-  ui::input_source_t button;
+  vui::input_source_t button;
   bool *ticker_gone = nullptr;
   bool *listener_ended = nullptr;
   int *ticks = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {40, 40}, .color = grey, .events = button};
+    return vui::box_t{.size = {40, 40}, .color = grey, .events = button};
   }
 
   // Sleeps with no token: it is not woken by the unmount, it is refused at its next await.
-  ui::behaviour_t tick(ui::scope_t &scope)
+  vui::behaviour_t tick(vui::scope_t &scope)
   {
     witness_t witness{ticker_gone};
     while (true)
@@ -311,10 +310,10 @@ struct child_t
     }
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     scope.spawn(tick(scope));
-    auto presses = ui::subscribe<ui::press_event_t>(button);
+    auto presses = vui::subscribe<vui::press_event_t>(button);
     while (co_await presses)
     {
     }
@@ -327,12 +326,12 @@ struct parent_t
   bool show = true;
   child_t child;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    ui::row_t row{.gap = 4};
-    row.children.push_back(ui::box_t{.size = {40, 40}, .color = red, .on_press = [this] { const_cast<parent_t *>(this)->show = !show; }});
+    vui::row_t row{.gap = 4};
+    row.children.push_back(vui::box_t{.size = {40, 40}, .color = red, .on_press = [this] { const_cast<parent_t *>(this)->show = !show; }});
     if (show)
-      row.children.push_back(ui::mount(child));
+      row.children.push_back(vui::mount(child));
     return row;
   }
 };
@@ -358,7 +357,7 @@ TEST_CASE("ui: unmounting a component ends every behaviour in its scope")
       parent.child.ticker_gone = &seen.ticker_gone;
       parent.child.listener_ended = &seen.listener_ended;
       parent.child.ticks = &seen.ticks;
-      auto running = ui::run(*window, parent);
+      auto running = vui::run(*window, parent);
       co_await settle(loop);
       seen.ticker_gone_before = seen.ticker_gone;
       click(*window, {10, 10});
@@ -384,12 +383,12 @@ struct sleeper_t
 {
   bool *cancelled = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {10, 10}};
+    return vui::box_t{.size = {10, 10}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     auto slept = co_await vio::sleep(scope.loop(), 1h, scope.token());
     *cancelled = !slept && vio::is_cancelled(slept.error());
@@ -407,7 +406,7 @@ TEST_CASE("ui: closing the window resolves an operation started with the scope's
       auto display = open_null(loop);
       {
         auto window = vui::window_t::create(display, {.size = {640, 480}});
-        auto running = ui::run(*window, sleeper_t{&cancelled});
+        auto running = vui::run(*window, sleeper_t{&cancelled});
         co_await settle(loop);
         window->close();
         co_await std::move(running);
@@ -424,19 +423,19 @@ struct ordered_t
 {
   std::vector<std::string> *order = nullptr;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {10, 10}};
+    return vui::box_t{.size = {10, 10}};
   }
 
-  ui::behaviour_t child(ui::scope_t &scope)
+  vui::behaviour_t child(vui::scope_t &scope)
   {
     order->push_back("child starts");
     (void)co_await vio::sleep(scope.loop(), 1ms, scope.token());
     order->push_back("child resumes");
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     order->push_back("behave starts");
     scope.spawn(child(scope));
@@ -450,13 +449,13 @@ struct ticker_t
   int ticks = 0;
   mutable std::vector<int> shown;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     shown.push_back(ticks);
-    return ui::box_t{.size = {10 + ticks, 10}};
+    return vui::box_t{.size = {10 + ticks, 10}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     for (int i = 0; i < 3; ++i)
     {
@@ -475,7 +474,7 @@ TEST_CASE("ui: spawn runs the new behaviour to its first suspension before retur
     auto display = open_null(loop);
     {
       auto window = vui::window_t::create(display, {.size = {640, 480}});
-      auto running = ui::run(*window, ordered_t{&order});
+      auto running = vui::run(*window, ordered_t{&order});
       co_await settle(loop);
       window->close();
       co_await std::move(running);
@@ -494,7 +493,7 @@ TEST_CASE("ui: a behaviour woken by something other than the ui rebuilds its vie
     {
       auto window = vui::window_t::create(display, {.size = {640, 480}});
       ticker_t clock;
-      auto running = ui::run(*window, clock);
+      auto running = vui::run(*window, clock);
       (void)co_await vio::sleep(loop, 100ms);
       shown = clock.shown;
       window->close();

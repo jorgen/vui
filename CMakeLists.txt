@@ -345,7 +345,7 @@ elseif(VUI_BUILD_EXAMPLES)
     endif()
     if(WIN32)
         add_vui_example(vui_d3d12_clear d3d12_clear.cpp d3d12 dxgi)
-        # A picture drawn by the program's own Direct3D 11 code, shown by ui::texture_t (G107).
+        # A picture drawn by the program's own Direct3D 11 code, shown by vui::texture_t (G107).
         add_vui_example(vui_ui_texture ui_texture.cpp vui_ui d3d11 d3dcompiler)
         if(VUI_BUILD_TESTS)
             add_test(NAME vui_hello COMMAND vui_hello 20)

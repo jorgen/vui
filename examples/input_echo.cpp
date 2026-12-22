@@ -36,15 +36,15 @@ using namespace std::chrono_literals;
 
 namespace
 {
-const char *button_name(vui::button_t button)
+const char *button_name(vui::pointer_button_t button)
 {
   switch (button)
   {
-  case vui::button_t::left: return "left";
-  case vui::button_t::right: return "right";
-  case vui::button_t::middle: return "middle";
-  case vui::button_t::back: return "back";
-  case vui::button_t::forward: return "forward";
+  case vui::pointer_button_t::left: return "left";
+  case vui::pointer_button_t::right: return "right";
+  case vui::pointer_button_t::middle: return "middle";
+  case vui::pointer_button_t::back: return "back";
+  case vui::pointer_button_t::forward: return "forward";
   default: return "other";
   }
 }

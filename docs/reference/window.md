@@ -76,7 +76,7 @@ while (auto frame = co_await window.frame())
   draw(*frame);
 ```
 
-A program using the toolkit does not call this. [`ui::run`](run.md#uirun) does.
+A program using the toolkit does not call this. [`vui::run`](run.md#vuirun) does.
 
 ### `frame_t`
 
@@ -121,7 +121,7 @@ nothing: on Wayland the next frame otherwise waits for a picture that never come
 <!-- from: src/vui/vui.h -->
 ```cpp
 template <typename... Ts>
-subscription_t<Ts...> subscribe();
+window_subscription_t<Ts...> subscribe();
 ```
 
 Makes a subscription to the [event types](events.md) named. This is the only way to read a
@@ -153,12 +153,12 @@ The rules:
   latest is worth having.
 - One coroutine at a time should await a subscription.
 
-### `subscription_t`
+### `window_subscription_t`
 
 <!-- from: src/vui/vui.h -->
 ```cpp
 template <typename... Ts>
-class subscription_t
+class window_subscription_t
 {
 public:
   awaitable_t next() noexcept;
@@ -299,7 +299,7 @@ if (paths && !paths->empty())
 
 It is Windows' common item dialog, an `NSOpenPanel` or `NSSavePanel` on macOS, and the desktop
 portal on Linux. Where there is none the error is `errc::not_supported`. The toolkit's
-[`ui::file_dialog`](widgets.md#uifile_dialog) then draws one itself, so prefer that in a toolkit
+[`vui::file_dialog`](widgets.md#vuifile_dialog) then draws one itself, so prefer that in a toolkit
 program.
 
 ### `file_dialog_t`

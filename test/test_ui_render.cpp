@@ -65,14 +65,13 @@ Copyright (c) 2026 Jørgen Lind
 #include <vulkan/vulkan.h>
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
-constexpr ui::color_t grey{0.5f, 0.5f, 0.5f, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t grey{0.5f, 0.5f, 0.5f, 1};
 
 vui::display_t open_null(vio::event_loop_t &loop)
 {
@@ -87,8 +86,8 @@ vui::display_t open_null(vio::event_loop_t &loop)
 void click(vui::window_t &window, vui::point_t at)
 {
   window.impl()->on_input(vui::pointer_move_event_t{at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, true, at});
-  window.impl()->on_input(vui::pointer_button_event_t{vui::button_t::left, false, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, true, at});
+  window.impl()->on_input(vui::pointer_button_event_t{vui::pointer_button_t::left, false, at});
   // Off every box again, so hovering is not a change of its own.
   window.impl()->on_input(vui::pointer_move_event_t{{900, 900}});
 }
@@ -101,11 +100,11 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 // A copy of what one frame's display list held, since the spans die with the frame.
 struct snapshot_t
 {
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   int frames = 0;
 
-  void take(const ui::display_list_t &list)
+  void take(const vui::display_list_t &list)
   {
     prims.assign(list.prims.begin(), list.prims.end());
     runs.assign(list.runs.begin(), list.runs.end());
@@ -113,9 +112,9 @@ struct snapshot_t
   }
 
   // The prims of one run, in window coordinates.
-  [[nodiscard]] std::vector<ui::prim_t> placed(std::size_t run) const
+  [[nodiscard]] std::vector<vui::prim_t> placed(std::size_t run) const
   {
-    std::vector<ui::prim_t> out;
+    std::vector<vui::prim_t> out;
     const auto &r = runs[run];
     for (std::uint32_t i = r.first; i < r.first + r.count; ++i)
     {
@@ -132,22 +131,22 @@ struct snapshot_t
 struct grower_t
 {
   int count = 0;
-  ui::input_source_t inc;
+  vui::input_source_t inc;
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    return ui::row_t{.gap = 4,
-                     .children = {
-                       ui::box_t{.size = {20, 20}, .color = green, .events = inc},
-                       ui::box_t{.size = {10 + 10 * count, 20}, .color = grey},
-                     }};
+    return vui::row_t{.gap = 4,
+                      .children = {
+                        vui::box_t{.size = {20, 20}, .color = green, .events = inc},
+                        vui::box_t{.size = {10 + 10 * count, 20}, .color = grey},
+                      }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc);
+    auto presses = vui::subscribe<vui::press_event_t>(inc);
     while (co_await presses)
       ++count;
   }
@@ -158,13 +157,13 @@ struct grid_t
 {
   mutable int views = 0;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     ++views;
-    std::vector<ui::node_t> boxes;
+    std::vector<vui::node_t> boxes;
     for (int i = 0; i < 6; ++i)
-      boxes.push_back(ui::box_t{.size = {8, 8}, .color = blue});
-    return ui::row_t{.gap = 2, .children = std::move(boxes)};
+      boxes.push_back(vui::box_t{.size = {8, 8}, .color = blue});
+    return vui::row_t{.gap = 2, .children = std::move(boxes)};
   }
 };
 
@@ -173,9 +172,9 @@ struct page_t
   grower_t grower;
   grid_t grid;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 10, .children = {ui::mount(grower), ui::mount(grid)}};
+    return vui::row_t{.gap = 10, .children = {vui::mount(grower), vui::mount(grid)}};
   }
 };
 } // namespace
@@ -184,13 +183,13 @@ TEST_CASE("ui render: boxes become prims in painter's order, with a box's shadow
 {
   struct shadowed_t
   {
-    ui::node_t view() const
+    vui::node_t view() const
     {
-      return ui::column_t{.gap = 5,
-                          .children = {
-                            ui::box_t{.size = {30, 20}, .color = red, .radius = 4, .border_width = 2, .border_color = grey},
-                            ui::box_t{.size = {40, 10}, .color = green, .shadow = {.x = 1, .y = 2, .blur = 3, .color = {0, 0, 0, 0.5f}}},
-                          }};
+      return vui::column_t{.gap = 5,
+                           .children = {
+                             vui::box_t{.size = {30, 20}, .color = red, .radius = 4, .border_width = 2, .border_color = grey},
+                             vui::box_t{.size = {40, 10}, .color = green, .shadow = {.x = 1, .y = 2, .blur = 3, .color = {0, 0, 0, 0.5f}}},
+                           }};
     }
   };
   vio::event_loop_t loop;
@@ -203,10 +202,10 @@ TEST_CASE("ui render: boxes become prims in painter's order, with a box's shadow
                  {
                    auto window = vui::window_t::create(display, {.size = {200, 100}});
                    shadowed_t root;
-                   ui::run_config_t config;
-                   config.on_display_list = [&seen](const ui::display_list_t &list) { seen.take(list); };
+                   vui::run_config_t config;
+                   config.on_display_list = [&seen](const vui::display_list_t &list) { seen.take(list); };
                    config.on_renderer = [&renderer](std::string_view what) { renderer = what; };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await settle(loop);
                    window->close();
                    co_await std::move(running);
@@ -240,7 +239,7 @@ struct renderers_seen_t
   int made = 0;
 };
 
-class failing_renderer_t final : public ui::detail::renderer_t
+class failing_renderer_t final : public vui::detail::renderer_t
 {
 public:
   // Draws `draws` frames, then fails; never fails when it is negative.
@@ -250,7 +249,7 @@ public:
     , _draws(draws)
   {
   }
-  bool render(const ui::display_list_t &) override
+  bool render(const vui::display_list_t &) override
   {
     if (_draws >= 0 && _seen.drawn[std::size_t(_index)] >= _draws)
       return false;
@@ -274,8 +273,8 @@ struct fake_renderers_t
 {
   fake_renderers_t(renderers_seen_t &seen, std::function<int(int)> draws)
   {
-    ui::detail::set_renderer_source(
-      [&seen, draws = std::move(draws)](vui::window_t &) -> std::unique_ptr<ui::detail::renderer_t>
+    vui::detail::set_renderer_source(
+      [&seen, draws = std::move(draws)](vui::window_t &) -> std::unique_ptr<vui::detail::renderer_t>
       {
         const int index = seen.made++;
         seen.drawn.push_back(0);
@@ -286,15 +285,15 @@ struct fake_renderers_t
   fake_renderers_t &operator=(const fake_renderers_t &) = delete;
   ~fake_renderers_t()
   {
-    ui::detail::set_renderer_source({});
+    vui::detail::set_renderer_source({});
   }
 };
 
 struct one_box_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.size = {30, 20}, .color = red};
+    return vui::box_t{.size = {30, 20}, .color = red};
   }
 };
 
@@ -318,9 +317,9 @@ void run_with_fakes(renderers_seen_t &seen, const fakes_done_t &done, int damage
                  {
                    auto window = vui::window_t::create(display, {.size = {200, 100}});
                    one_box_t root;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await wait_until(loop, [&] { return done(seen, 0); });
                    for (int i = 1; i <= damages; ++i)
                    {
@@ -395,10 +394,10 @@ TEST_CASE("ui render: a large subtree holds its own chunk, and moving it changes
                    auto window = vui::window_t::create(display, {.size = {400, 100}});
                    page_t page;
                    snapshot_t latest;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.chunk_threshold = 4;
-                   config.on_display_list = [&latest](const ui::display_list_t &list) { latest.take(list); };
-                   auto running = ui::run(*window, page, std::move(config));
+                   config.on_display_list = [&latest](const vui::display_list_t &list) { latest.take(list); };
+                   auto running = vui::run(*window, page, std::move(config));
                    co_await settle(loop);
                    seen.before = latest;
                    const int grid = page.grid.views;
@@ -438,20 +437,20 @@ namespace
 struct strip_t
 {
   int n = 4;
-  ui::input_source_t less;
-  ui::input_source_t more;
+  vui::input_source_t less;
+  vui::input_source_t more;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    std::vector<ui::node_t> boxes{ui::box_t{.size = {10, 10}, .color = red, .events = less}, ui::box_t{.size = {10, 10}, .color = green, .events = more}};
+    std::vector<vui::node_t> boxes{vui::box_t{.size = {10, 10}, .color = red, .events = less}, vui::box_t{.size = {10, 10}, .color = green, .events = more}};
     for (int i = 0; i < n; ++i)
-      boxes.push_back(ui::box_t{.size = {4, 10}, .color = grey});
-    return ui::row_t{.gap = 2, .children = std::move(boxes)};
+      boxes.push_back(vui::box_t{.size = {4, 10}, .color = grey});
+    return vui::row_t{.gap = 2, .children = std::move(boxes)};
   }
 
-  ui::behaviour_t behave(ui::scope_t &)
+  vui::behaviour_t behave(vui::scope_t &)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(less, more);
+    auto presses = vui::subscribe<vui::press_event_t>(less, more);
     while (auto press = co_await presses)
       n += press->source == &more ? 1 : -1;
   }
@@ -461,9 +460,9 @@ struct backed_t
 {
   strip_t strip;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.children = {ui::box_t{.size = {100, 4}, .color = blue}, ui::mount(strip)}};
+    return vui::column_t{.children = {vui::box_t{.size = {100, 4}, .color = blue}, vui::mount(strip)}};
   }
 };
 } // namespace
@@ -481,10 +480,10 @@ TEST_CASE("ui render: a chunk is given up only below half the threshold")
                    auto window = vui::window_t::create(display, {.size = {400, 100}});
                    backed_t root;
                    std::size_t latest = 0;
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.chunk_threshold = 6;
-                   config.on_display_list = [&latest](const ui::display_list_t &list) { latest = list.runs.size(); };
-                   auto running = ui::run(*window, root, std::move(config));
+                   config.on_display_list = [&latest](const vui::display_list_t &list) { latest = list.runs.size(); };
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await settle(loop);
                    runs.push_back(latest); // n = 4: 6 prims, its own chunk
                    const vui::point_t less{5, 9};
@@ -526,7 +525,7 @@ TEST_CASE("ui render: an expose repaints without running a view")
                    auto window = vui::window_t::create(display, {.size = {400, 100}});
                    grid_t grid;
                    int frames = 0;
-                   auto running = ui::run(*window, grid, {.on_display_list = [&frames](const ui::display_list_t &) { ++frames; }});
+                   auto running = vui::run(*window, grid, {.on_display_list = [&frames](const vui::display_list_t &) { ++frames; }});
                    co_await settle(loop);
                    const int frames_before = frames;
                    const int views_before = grid.views;
@@ -548,7 +547,7 @@ TEST_CASE("ui render: an expose repaints without running a view")
 
 namespace
 {
-std::array<int, 4> pixel(const ui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -569,7 +568,7 @@ bool matches(std::array<int, 4> a, std::array<int, 4> b, int tolerance = 2)
 TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
 {
   // A 100x100 target at scale 2: 50x50 logical units.
-  std::vector<ui::prim_t> prims(3);
+  std::vector<vui::prim_t> prims(3);
   // A red box with a 10-unit radius at (5, 5), 30x30.
   prims[0].x = 5;
   prims[0].y = 5;
@@ -592,8 +591,8 @@ TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
   prims[2].fill = green;
   prims[2].border_width = 2;
   prims[2].border_color = blue;
-  const std::vector<ui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -602,7 +601,7 @@ TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
   list.scale = 2;
 
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -636,17 +635,17 @@ namespace
 {
 // The GL image of `list`, through a context on a window that is never shown, or nothing, with the
 // reason, where no GL 4.1 context can be made.
-std::optional<ui::detail::offscreen_image_t> draw_with_gl(const ui::display_list_t &list, std::string &why)
+std::optional<vui::detail::offscreen_image_t> draw_with_gl(const vui::display_list_t &list, std::string &why)
 {
   vio::event_loop_t loop;
-  std::optional<ui::detail::offscreen_image_t> image;
-  run_gui_test(loop, [](vio::event_loop_t &loop, const ui::display_list_t &list, std::optional<ui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
+  std::optional<vui::detail::offscreen_image_t> image;
+  run_gui_test(loop, [](vio::event_loop_t &loop, const vui::display_list_t &list, std::optional<vui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     if (display)
     {
       auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
       if (window)
-        image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), why);
+        image = vui::detail::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), why);
       else
         why = window.error().msg;
     }
@@ -659,10 +658,10 @@ std::optional<ui::detail::offscreen_image_t> draw_with_gl(const ui::display_list
 }
 
 // GL's image of `list` against Vulkan's, where there is a Vulkan to draw it.
-void compare_gl_with_vulkan(const ui::display_list_t &list, const ui::detail::offscreen_image_t &image)
+void compare_gl_with_vulkan(const vui::display_list_t &list, const vui::detail::offscreen_image_t &image)
 {
   std::string why;
-  auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
+  auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
   if (!vulkan)
   {
     MESSAGE("no Vulkan to compare with: " << why);
@@ -682,7 +681,7 @@ void compare_gl_with_vulkan(const ui::display_list_t &list, const ui::detail::of
 
 TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vulkan does")
 {
-  std::vector<ui::prim_t> prims(3);
+  std::vector<vui::prim_t> prims(3);
   prims[0].x = 5;
   prims[0].y = 5;
   prims[0].width = 30;
@@ -703,8 +702,8 @@ TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vu
   prims[2].fill = green;
   prims[2].border_width = 2;
   prims[2].border_color = blue;
-  const std::vector<ui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, 1, 0, 0}, {1, 2, 38, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -742,18 +741,18 @@ TEST_CASE("gl: the UI pipeline draws rounded corners, borders and shadows, as Vu
 // a run's clip, and the GL vertex stage now keeps every corner in the target (G106).
 TEST_CASE("gl: a prim larger than the target is whole inside a run's clip, and in the window's corners")
 {
-  std::vector<ui::prim_t> prims(1);
+  std::vector<vui::prim_t> prims(1);
   prims[0].width = 40;
   prims[0].height = 40;
   prims[0].fill = blue;
   // Once clipped to x 10..20, y 5..25 in logical units, at scale 2, and once not at all.
-  std::vector<ui::run_t> runs(1);
+  std::vector<vui::run_t> runs(1);
   runs[0].count = 1;
   runs[0].clip[0] = 10;
   runs[0].clip[1] = 5;
   runs[0].clip[2] = 20;
   runs[0].clip[3] = 25;
-  ui::display_list_t list;
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -789,7 +788,7 @@ TEST_CASE("gl: a prim larger than the target is whole inside a run's clip, and i
   compare_gl_with_vulkan(list, *clipped);
 
   // Unclipped it covers every pixel, the four corners of the target included.
-  std::vector<ui::run_t> open(1);
+  std::vector<vui::run_t> open(1);
   open[0].count = 1;
   list.runs = open;
   const auto whole = draw_with_gl(list, why);
@@ -801,16 +800,16 @@ TEST_CASE("gl: a prim larger than the target is whole inside a run's clip, and i
 
 TEST_CASE("ui image: pixels go into the image atlas with a border of their own edge, once per version")
 {
-  ui::detail::text_engine_t engine;
-  auto data = std::make_shared<ui::image_data_t>();
+  vui::detail::text_engine_t engine;
+  auto data = std::make_shared<vui::image_data_t>();
   data->width = 2;
   data->height = 1;
   data->rgba = {255, 0, 0, 255, 0, 0, 255, 255};
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_image({.size = {20, 10}, .data = data, .radius = 3, .opacity = 0.5f}, 4, 6, prims);
   REQUIRE(prims.size() == 1);
   const auto &p = prims[0];
-  CHECK(p.kind == ui::prim_kind_t::image);
+  CHECK(p.kind == vui::prim_kind_t::image);
   CHECK(p.x == 4);
   CHECK(p.width == 20);
   CHECK(p.radii[2] == 2);
@@ -858,10 +857,10 @@ TEST_CASE("vulkan: an image is sampled from the image atlas, rounded and faded a
   }
   // At scale 2: a 40x40-unit image at (5, 5) is 80x80 pixels from (10, 10), with 8-unit corners;
   // and a faded copy of it at (50, 5), 20x20.
-  std::vector<ui::prim_t> prims(2);
+  std::vector<vui::prim_t> prims(2);
   for (auto &p : prims)
   {
-    p.kind = ui::prim_kind_t::image;
+    p.kind = vui::prim_kind_t::image;
     p.radii[0] = 1;
     p.radii[1] = 1;
     p.radii[2] = 4;
@@ -878,8 +877,8 @@ TEST_CASE("vulkan: an image is sampled from the image atlas, rounded and faded a
   prims[1].width = 20;
   prims[1].height = 20;
   prims[1].fill = {1, 1, 1, 0.5f};
-  const std::vector<ui::run_t> runs{{0, 2, 0, 0}};
-  ui::display_list_t list;
+  const std::vector<vui::run_t> runs{{0, 2, 0, 0}};
+  vui::display_list_t list;
   list.prims = prims;
   list.runs = runs;
   list.background = {1, 1, 1, 1};
@@ -889,7 +888,7 @@ TEST_CASE("vulkan: an image is sampled from the image atlas, rounded and faded a
   list.images = {atlas, {6, 6}, {0, 0, 6, 6}, 1, 4};
 
   std::string why;
-  auto image = ui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::detail::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -1024,9 +1023,9 @@ struct lent_vulkan_t
     return pool != VK_NULL_HANDLE;
   }
 
-  [[nodiscard]] ui::vulkan_device_t lent() const
+  [[nodiscard]] vui::vulkan_device_t lent() const
   {
-    ui::vulkan_device_t out;
+    vui::vulkan_device_t out;
     out.instance = instance;
     out.physical_device = physical;
     out.device = device;
@@ -1037,7 +1036,7 @@ struct lent_vulkan_t
   }
 
   // A 2x2 texture of `format` holding `rgba`, rows top to bottom, as vulkan_texture names it.
-  ui::native_texture_t texture(VkFormat format, const std::array<std::uint8_t, 16> &rgba)
+  vui::native_texture_t texture(VkFormat format, const std::array<std::uint8_t, 16> &rgba)
   {
     texture_t t;
     VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -1118,7 +1117,7 @@ struct lent_vulkan_t
     std::uint64_t view = 0;
     static_assert(sizeof(view) == sizeof(t.view));
     std::memcpy(&view, &t.view, sizeof(view));
-    return ui::vulkan_texture(view, std::uint32_t(format));
+    return vui::vulkan_texture(view, std::uint32_t(format));
   }
 
 private:
@@ -1213,7 +1212,7 @@ private:
       surface.instance = instance;
       if (!load(surface.destroy, "vkDestroySurfaceKHR") || !load(presents, "vkGetPhysicalDeviceSurfaceSupportKHR"))
         return false;
-      auto made = vui::vulkan::create_surface(*window, instance, reinterpret_cast<vui::vulkan::get_instance_proc_addr_t>(gipa));
+      auto made = vui::vulkan_create_surface(*window, instance, reinterpret_cast<vui::vulkan_get_instance_proc_addr_t>(gipa));
       if (!made)
       {
         why = "no surface for the window: " + made.error().msg;
@@ -1308,14 +1307,14 @@ private:
 // One display list of runs drawn by hand at scale 1 over a white background, with its storage.
 struct texture_scene_t
 {
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
-  std::vector<ui::native_texture_t> textures;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
+  std::vector<vui::native_texture_t> textures;
   vui::extent_t size{42, 42};
 
-  [[nodiscard]] ui::display_list_t list() const
+  [[nodiscard]] vui::display_list_t list() const
   {
-    ui::display_list_t out;
+    vui::display_list_t out;
     out.prims = prims;
     out.runs = runs;
     out.textures = textures;
@@ -1326,9 +1325,9 @@ struct texture_scene_t
     return out;
   }
 
-  void shape(float x, float y, float width, float height, ui::color_t fill)
+  void shape(float x, float y, float width, float height, vui::color_t fill)
   {
-    ui::prim_t p;
+    vui::prim_t p;
     p.x = x;
     p.y = y;
     p.width = width;
@@ -1339,11 +1338,11 @@ struct texture_scene_t
   }
 
   // textures[index] drawn at x, y, the prim the toolkit would make for it, alone in its run.
-  void texture(std::size_t index, float x, float y, float width, float height, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+  void texture(std::size_t index, float x, float y, float width, float height, vui::texture_region_t source = {}, float radius = 0, float opacity = 1)
   {
     const auto &shown = textures[index];
-    ui::prim_t p;
-    p.kind = ui::prim_kind_t::texture;
+    vui::prim_t p;
+    p.kind = vui::prim_kind_t::texture;
     p.x = x;
     p.y = y;
     p.width = width;
@@ -1355,7 +1354,7 @@ struct texture_scene_t
     p.fill = {1, 1, 1, opacity};
     p.border_color = {float(shown.alpha), shown.encoded ? 1.0f : 0.0f, 0, 0};
     p.border_width = radius;
-    ui::run_t run{std::uint32_t(prims.size()), 1, 0, 0};
+    vui::run_t run{std::uint32_t(prims.size()), 1, 0, 0};
     run.texture = std::uint32_t(index + 1);
     runs.push_back(run);
     prims.push_back(p);
@@ -1392,11 +1391,11 @@ int over_white(float linear, float alpha)
   return linear_to_srgb_byte(linear * alpha + (1.0f - alpha));
 }
 
-std::optional<ui::detail::offscreen_image_t> draw_lent(const texture_scene_t &scene, lent_vulkan_t &lent)
+std::optional<vui::detail::offscreen_image_t> draw_lent(const texture_scene_t &scene, lent_vulkan_t &lent)
 {
   std::string why;
   const auto device = lent.lent();
-  auto image = ui::detail::render_offscreen_vulkan(scene.list(), why, &device);
+  auto image = vui::detail::render_offscreen_vulkan(scene.list(), why, &device);
   if (!image)
     FAIL_CHECK("not drawn on the lent device: " << why);
   return image;
@@ -1405,18 +1404,18 @@ std::optional<ui::detail::offscreen_image_t> draw_lent(const texture_scene_t &sc
 
 TEST_CASE("vulkan: vulkan_texture names the view, and reads from its format how a sample is encoded")
 {
-  const auto plain = ui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_UNORM);
-  CHECK(plain.api == ui::render_api_t::vulkan);
+  const auto plain = vui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_UNORM);
+  CHECK(plain.api == vui::render_api_t::vulkan);
   CHECK(plain.handle == reinterpret_cast<void *>(std::uintptr_t(0x1234)));
   CHECK(plain.encoded);
-  CHECK(plain.alpha == ui::texture_alpha_t::opaque);
+  CHECK(plain.alpha == vui::texture_alpha_t::opaque);
   CHECK_FALSE(plain.keep);
-  CHECK(ui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_UNORM).encoded);
-  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_SRGB).encoded);
-  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_SRGB).encoded);
-  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_R16G16B16A16_SFLOAT).encoded);
-  CHECK_FALSE(ui::vulkan_texture(0x1234, VK_FORMAT_B10G11R11_UFLOAT_PACK32).encoded);
-  CHECK_FALSE(ui::vulkan_texture(0, VK_FORMAT_R8G8B8A8_UNORM));
+  CHECK(vui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_UNORM).encoded);
+  CHECK_FALSE(vui::vulkan_texture(0x1234, VK_FORMAT_R8G8B8A8_SRGB).encoded);
+  CHECK_FALSE(vui::vulkan_texture(0x1234, VK_FORMAT_B8G8R8A8_SRGB).encoded);
+  CHECK_FALSE(vui::vulkan_texture(0x1234, VK_FORMAT_R16G16B16A16_SFLOAT).encoded);
+  CHECK_FALSE(vui::vulkan_texture(0x1234, VK_FORMAT_B10G11R11_UFLOAT_PACK32).encoded);
+  CHECK_FALSE(vui::vulkan_texture(0, VK_FORMAT_R8G8B8A8_UNORM));
 }
 
 TEST_CASE("vulkan: a texture of the program's own shows each texel exactly, encoded or not")
@@ -1461,7 +1460,7 @@ TEST_CASE("vulkan: a texture's alpha is ignored, premultiplied or straight, as i
   texture_scene_t scene;
   scene.size = {126, 42};
   const auto made = lent.texture(VK_FORMAT_R8G8B8A8_UNORM, bytes);
-  for (const auto mode : {ui::texture_alpha_t::opaque, ui::texture_alpha_t::straight, ui::texture_alpha_t::premultiplied})
+  for (const auto mode : {vui::texture_alpha_t::opaque, vui::texture_alpha_t::straight, vui::texture_alpha_t::premultiplied})
   {
     auto shown = made;
     shown.alpha = mode;
@@ -1572,9 +1571,9 @@ TEST_CASE("vulkan: a texture that is not the renderer's own draws nothing")
   scene.textures.push_back(lent.texture(VK_FORMAT_R8G8B8A8_UNORM, quadrants));
   // The same view tagged for Direct3D 11, and one tagged for no renderer at all.
   auto other = scene.textures[0];
-  other.api = ui::render_api_t::d3d11;
+  other.api = vui::render_api_t::d3d11;
   scene.textures.push_back(other);
-  scene.textures.push_back(ui::native_texture_t{});
+  scene.textures.push_back(vui::native_texture_t{});
   scene.texture(1, 0, 0, 42, 42);
   scene.texture(2, 42, 0, 42, 42);
   // A run naming a texture past the end of the list.
@@ -1594,7 +1593,7 @@ TEST_CASE("vulkan: a texture that is not the renderer's own draws nothing")
   own.texture(0, 0, 0, 42, 42);
   own.shape(42, 0, 42, 42, green);
   std::string why;
-  auto drawn = ui::detail::render_offscreen_vulkan(own.list(), why);
+  auto drawn = vui::detail::render_offscreen_vulkan(own.list(), why);
   REQUIRE_MESSAGE(drawn, why);
   CHECK(matches(pixel(*drawn, near_edge, near_edge), white));
   CHECK(matches(pixel(*drawn, 42 + near_edge, near_edge), {0, 255, 0, 255}));
@@ -1624,15 +1623,15 @@ TEST_CASE("vulkan: frames show different textures, the same one twice, and more 
       scenes[i].textures.push_back(i % 2 == 0 ? first : second);
       scenes[i].texture(0, 0, 0, 42, 42);
     }
-    std::vector<ui::display_list_t> lists;
+    std::vector<vui::display_list_t> lists;
     for (const auto &each : scenes)
       lists.push_back(each.list());
     std::string why;
-    auto image = ui::detail::render_offscreen_vulkan(std::span(lists).first(2), why, &device);
+    auto image = vui::detail::render_offscreen_vulkan(std::span(lists).first(2), why, &device);
     REQUIRE_MESSAGE(image, why);
     CHECK(matches(pixel(*image, near_edge, near_edge), bottom_right));
     CHECK(matches(pixel(*image, far_edge, far_edge), top_left));
-    image = ui::detail::render_offscreen_vulkan(lists, why, &device);
+    image = vui::detail::render_offscreen_vulkan(lists, why, &device);
     REQUIRE_MESSAGE(image, why);
     CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
     CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
@@ -1698,19 +1697,19 @@ namespace
 // Every tick wakes it, so frames keep coming while the test watches.
 struct shows_lent_texture_t
 {
-  ui::native_texture_t texture;
-  ui::native_texture_t next;
-  ui::node_t view() const
+  vui::native_texture_t texture;
+  vui::native_texture_t next;
+  vui::node_t view() const
   {
-    return ui::column_t{.children = {
-                          ui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
-                          ui::texture_t{.size = {40, 40}, .texture = texture},
-                          ui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
-                        }};
+    return vui::column_t{.children = {
+                           vui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
+                           vui::texture_t{.size = {40, 40}, .texture = texture},
+                           vui::box_t{.size = {40, 10}, .color = {0, 0, 0, 1}},
+                         }};
   }
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto ticks = ui::every(scope, 20ms);
+    auto ticks = vui::every(scope, 20ms);
     while (auto tick = co_await ticks)
     {
       // Moved, not copied: from here on nothing of the test's names the first texture.
@@ -1744,8 +1743,8 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
     int released_at = -1;
     bool shape_checked = false;
     std::weak_ptr<int> watched;
-    std::optional<ui::detail::offscreen_image_t> with_first;
-    std::optional<ui::detail::offscreen_image_t> with_second;
+    std::optional<vui::detail::offscreen_image_t> with_first;
+    std::optional<vui::detail::offscreen_image_t> with_second;
     std::string why;
     float pixels_per_unit = 1;
   } seen;
@@ -1762,7 +1761,7 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
         {
           auto window = vui::window_t::create(*display, {.title = "vulkan, a texture", .size = {240, 160}});
           REQUIRE(window.has_value());
-          lent.emplace(vui::vulkan::required_instance_extensions(*display), &*window);
+          lent.emplace(vui::vulkan_required_instance_extensions(*display), &*window);
           if (!*lent)
           {
             seen.skipped = lent->why;
@@ -1782,10 +1781,10 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
               root.texture.keep = std::move(owner);
               seen.first = root.texture.handle;
             }
-            ui::run_config_t config;
+            vui::run_config_t config;
             config.vulkan_device = lent->lent();
             config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-            config.on_display_list = [&seen, &lent](const ui::display_list_t &list)
+            config.on_display_list = [&seen, &lent](const vui::display_list_t &list)
             {
               if (list.textures.size() != 1)
                 return;
@@ -1799,18 +1798,18 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
                 CHECK(list.runs[1].texture == 1);
                 CHECK(list.runs[1].count == 1);
                 CHECK(list.runs[2].texture == 0);
-                REQUIRE(ui::run_prims(list, list.runs[1]).size() == 1);
-                CHECK(ui::run_prims(list, list.runs[1])[0].kind == ui::prim_kind_t::texture);
+                REQUIRE(vui::run_prims(list, list.runs[1]).size() == 1);
+                CHECK(vui::run_prims(list, list.runs[1])[0].kind == vui::prim_kind_t::texture);
                 seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
               }
               auto &image = list.textures[0].handle == seen.first ? seen.with_first : seen.with_second;
               if (!image)
               {
                 const auto device = lent->lent();
-                image = ui::detail::render_offscreen_vulkan(list, seen.why, &device);
+                image = vui::detail::render_offscreen_vulkan(list, seen.why, &device);
               }
             };
-            config.on_stats = [&seen](const ui::frame_stats_t &stats)
+            config.on_stats = [&seen](const vui::frame_stats_t &stats)
             {
               if (stats.prims == 0)
                 return;
@@ -1820,7 +1819,7 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
               if (seen.released_at < 0 && seen.watched.expired())
                 seen.released_at = seen.frames;
             };
-            auto running = ui::run(*window, root, std::move(config));
+            auto running = vui::run(*window, root, std::move(config));
             co_await wait_long(loop, [&] { return seen.frames >= 8 && seen.swapped_at >= 0 && seen.released_at >= 0 && seen.frames >= seen.swapped_at + 3; });
             window->close();
             co_await std::move(running);
@@ -1935,9 +1934,9 @@ struct program_gl_t
     BindTexture(gl_texture_2d, 0);
     return name;
   }
-  [[nodiscard]] ui::native_texture_t texture(std::uint32_t internal_format, std::span<const std::uint8_t> texels) const
+  [[nodiscard]] vui::native_texture_t texture(std::uint32_t internal_format, std::span<const std::uint8_t> texels) const
   {
-    return ui::gl_texture(make_texture(internal_format, texels), internal_format);
+    return vui::gl_texture(make_texture(internal_format, texels), internal_format);
   }
 
   // Everything a program can leave behind that would lose a quad, the clear, an upload or a
@@ -2012,11 +2011,11 @@ bool with_program_context(std::string &why, const std::function<void(vui::window
   return ran;
 }
 
-std::optional<ui::detail::offscreen_image_t> draw_in(vui::window_t &window, const texture_scene_t &scene, vui::gl_context_t *lent)
+std::optional<vui::detail::offscreen_image_t> draw_in(vui::window_t &window, const texture_scene_t &scene, vui::gl_context_t *lent)
 {
   const auto list = scene.list();
   std::string why;
-  auto image = ui::detail::render_offscreen_gl(window, std::span<const ui::display_list_t>(&list, 1), why, lent);
+  auto image = vui::detail::render_offscreen_gl(window, std::span<const vui::display_list_t>(&list, 1), why, lent);
   if (!image)
     FAIL_CHECK("not drawn: " << why);
   return image;
@@ -2025,23 +2024,23 @@ std::optional<ui::detail::offscreen_image_t> draw_in(vui::window_t &window, cons
 
 TEST_CASE("gl: gl_texture names the texture, and reads from its format how a sample is encoded")
 {
-  const auto plain = ui::gl_texture(7, gl_rgba8);
-  CHECK(plain.api == ui::render_api_t::gl);
+  const auto plain = vui::gl_texture(7, gl_rgba8);
+  CHECK(plain.api == vui::render_api_t::gl);
   CHECK(plain.handle == reinterpret_cast<void *>(std::uintptr_t(7)));
   CHECK(plain.encoded);
-  CHECK(plain.alpha == ui::texture_alpha_t::opaque);
+  CHECK(plain.alpha == vui::texture_alpha_t::opaque);
   CHECK_FALSE(plain.keep);
-  CHECK(ui::gl_texture(7, 0x1908).encoded);               // GL_RGBA, as an unsized format
-  CHECK_FALSE(ui::gl_texture(7, gl_srgb8_alpha8).encoded);
-  CHECK_FALSE(ui::gl_texture(7, 0x881A).encoded);         // GL_RGBA16F
-  CHECK_FALSE(ui::gl_texture(7, 0x8C3A).encoded);         // GL_R11F_G11F_B10F
+  CHECK(vui::gl_texture(7, 0x1908).encoded);               // GL_RGBA, as an unsized format
+  CHECK_FALSE(vui::gl_texture(7, gl_srgb8_alpha8).encoded);
+  CHECK_FALSE(vui::gl_texture(7, 0x881A).encoded);         // GL_RGBA16F
+  CHECK_FALSE(vui::gl_texture(7, 0x8C3A).encoded);         // GL_R11F_G11F_B10F
   // No name, and what a float sampler cannot read: integers, depth.
-  CHECK_FALSE(ui::gl_texture(0, gl_rgba8));
-  CHECK_FALSE(ui::gl_texture(7, 0x8D7C)); // GL_RGBA8UI
-  CHECK_FALSE(ui::gl_texture(7, 0x8236)); // GL_R32UI
-  CHECK_FALSE(ui::gl_texture(7, 0x906F)); // GL_RGB10_A2UI
-  CHECK_FALSE(ui::gl_texture(7, 0x81A6)); // GL_DEPTH_COMPONENT24
-  CHECK_FALSE(ui::gl_texture(7, 0x88F0)); // GL_DEPTH24_STENCIL8
+  CHECK_FALSE(vui::gl_texture(0, gl_rgba8));
+  CHECK_FALSE(vui::gl_texture(7, 0x8D7C)); // GL_RGBA8UI
+  CHECK_FALSE(vui::gl_texture(7, 0x8236)); // GL_R32UI
+  CHECK_FALSE(vui::gl_texture(7, 0x906F)); // GL_RGB10_A2UI
+  CHECK_FALSE(vui::gl_texture(7, 0x81A6)); // GL_DEPTH_COMPONENT24
+  CHECK_FALSE(vui::gl_texture(7, 0x88F0)); // GL_DEPTH24_STENCIL8
 }
 
 TEST_CASE("gl: a texture of the program's own shows each texel exactly in the context it lent, and nowhere else")
@@ -2089,8 +2088,8 @@ TEST_CASE("gl: a texture of the program's own shows each texel exactly in the co
     }
     // Neither does a lent one draw a name that is no texture, or a texture of another API.
     texture_scene_t wrong;
-    wrong.textures.push_back(ui::gl_texture(0x7fff0000, gl_rgba8));
-    wrong.textures.push_back(ui::vulkan_texture(gl.make_texture(gl_rgba8, quadrants), 37));
+    wrong.textures.push_back(vui::gl_texture(0x7fff0000, gl_rgba8));
+    wrong.textures.push_back(vui::vulkan_texture(gl.make_texture(gl_rgba8, quadrants), 37));
     wrong.texture(0, 0, 0, 21, 42);
     wrong.texture(1, 21, 0, 21, 42);
     const auto nothing = draw_in(window, wrong, &context);
@@ -2142,7 +2141,7 @@ TEST_CASE("gl: a window draws with the context the program lends, and shows a te
     int frames = 0;
     int named = 0;
     bool still_a_texture = false;
-    std::optional<ui::detail::offscreen_image_t> image;
+    std::optional<vui::detail::offscreen_image_t> image;
     std::string why;
     float pixels_per_unit = 1;
   } seen;
@@ -2164,25 +2163,25 @@ TEST_CASE("gl: a window draws with the context the program lends, and shows a te
         const program_gl_t gl(*context);
         const unsigned name = gl.make_texture(gl_rgba8, quadrants);
         shows_lent_texture_t root;
-        root.texture = ui::gl_texture(name, gl_rgba8);
+        root.texture = vui::gl_texture(name, gl_rgba8);
         root.next = root.texture;
-        ui::run_config_t config;
+        vui::run_config_t config;
         config.gl_context = &*context;
         config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-        config.on_display_list = [&seen, &window, &context](const ui::display_list_t &list) {
+        config.on_display_list = [&seen, &window, &context](const vui::display_list_t &list) {
           if (list.textures.size() != 1)
             return;
           ++seen.named;
           if (seen.named != 2)
             return;
           seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
-          seen.image = ui::detail::render_offscreen_gl(*window, std::span<const ui::display_list_t>(&list, 1), seen.why, &*context);
+          seen.image = vui::detail::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), seen.why, &*context);
         };
-        config.on_stats = [&seen](const ui::frame_stats_t &stats) {
+        config.on_stats = [&seen](const vui::frame_stats_t &stats) {
           if (stats.prims > 0)
             ++seen.frames;
         };
-        auto running = ui::run(*window, root, std::move(config));
+        auto running = vui::run(*window, root, std::move(config));
         co_await wait_long(loop, [&seen] { return seen.frames >= 5; });
         // The renderer left the context current, and the program's texture as it was.
         seen.still_a_texture = gl.IsTexture(name) != 0;

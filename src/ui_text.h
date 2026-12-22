@@ -33,7 +33,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
-namespace vui::ui::detail
+namespace vui::detail
 {
 // A shaped glyph: its id and pen position in pixels, y down. For tests.
 struct shaped_glyph_t
@@ -118,4 +118,4 @@ const font_t *fallback_font(std::size_t index);
 // A line through `points`, offset by (x, y), as mitred segment prims (G44). In ui.cpp; a canvas's
 // curly lines use it too.
 void append_line_segments(std::span<const vec2_t> points, float x, float y, float width, color_t color, std::vector<prim_t> &out);
-} // namespace vui::ui::detail
+} // namespace vui::detail

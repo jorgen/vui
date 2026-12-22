@@ -20,7 +20,7 @@ Copyright (c) 2026 Jørgen Lind
   THE SOFTWARE.
 */
 
-// The file dialog the toolkit draws, and ui::file_dialog, which prefers the window system's (G81).
+// The file dialog the toolkit draws, and vui::file_dialog, which prefers the window system's (G81).
 
 #include "vui/ui/widgets.h"
 
@@ -42,7 +42,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <windows.h>
 #endif
 
-namespace vui::ui
+namespace vui
 {
 namespace
 {
@@ -276,12 +276,12 @@ node_t file_picker_t::view() const
                 .padding = 12,
                 .children = {row_t{.gap = 8,
                                    .align = align_t::center,
-                                   .children = {ui::mount(_up, {.label = "Up", .enabled = has_parent}),
+                                   .children = {vui::mount(_up, {.label = "Up", .enabled = has_parent}),
                                                 box_t{.color = clear,
                                                       .grow = 1,
                                                       .align_x = align_t::stretch,
                                                       .align_y = align_t::stretch,
-                                                      .children = {ui::mount(_path_edit, {.text = _path_text, .placeholder = "A folder, then Enter", .columns = 30})}}}},
+                                                      .children = {vui::mount(_path_edit, {.text = _path_text, .placeholder = "A folder, then Enter", .columns = 30})}}}},
                              std::move(list)}};
 
   if (!folders)
@@ -293,13 +293,13 @@ node_t file_picker_t::view() const
                                       .grow = 1,
                                       .align_x = align_t::stretch,
                                       .align_y = align_t::stretch,
-                                      .children = {ui::mount(_name_edit, {.text = _name_text, .placeholder = save ? "File name" : "A name, or pick one above", .columns = 24})}}}};
+                                      .children = {vui::mount(_name_edit, {.text = _name_text, .placeholder = save ? "File name" : "A name, or pick one above", .columns = 24})}}}};
     if (!props.filters.empty())
     {
       std::vector<std::string> names;
       for (const auto &filter : props.filters)
         names.push_back(filter.name);
-      name_row.children.push_back(ui::mount(_filter_box, {.options = std::move(names), .selected = _filter}));
+      name_row.children.push_back(vui::mount(_filter_box, {.options = std::move(names), .selected = _filter}));
     }
     page.children.push_back(std::move(name_row));
   }
@@ -309,8 +309,8 @@ node_t file_picker_t::view() const
     accept_label = "Replace";
   page.children.push_back(row_t{.gap = 8,
                                 .align = align_t::center,
-                                .children = {label({.text = _status, .muted = true}), spacer_t{}, ui::mount(_cancel, {.label = "Cancel"}),
-                                             ui::mount(_accept, {.label = std::move(accept_label), .primary = true})}});
+                                .children = {label({.text = _status, .muted = true}), spacer_t{}, vui::mount(_cancel, {.label = "Cancel"}),
+                                             vui::mount(_accept, {.label = std::move(accept_label), .primary = true})}});
 
   // The page is the size it is given: a clipping box, so nothing in it grows what is measured.
   return box_t{.color = clear, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {std::move(page)}};
@@ -782,7 +782,7 @@ behaviour_t file_picker_t::watch_escape(scope_t &scope, input_source_t &source)
   }
 }
 
-// ---- ui::file_dialog
+// ---- vui::file_dialog
 
 namespace
 {
@@ -857,7 +857,7 @@ struct dialog_root_t
 
   node_t view() const
   {
-    return box_t{.color = clear, .align_x = align_t::stretch, .align_y = align_t::stretch, .children = {ui::mount(picker, options)}};
+    return box_t{.color = clear, .align_x = align_t::stretch, .align_y = align_t::stretch, .children = {vui::mount(picker, options)}};
   }
 
   behaviour_t behave(scope_t &scope)
@@ -925,7 +925,7 @@ vio::task_t<std::expected<std::vector<std::string>, vio::error_t>> file_dialog(v
   parent.impl()->attach(watch);
 
   dialog_root_t root{.options = std::move(options), .signal = &signal};
-  auto shown = ui::run(window, root);
+  auto shown = vui::run(window, root);
   co_await answer_awaitable_t(signal);
   window.close();
   co_await std::move(shown);
@@ -933,4 +933,4 @@ vio::task_t<std::expected<std::vector<std::string>, vio::error_t>> file_dialog(v
     co_return std::unexpected(vio::make_error(vio::errc::canceled));
   co_return std::move(root.paths);
 }
-} // namespace vui::ui
+} // namespace vui

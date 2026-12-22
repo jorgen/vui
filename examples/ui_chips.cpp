@@ -54,7 +54,6 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/operation/sleep.h>
 #include <vio/run.h>
 
-namespace ui = vui::ui;
 using namespace std::chrono_literals;
 
 namespace
@@ -77,21 +76,21 @@ constexpr float tile_h = tile_rows * pitch_y;
 constexpr float hang_x = chip_w / 2;
 constexpr float hang_y = chip_h / 2;
 
-constexpr ui::color_t background{0.1f, 0.1f, 0.12f, 1};
-constexpr ui::color_t ink{0.92f, 0.92f, 0.95f, 1};
-constexpr ui::color_t grey{0.6f, 0.6f, 0.65f, 1};
-constexpr ui::color_t selected_border{1, 0.85f, 0.2f, 1};
+constexpr vui::color_t background{0.1f, 0.1f, 0.12f, 1};
+constexpr vui::color_t ink{0.92f, 0.92f, 0.95f, 1};
+constexpr vui::color_t grey{0.6f, 0.6f, 0.65f, 1};
+constexpr vui::color_t selected_border{1, 0.85f, 0.2f, 1};
 
 struct chip_t
 {
   float x = 0;
   float y = 0;
   std::uint32_t id = 0;
-  ui::color_t color;
+  vui::color_t color;
   std::string label; // empty: "#id"
 };
 
-ui::color_t hue(float h, float v)
+vui::color_t hue(float h, float v)
 {
   const float r = std::clamp(std::abs(h * 6 - 3) - 1, 0.0f, 1.0f);
   const float g = std::clamp(2 - std::abs(h * 6 - 2), 0.0f, 1.0f);
@@ -100,7 +99,7 @@ ui::color_t hue(float h, float v)
 }
 
 // Darker, for a chip's outline and die.
-ui::color_t shade(ui::color_t c, float f)
+vui::color_t shade(vui::color_t c, float f)
 {
   return {c.r * f, c.g * f, c.b * f, 1};
 }
@@ -128,7 +127,7 @@ struct stats_t
   // The frames drawn since the program started.
   std::size_t drawn = 0;
 
-  void add(const ui::frame_stats_t &s)
+  void add(const vui::frame_stats_t &s)
   {
     const auto ms = [](std::chrono::nanoseconds d) { return double(d.count()) / 1e6; };
     sample_t sample{ms(s.interval), ms(s.views), ms(s.layout), ms(s.display_list), ms(s.render - s.present), s.prims, s.views_run, s.sent};
@@ -178,26 +177,26 @@ std::string shown(const chip_t &chip)
   return text.substr(cut);
 }
 
-constexpr ui::color_t silver{0.78f, 0.78f, 0.82f, 1};
-constexpr ui::color_t clear{0, 0, 0, 0};
+constexpr vui::color_t silver{0.78f, 0.78f, 0.82f, 1};
+constexpr vui::color_t clear{0, 0, 0, 0};
 
 // One chip at a zoom step, as a DIP package: silver pins along its top and bottom edges, a body in
 // the chip's colour with a notch at its left end, a darker die with the label, and -- close up -- a
 // model number in one corner and a serial number in the other. Less of it the further out: a plain
 // box, then the body's border, then pins and die, then the label, notch and shadow, then the small
 // print. Pins are drawn first so the body covers their inner ends.
-std::vector<ui::node_t> chip_parts(const chip_t &chip, float z, int w, int h, bool selected)
+std::vector<vui::node_t> chip_parts(const chip_t &chip, float z, int w, int h, bool selected)
 {
   const float fw = float(w);
   const float fh = float(h);
-  const ui::color_t edge = selected ? selected_border : shade(chip.color, 0.5f);
+  const vui::color_t edge = selected ? selected_border : shade(chip.color, 0.5f);
   if (z < 1.6f)
   {
-    ui::box_t body{.size = {w, h}, .color = chip.color, .radius = z >= 1 ? 0.06f * fw : 0, .border_width = z >= 1 || selected ? std::max(selected ? 1.0f : 0.5f, 0.05f * fw) : 0, .border_color = edge};
+    vui::box_t body{.size = {w, h}, .color = chip.color, .radius = z >= 1 ? 0.06f * fw : 0, .border_width = z >= 1 || selected ? std::max(selected ? 1.0f : 0.5f, 0.05f * fw) : 0, .border_color = edge};
     return {std::move(body)};
   }
 
-  std::vector<ui::node_t> parts;
+  std::vector<vui::node_t> parts;
   // Pins: eight a side, reaching under a third of the gap to the next row, tucked under the body.
   constexpr int pins = 8;
   const int pin_w = std::max(1, int(std::lround(0.045f * fw)));
@@ -208,31 +207,31 @@ std::vector<ui::node_t> chip_parts(const chip_t &chip, float z, int w, int h, bo
   for (int i = 0; i < pins; ++i)
   {
     const float x = first + step * float(i);
-    parts.push_back(ui::at_t{.x = x, .y = -reach, .children = {ui::box_t{.size = {pin_w, pin_h}, .color = silver, .radius = 0.3f * float(pin_w)}}});
-    parts.push_back(ui::at_t{.x = x, .y = fh - 0.15f * fh, .children = {ui::box_t{.size = {pin_w, pin_h}, .color = silver, .radius = 0.3f * float(pin_w)}}});
+    parts.push_back(vui::at_t{.x = x, .y = -reach, .children = {vui::box_t{.size = {pin_w, pin_h}, .color = silver, .radius = 0.3f * float(pin_w)}}});
+    parts.push_back(vui::at_t{.x = x, .y = fh - 0.15f * fh, .children = {vui::box_t{.size = {pin_w, pin_h}, .color = silver, .radius = 0.3f * float(pin_w)}}});
   }
 
-  ui::box_t body{.size = {w, h},
-                 .color = chip.color,
-                 .radius = 0.06f * fw,
-                 .border_width = std::max(selected ? 1.5f : 0.5f, (selected ? 0.07f : 0.035f) * fw),
-                 .border_color = edge,
-                 .align_x = ui::align_t::start,
-                 .align_y = ui::align_t::start};
+  vui::box_t body{.size = {w, h},
+                  .color = chip.color,
+                  .radius = 0.06f * fw,
+                  .border_width = std::max(selected ? 1.5f : 0.5f, (selected ? 0.07f : 0.035f) * fw),
+                  .border_color = edge,
+                  .align_x = vui::align_t::start,
+                  .align_y = vui::align_t::start};
   if (z >= 2.5f)
     body.shadow = {.x = 0, .y = 0.25f * z, .blur = 0.35f * z, .color = {0, 0, 0, 0.55f}};
 
   // The die, and on it the label.
-  ui::box_t die{.size = {int(0.6f * fw), int(0.56f * fh)}, .color = shade(chip.color, 0.45f), .radius = 0.03f * fw, .border_width = std::max(0.5f, 0.015f * fw), .border_color = shade(chip.color, 0.3f)};
+  vui::box_t die{.size = {int(0.6f * fw), int(0.56f * fh)}, .color = shade(chip.color, 0.45f), .radius = 0.03f * fw, .border_width = std::max(0.5f, 0.015f * fw), .border_color = shade(chip.color, 0.3f)};
   if (z >= 2.5f)
-    die.children.push_back(ui::text_t{.text = shown(chip), .size = 1.35f * z, .color = ink});
-  body.children.push_back(ui::at_t{.x = 0.2f * fw, .y = 0.22f * fh, .children = {std::move(die)}});
+    die.children.push_back(vui::text_t{.text = shown(chip), .size = 1.35f * z, .color = ink});
+  body.children.push_back(vui::at_t{.x = 0.2f * fw, .y = 0.22f * fh, .children = {std::move(die)}});
 
   if (z >= 2.5f)
   {
     // The notch that marks pin 1's end: a half circle let into the body's left edge.
     const float notch = 0.18f * fh;
-    body.children.push_back(ui::at_t{.x = -notch / 2, .y = (fh - notch) / 2, .children = {ui::box_t{.size = {int(notch), int(notch)}, .color = shade(chip.color, 0.35f), .radius = notch / 2}}});
+    body.children.push_back(vui::at_t{.x = -notch / 2, .y = (fh - notch) / 2, .children = {vui::box_t{.size = {int(notch), int(notch)}, .color = shade(chip.color, 0.35f), .radius = notch / 2}}});
   }
 
   // The small print, close up: in the bands above and below the die.
@@ -240,19 +239,19 @@ std::vector<ui::node_t> chip_parts(const chip_t &chip, float z, int w, int h, bo
   {
     char serial[24];
     std::snprintf(serial, sizeof serial, "S/N %08X", unsigned(chip.id * 2654435761u));
-    const ui::color_t print{0.95f, 0.95f, 0.97f, 0.8f};
+    const vui::color_t print{0.95f, 0.95f, 0.97f, 0.8f};
     const struct
     {
       int x, y;
     } pad{int(0.05f * fw), int(0.03f * fh)};
-    body.children.push_back(ui::box_t{.size = {w, h},
-                                      .color = clear,
-                                      .padding = {pad.x, pad.y},
-                                      .align_x = ui::align_t::start,
-                                      .align_y = ui::align_t::start,
-                                      .children = {ui::text_t{.text = "VC-" + std::to_string(1000 + chip.id % 9000) + "  rev " + std::to_string(1 + chip.id % 7), .size = 0.6f * z, .color = print}}});
+    body.children.push_back(vui::box_t{.size = {w, h},
+                                       .color = clear,
+                                       .padding = {pad.x, pad.y},
+                                       .align_x = vui::align_t::start,
+                                       .align_y = vui::align_t::start,
+                                       .children = {vui::text_t{.text = "VC-" + std::to_string(1000 + chip.id % 9000) + "  rev " + std::to_string(1 + chip.id % 7), .size = 0.6f * z, .color = print}}});
     body.children.push_back(
-      ui::box_t{.size = {w, h}, .color = clear, .padding = {pad.x, pad.y}, .align_x = ui::align_t::end, .align_y = ui::align_t::end, .children = {ui::text_t{.text = serial, .size = 0.5f * z, .color = print}}});
+      vui::box_t{.size = {w, h}, .color = clear, .padding = {pad.x, pad.y}, .align_x = vui::align_t::end, .align_y = vui::align_t::end, .children = {vui::text_t{.text = serial, .size = 0.5f * z, .color = print}}});
   }
   parts.push_back(std::move(body));
   return parts;
@@ -279,19 +278,19 @@ struct tile_t
   }
 
   // Mounted lazy: this runs only while the tile is in view.
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const float z = props.zoom;
     const int w = std::max(1, int(std::lround(chip_w * z)));
     const int h = std::max(1, int(std::lround(chip_h * z)));
-    std::vector<ui::node_t> nodes;
+    std::vector<vui::node_t> nodes;
     nodes.reserve(chips.size());
     for (const auto &chip : chips)
     {
       const bool selected = chip.id == props.selected;
-      nodes.push_back(ui::at_t{.x = (chip.x - origin_x + hang_x) * z, .y = (chip.y - origin_y + hang_y) * z, .children = chip_parts(chip, z, w, h, selected)});
+      nodes.push_back(vui::at_t{.x = (chip.x - origin_x + hang_x) * z, .y = (chip.y - origin_y + hang_y) * z, .children = chip_parts(chip, z, w, h, selected)});
     }
-    return ui::at_t{.children = std::move(nodes)};
+    return vui::at_t{.children = std::move(nodes)};
   }
 };
 
@@ -305,20 +304,20 @@ struct stats_bar_t
   std::string text = "...";
   std::string mode;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::box_t{.color = {0.05f, 0.05f, 0.07f, 0.92f},
-                     .padding = {12, 6},
-                     .align_x = ui::align_t::stretch,
-                     .children = {ui::row_t{.gap = 16,
-                                            .align = ui::align_t::baseline,
-                                            .children = {ui::text_t{.text = "200,000 chips", .size = 15, .color = ink}, ui::text_t{.text = text, .size = 13, .color = grey}, ui::spacer_t{},
-                                                         ui::text_t{.text = mode, .size = 13, .color = grey}}}}};
+    return vui::box_t{.color = {0.05f, 0.05f, 0.07f, 0.92f},
+                      .padding = {12, 6},
+                      .align_x = vui::align_t::stretch,
+                      .children = {vui::row_t{.gap = 16,
+                                              .align = vui::align_t::baseline,
+                                              .children = {vui::text_t{.text = "200,000 chips", .size = 15, .color = ink}, vui::text_t{.text = text, .size = 13, .color = grey}, vui::spacer_t{},
+                                                           vui::text_t{.text = mode, .size = 13, .color = grey}}}}};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto ticks = ui::every(scope, 250ms);
+    auto ticks = vui::every(scope, 250ms);
     // The frames drawn in each of the last four ticks, a second of them. A tick that gave the bar
     // another text drew one frame for that, `own`: when no more than that came, none did.
     std::deque<std::size_t> counts;
@@ -413,17 +412,17 @@ struct scene_t
     return std::exp2(std::round(std::log2(z) * 2) / 2);
   }
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
     const float level = layout_zoom(zoom);
-    std::vector<ui::node_t> placed;
+    std::vector<vui::node_t> placed;
     placed.reserve(tiles.size());
     const auto place = [&](std::size_t i)
     {
       const auto &tile = tiles[i];
       const tile_t::props_t props{level, versions[i], int(i) == selected_tile ? selected : 0};
       // Which tiles are in view is the toolkit's to find out: all the scene says is how large one is.
-      placed.push_back(ui::at_t{.x = (tile.origin_x - hang_x) * zoom, .y = (tile.origin_y - hang_y) * zoom, .children = {ui::mount(tile, props).lazy(tile_t::box(level)).scaled(zoom / level)}});
+      placed.push_back(vui::at_t{.x = (tile.origin_x - hang_x) * zoom, .y = (tile.origin_y - hang_y) * zoom, .children = {vui::mount(tile, props).lazy(tile_t::box(level)).scaled(zoom / level)}});
     };
     // The selected chip's tile last: the chip is last in its tile, and drawing its tile after the
     // others puts it over the neighbours it overhangs too. Reordering moves chunks, not chips.
@@ -434,7 +433,7 @@ struct scene_t
     }
     if (selected_tile >= 0)
       place(std::size_t(selected_tile));
-    return ui::box_t{.color = background, .align_x = ui::align_t::stretch, .align_y = ui::align_t::start, .children = {ui::at_t{.x = pan_x, .y = pan_y, .children = std::move(placed)}, ui::mount(bar)}};
+    return vui::box_t{.color = background, .align_x = vui::align_t::stretch, .align_y = vui::align_t::start, .children = {vui::at_t{.x = pan_x, .y = pan_y, .children = std::move(placed)}, vui::mount(bar)}};
   }
 
   // Which tile a scene point falls in, clamped to the grid.
@@ -547,7 +546,7 @@ struct scene_t
     zoom = to;
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
     if (bench)
     {
@@ -561,7 +560,7 @@ struct scene_t
     {
       if (auto *button = std::get_if<vui::pointer_button_event_t>(&*event))
       {
-        if (button->button != vui::button_t::left || !button->pressed)
+        if (button->button != vui::pointer_button_t::left || !button->pressed)
           continue;
         const auto p = scope.to_logical(button->position);
         bool chip_held = false;
@@ -609,7 +608,7 @@ struct scene_t
             }
             last = to;
           }
-          else if (const auto &released = std::get<vui::pointer_button_event_t>(*during); released.button == vui::button_t::left && !released.pressed)
+          else if (const auto &released = std::get<vui::pointer_button_event_t>(*during); released.button == vui::pointer_button_t::left && !released.pressed)
             break;
         }
       }
@@ -644,7 +643,7 @@ struct scene_t
   };
   std::vector<phase_t> phases;
 
-  ui::job_t<int> run_bench(ui::scope_t &scope)
+  vui::job_t<int> run_bench(vui::scope_t &scope)
   {
     auto &loop = scope.loop();
     const auto run_phase = [&](const char *name) -> phase_t &
@@ -653,7 +652,7 @@ struct scene_t
       bar.mode = name;
       return phases.back();
     };
-    const auto for_a_while = [&](ui::scope_t &, phase_t &phase, auto step) -> ui::job_t<int>
+    const auto for_a_while = [&](vui::scope_t &, phase_t &phase, auto step) -> vui::job_t<int>
     {
       // Let the phase's first frame -- which may rebuild everything -- go unrecorded.
       step(0);
@@ -792,10 +791,10 @@ int main(int argc, char **argv)
           scene->pan_x = 900 - columns * pitch_x / 2 * scene->zoom;
           scene->pan_y = 500 - rows * pitch_y / 2 * scene->zoom;
         }
-        ui::run_config_t config;
+        vui::run_config_t config;
         config.on_renderer = [](std::string_view what) { std::fprintf(stderr, "renderer: %.*s\n", int(what.size()), what.data()); };
-        config.on_stats = [](const ui::frame_stats_t &s) { stats.add(s); };
-        co_await ui::run(*window, *scene, std::move(config));
+        config.on_stats = [](const vui::frame_stats_t &s) { stats.add(s); };
+        co_await vui::run(*window, *scene, std::move(config));
         if (!bench)
           co_await std::move(closing);
       }

@@ -61,17 +61,16 @@ Copyright (c) 2026 Jørgen Lind
 #include <dxgi1_6.h>
 
 using namespace std::chrono_literals;
-namespace ui = vui::ui;
 
 namespace
 {
-constexpr ui::color_t red{1, 0, 0, 1};
-constexpr ui::color_t green{0, 1, 0, 1};
-constexpr ui::color_t blue{0, 0, 1, 1};
-constexpr ui::color_t white{1, 1, 1, 1};
-constexpr ui::color_t black{0, 0, 0, 1};
+constexpr vui::color_t red{1, 0, 0, 1};
+constexpr vui::color_t green{0, 1, 0, 1};
+constexpr vui::color_t blue{0, 0, 1, 1};
+constexpr vui::color_t white{1, 1, 1, 1};
+constexpr vui::color_t black{0, 0, 0, 1};
 
-std::array<int, 4> pixel(const ui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -97,23 +96,23 @@ int srgb_byte(float linear)
 struct scene_t
 {
   std::string name;
-  std::vector<ui::prim_t> prims;
-  std::vector<ui::run_t> runs;
+  std::vector<vui::prim_t> prims;
+  std::vector<vui::run_t> runs;
   std::vector<std::uint8_t> coverage;
   vui::extent_t coverage_extent;
   std::uint64_t coverage_generation = 1;
-  ui::rect_t coverage_dirty;
+  vui::rect_t coverage_dirty;
   std::vector<std::uint8_t> images;
   vui::extent_t images_extent;
-  ui::color_t background = white;
+  vui::color_t background = white;
   vui::extent_t logical{60, 40};
   float scale = 2;
   // The program's textures that texture runs name (G107).
-  std::vector<ui::native_texture_t> textures;
+  std::vector<vui::native_texture_t> textures;
 
-  [[nodiscard]] ui::display_list_t list() const
+  [[nodiscard]] vui::display_list_t list() const
   {
-    ui::display_list_t list;
+    vui::display_list_t list;
     list.prims = prims;
     list.runs = runs;
     list.background = background;
@@ -121,7 +120,7 @@ struct scene_t
     list.framebuffer = {int(std::lround(float(logical.width) * scale)), int(std::lround(float(logical.height) * scale))};
     list.scale = scale;
     if (!coverage.empty())
-      list.atlas = {coverage, coverage_extent, coverage_dirty.width > 0 ? coverage_dirty : ui::rect_t{0, 0, coverage_extent.width, coverage_extent.height}, coverage_generation, 1};
+      list.atlas = {coverage, coverage_extent, coverage_dirty.width > 0 ? coverage_dirty : vui::rect_t{0, 0, coverage_extent.width, coverage_extent.height}, coverage_generation, 1};
     if (!images.empty())
       list.images = {images, images_extent, {0, 0, images_extent.width, images_extent.height}, 1, 4};
     list.textures = textures;
@@ -129,9 +128,9 @@ struct scene_t
   }
 };
 
-ui::prim_t shape(float x, float y, float width, float height, ui::color_t fill)
+vui::prim_t shape(float x, float y, float width, float height, vui::color_t fill)
 {
-  ui::prim_t p;
+  vui::prim_t p;
   p.x = x;
   p.y = y;
   p.width = width;
@@ -179,8 +178,8 @@ scene_t image_scene()
   }
   for (int i = 0; i < 2; ++i)
   {
-    ui::prim_t p;
-    p.kind = ui::prim_kind_t::image;
+    vui::prim_t p;
+    p.kind = vui::prim_kind_t::image;
     p.radii[0] = 1;
     p.radii[1] = 1;
     p.radii[2] = 4;
@@ -220,16 +219,16 @@ scene_t coverage_scene()
   scene_t s;
   s.name = "coverage";
   ramp_atlas(s);
-  ui::prim_t glyph;
-  glyph.kind = ui::prim_kind_t::coverage;
+  vui::prim_t glyph;
+  glyph.kind = vui::prim_kind_t::coverage;
   glyph.x = 5;
   glyph.y = 5;
   glyph.width = 8;
   glyph.height = 8;
   glyph.fill = black;
   s.prims.push_back(glyph);
-  ui::prim_t heat;
-  heat.kind = ui::prim_kind_t::heatmap;
+  vui::prim_t heat;
+  heat.kind = vui::prim_kind_t::heatmap;
   heat.x = 20;
   heat.y = 5;
   heat.width = 16;
@@ -240,8 +239,8 @@ scene_t coverage_scene()
   heat.radii[3] = 8;
   heat.fill = {1, 1, 1, 1};
   s.prims.push_back(heat);
-  ui::prim_t block;
-  block.kind = ui::prim_kind_t::pixels;
+  vui::prim_t block;
+  block.kind = vui::prim_kind_t::pixels;
   block.x = 40;
   block.y = 5;
   block.width = 6;
@@ -256,7 +255,7 @@ scene_t coverage_scene()
     r = 2;
   s.prims.push_back(rounded);
   s.prims.push_back(glyph);
-  ui::run_t clipped{3, 1, 5, 20};
+  vui::run_t clipped{3, 1, 5, 20};
   clipped.clip[0] = 0;
   clipped.clip[1] = 0;
   clipped.clip[2] = 15.25f;
@@ -273,10 +272,10 @@ scene_t lines_scene()
 {
   scene_t s;
   s.name = "lines";
-  auto segment = [](float x0, float y0, float x1, float y1, float width, ui::color_t color)
+  auto segment = [](float x0, float y0, float x1, float y1, float width, vui::color_t color)
   {
-    ui::prim_t p;
-    p.kind = ui::prim_kind_t::segment;
+    vui::prim_t p;
+    p.kind = vui::prim_kind_t::segment;
     p.x = x0;
     p.y = y0;
     p.radii[0] = x1;
@@ -298,8 +297,8 @@ scene_t lines_scene()
   b.radii[3] = ny / n;
   s.prims.push_back(a);
   s.prims.push_back(b);
-  ui::prim_t area;
-  area.kind = ui::prim_kind_t::area;
+  vui::prim_t area;
+  area.kind = vui::prim_kind_t::area;
   area.x = 2;
   area.y = 34;
   area.radii[0] = 28;
@@ -349,7 +348,7 @@ struct difference_t
   int differing = 0;
 };
 
-difference_t compare(const ui::detail::offscreen_image_t &a, const ui::detail::offscreen_image_t &b)
+difference_t compare(const vui::detail::offscreen_image_t &a, const vui::detail::offscreen_image_t &b)
 {
   difference_t d;
   for (int y = 0; y < a.extent.height; ++y)
@@ -370,10 +369,10 @@ difference_t compare(const ui::detail::offscreen_image_t &a, const ui::detail::o
   return d;
 }
 
-std::optional<ui::detail::offscreen_image_t> render_d3d12(const ui::display_list_t &list)
+std::optional<vui::detail::offscreen_image_t> render_d3d12(const vui::display_list_t &list)
 {
   std::string why;
-  auto image = ui::detail::render_offscreen_d3d12(std::span<const ui::display_list_t>(&list, 1), why);
+  auto image = vui::detail::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
   if (!image)
     MESSAGE("no Direct3D 12 here, skipped: " << why);
   return image;
@@ -402,13 +401,13 @@ void compare_with_vulkan(const std::string &where)
   {
     const auto list = scene.list();
     std::string why;
-    auto d3d12 = ui::detail::render_offscreen_d3d12(std::span<const ui::display_list_t>(&list, 1), why);
+    auto d3d12 = vui::detail::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
     if (!d3d12)
     {
       MESSAGE("no Direct3D 12 here, skipped: " << why);
       return;
     }
-    auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
+    auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
     if (!vulkan)
     {
       MESSAGE("no Vulkan here, skipped: " << why);
@@ -540,9 +539,9 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
   second.coverage_dirty = {4, 4, 4, 4};
   second.background = {0, 0, 0, 1};
   second.prims[0].fill = white;
-  const std::vector<ui::display_list_t> lists{first.list(), second.list()};
+  const std::vector<vui::display_list_t> lists{first.list(), second.list()};
   std::string why;
-  auto image = ui::detail::render_offscreen_d3d12(lists, why);
+  auto image = vui::detail::render_offscreen_d3d12(lists, why);
   if (!image)
   {
     MESSAGE("no Direct3D 12 here, skipped: " << why);
@@ -553,7 +552,7 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
   CHECK(matches(pixel(*image, 16, 16), {0, 0, 0, 255}));
   // The first list's white background is gone under the second's black.
   CHECK(matches(pixel(*image, 2, 2), {0, 0, 0, 255}));
-  auto vulkan = ui::detail::render_offscreen_vulkan(lists, why);
+  auto vulkan = vui::detail::render_offscreen_vulkan(lists, why);
   if (vulkan)
   {
     const auto d = compare(*image, *vulkan);
@@ -565,19 +564,19 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
 #if defined(VUI_TEST_FONTS)
 TEST_CASE("d3d12: text from the glyph atlas matches Vulkan")
 {
-  auto font = ui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/perf/fonts/Roboto-Regular.ttf");
+  auto font = vui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/perf/fonts/Roboto-Regular.ttf");
   // The message is asked for even when the check holds (doctest -s), and there is no error then.
   REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
-  ui::detail::text_engine_t engine;
+  vui::detail::text_engine_t engine;
   engine.set_scale(1.5f);
-  std::vector<ui::prim_t> prims;
+  std::vector<vui::prim_t> prims;
   engine.add_text({.text = "Direct3D 12, glyphs", .size = 18, .color = {0.1f, 0.1f, 0.2f, 1}, .font = *font}, {}, 4, 6, prims);
   engine.add_text({.text = "on a tinted ground", .size = 13, .color = {1, 1, 1, 0.8f}, .font = *font}, {}, 4, 30, prims);
   REQUIRE(!prims.empty());
-  const ui::run_t run{0, std::uint32_t(prims.size()), 0.3f, 0.2f};
-  ui::display_list_t list;
+  const vui::run_t run{0, std::uint32_t(prims.size()), 0.3f, 0.2f};
+  vui::display_list_t list;
   list.prims = prims;
-  list.runs = std::span<const ui::run_t>(&run, 1);
+  list.runs = std::span<const vui::run_t>(&run, 1);
   list.background = {0.85f, 0.5f, 0.3f, 1};
   list.logical = {160, 50};
   list.framebuffer = {240, 75};
@@ -592,7 +591,7 @@ TEST_CASE("d3d12: text from the glyph atlas matches Vulkan")
     ink += image->rgba[i] < 80 ? 1 : 0;
   CHECK(ink > 50);
   std::string why;
-  auto vulkan = ui::detail::render_offscreen_vulkan(list, why);
+  auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
   if (!vulkan)
     return;
   const auto d = compare(*image, *vulkan);
@@ -623,13 +622,13 @@ namespace
 {
 struct boxes_t
 {
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 4,
-                        .children = {
-                          ui::box_t{.size = {60, 30}, .color = red, .radius = 6},
-                          ui::box_t{.size = {40, 20}, .color = blue, .border_width = 2, .border_color = green},
-                        }};
+    return vui::column_t{.gap = 4,
+                         .children = {
+                           vui::box_t{.size = {60, 30}, .color = red, .radius = 6},
+                           vui::box_t{.size = {40, 20}, .color = blue, .border_width = 2, .border_color = green},
+                         }};
   }
 };
 
@@ -657,20 +656,20 @@ TEST_CASE("d3d12: a window draws and presents through Direct3D 12, and keeps doi
         auto window = vui::window_t::create(*display, {.size = {240, 160}});
         REQUIRE(window.has_value());
         boxes_t root;
-        ui::run_config_t config;
-        config.api = ui::render_api_t::d3d12;
+        vui::run_config_t config;
+        config.api = vui::render_api_t::d3d12;
         config.on_renderer = [&seen](std::string_view what) { seen.renderer = what; };
-        config.on_stats = [&seen](const ui::frame_stats_t &stats)
+        config.on_stats = [&seen](const vui::frame_stats_t &stats)
         {
           ++seen.frames;
           seen.render_ms.push_back(std::chrono::duration<double, std::milli>(stats.render).count());
         };
-        config.on_display_list = [&seen](const ui::display_list_t &list)
+        config.on_display_list = [&seen](const vui::display_list_t &list)
         {
           if (seen.sizes.empty() || seen.sizes.back() != list.framebuffer)
             seen.sizes.push_back(list.framebuffer);
         };
-        auto running = ui::run(*window, root, std::move(config));
+        auto running = vui::run(*window, root, std::move(config));
         for (int i = 0; i < 100 && seen.frames < 3; ++i)
           (void)co_await vio::sleep(loop, 10ms);
         const int before = seen.frames;
@@ -786,7 +785,7 @@ struct gpu_t
     if (event)
       CloseHandle(event);
   }
-  [[nodiscard]] ui::d3d12_device_t lent() const
+  [[nodiscard]] vui::d3d12_device_t lent() const
   {
     return {device.get(), queue.get()};
   }
@@ -950,10 +949,10 @@ ref_t<ID3D12Resource> make_texture(gpu_t &gpu, DXGI_FORMAT format, const std::ar
 }
 
 // A texture prim, as texture_prim in ui.cpp makes it.
-ui::prim_t texture_prim(float x, float y, float width, float height, const ui::native_texture_t &texture, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+vui::prim_t texture_prim(float x, float y, float width, float height, const vui::native_texture_t &texture, vui::texture_region_t source = {}, float radius = 0, float opacity = 1)
 {
-  ui::prim_t p;
-  p.kind = ui::prim_kind_t::texture;
+  vui::prim_t p;
+  p.kind = vui::prim_kind_t::texture;
   p.x = x;
   p.y = y;
   p.width = width;
@@ -969,22 +968,22 @@ ui::prim_t texture_prim(float x, float y, float width, float height, const ui::n
 }
 
 // A run of the one prim `prim` that shows textures[`texture`].
-ui::run_t texture_run(std::uint32_t prim, std::uint32_t texture)
+vui::run_t texture_run(std::uint32_t prim, std::uint32_t texture)
 {
-  ui::run_t run{prim, 1, 0, 0};
+  vui::run_t run{prim, 1, 0, 0};
   run.texture = texture + 1;
   return run;
 }
 
 // Adds a 100x100 texture prim at (x, y) in its own run, showing `texture`.
-void add_texture(scene_t &s, float x, float y, const ui::native_texture_t &texture, ui::texture_region_t source = {}, float radius = 0, float opacity = 1)
+void add_texture(scene_t &s, float x, float y, const vui::native_texture_t &texture, vui::texture_region_t source = {}, float radius = 0, float opacity = 1)
 {
   s.textures.push_back(texture);
   s.prims.push_back(texture_prim(x, y, 100, 100, texture, source, radius, opacity));
   s.runs.push_back(texture_run(std::uint32_t(s.prims.size() - 1), std::uint32_t(s.textures.size() - 1)));
 }
 
-scene_t texture_scene(vui::extent_t logical, ui::color_t background)
+scene_t texture_scene(vui::extent_t logical, vui::color_t background)
 {
   scene_t s;
   s.name = "texture";
@@ -1012,11 +1011,11 @@ std::array<std::array<int, 2>, 4> quadrants(int x, int y)
   return {{{x + 24, y + 24}, {x + 75, y + 24}, {x + 24, y + 75}, {x + 75, y + 75}}};
 }
 
-std::optional<ui::detail::offscreen_image_t> render_lent(const scene_t &s, gpu_t &gpu)
+std::optional<vui::detail::offscreen_image_t> render_lent(const scene_t &s, gpu_t &gpu)
 {
   std::string why;
   const auto lent = gpu.lent();
-  auto image = ui::detail::render_offscreen_d3d12(s.list(), why, &lent);
+  auto image = vui::detail::render_offscreen_d3d12(s.list(), why, &lent);
   if (!image)
     FAIL_CHECK("the lent device did not draw: " << why);
   return image;
@@ -1030,11 +1029,11 @@ TEST_CASE("d3d12: a texture of the program's own is drawn texel for texel, encod
     return;
   const auto unorm = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
   const auto srgb = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
-  const auto as_unorm = ui::d3d12_texture(unorm.get());
-  const auto as_srgb = ui::d3d12_texture(srgb.get());
+  const auto as_unorm = vui::d3d12_texture(unorm.get());
+  const auto as_srgb = vui::d3d12_texture(srgb.get());
   REQUIRE(as_unorm);
   REQUIRE(as_srgb);
-  CHECK(as_unorm.api == ui::render_api_t::d3d12);
+  CHECK(as_unorm.api == vui::render_api_t::d3d12);
   CHECK(as_unorm.encoded);
   CHECK_FALSE(as_srgb.encoded);
   auto s = texture_scene({200, 100}, black);
@@ -1059,11 +1058,11 @@ TEST_CASE("d3d12: a program's texture's alpha is read as opaque, straight or pre
   if (!gpu)
     return;
   const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
-  auto as_opaque = ui::d3d12_texture(texture.get());
+  auto as_opaque = vui::d3d12_texture(texture.get());
   auto as_straight = as_opaque;
-  as_straight.alpha = ui::texture_alpha_t::straight;
+  as_straight.alpha = vui::texture_alpha_t::straight;
   auto as_premultiplied = as_opaque;
-  as_premultiplied.alpha = ui::texture_alpha_t::premultiplied;
+  as_premultiplied.alpha = vui::texture_alpha_t::premultiplied;
   // The same texture three times in one frame, each in its own table.
   auto s = texture_scene({300, 100}, white);
   add_texture(s, 0, 0, as_opaque);
@@ -1100,7 +1099,7 @@ TEST_CASE("d3d12: a part of a program's texture is shown, turned over for a nega
   if (!gpu)
     return;
   const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
-  const auto shown = ui::d3d12_texture(texture.get());
+  const auto shown = vui::d3d12_texture(texture.get());
   auto s = texture_scene({200, 100}, black);
   add_texture(s, 0, 0, shown, {0.5f, 0, 0.5f, 1});
   add_texture(s, 100, 0, shown, {0.5f, 1, 0.5f, -1});
@@ -1127,7 +1126,7 @@ TEST_CASE("d3d12: a program's texture is rounded and faded as asked")
   if (!gpu)
     return;
   const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
-  const auto shown = ui::d3d12_texture(texture.get());
+  const auto shown = vui::d3d12_texture(texture.get());
   auto s = texture_scene({200, 100}, black);
   add_texture(s, 0, 0, shown, {}, 20);
   add_texture(s, 100, 0, shown, {}, 0, 0.5f);
@@ -1153,7 +1152,7 @@ TEST_CASE("d3d12: runs before and after a program's texture are drawn under and 
   auto s = texture_scene({100, 120}, white);
   s.prims.push_back(shape(0, 90, 100, 30, green));
   s.runs.push_back({0, 1, 0, 0});
-  add_texture(s, 0, 0, ui::d3d12_texture(texture.get()));
+  add_texture(s, 0, 0, vui::d3d12_texture(texture.get()));
   s.prims.push_back(shape(60, 60, 20, 20, blue));
   s.runs.push_back({2, 1, 0, 0});
   auto image = render_lent(s, *gpu);
@@ -1172,8 +1171,8 @@ TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
     return;
   const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
   // Tagged for Direct3D 11: the handle would do, but the tag says it is not ours.
-  auto tagged = ui::d3d12_texture(texture.get());
-  tagged.api = ui::render_api_t::d3d11;
+  auto tagged = vui::d3d12_texture(texture.get());
+  tagged.api = vui::render_api_t::d3d11;
   {
     auto s = texture_scene({100, 100}, black);
     add_texture(s, 0, 0, tagged);
@@ -1182,7 +1181,7 @@ TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
       return;
     CHECK(matches(pixel(*image, 24, 24), {0, 0, 0, 255}));
   }
-  CHECK(ui::d3d12_texture(nullptr).handle == nullptr);
+  CHECK(vui::d3d12_texture(nullptr).handle == nullptr);
 
   // Another device. Direct3D 12 has one device for an adapter, so it is WARP's where the test's is
   // the hardware's; with only WARP there is no other.
@@ -1200,8 +1199,8 @@ TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
   }
   const auto foreign = make_texture(*other, DXGI_FORMAT_R8G8B8A8_UNORM);
   auto s = texture_scene({200, 100}, black);
-  add_texture(s, 0, 0, ui::d3d12_texture(foreign.get()));
-  add_texture(s, 100, 0, ui::d3d12_texture(texture.get()));
+  add_texture(s, 0, 0, vui::d3d12_texture(foreign.get()));
+  add_texture(s, 100, 0, vui::d3d12_texture(texture.get()));
   auto image = render_lent(s, *gpu);
   if (!image)
     return;
@@ -1211,8 +1210,8 @@ TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
   // Drawn on the renderer's own device, which is the hardware's: WARP's texture is not drawn, and
   // nothing fails.
   auto own = texture_scene({100, 100}, black);
-  add_texture(own, 0, 0, ui::d3d12_texture(foreign.get()));
-  auto unlent = ui::detail::render_offscreen_d3d12(own.list(), why);
+  add_texture(own, 0, 0, vui::d3d12_texture(foreign.get()));
+  auto unlent = vui::detail::render_offscreen_d3d12(own.list(), why);
   REQUIRE_MESSAGE(unlent, why);
   CHECK_FALSE(unlent->device.ends_with("(the program's device)"));
   CHECK(matches(pixel(*unlent, 24, 24), {0, 0, 0, 255}));
@@ -1232,15 +1231,15 @@ TEST_CASE("d3d12: frames show different textures, many in one frame, and let go 
     // One frame shows the first texture; the next the second, twelve times, more than the
     // renderer has tables for at first.
     auto one = texture_scene({400, 300}, black);
-    add_texture(one, 0, 0, ui::d3d12_texture(first.get()));
+    add_texture(one, 0, 0, vui::d3d12_texture(first.get()));
     auto two = texture_scene({400, 300}, black);
-    const auto shown = ui::d3d12_texture(second.get());
+    const auto shown = vui::d3d12_texture(second.get());
     for (int i = 0; i < 12; ++i)
       add_texture(two, float(i % 4) * 100, float(i / 4) * 100, shown);
-    const std::vector<ui::display_list_t> lists{one.list(), two.list()};
+    const std::vector<vui::display_list_t> lists{one.list(), two.list()};
     std::string why;
     const auto lent = gpu->lent();
-    auto image = ui::detail::render_offscreen_d3d12(lists, why, &lent);
+    auto image = vui::detail::render_offscreen_d3d12(lists, why, &lent);
     REQUIRE_MESSAGE(image, why);
     for (int i = 0; i < 12; ++i)
     {
@@ -1285,11 +1284,11 @@ void run_lent_window(gpu_t &gpu, View &root, lent_seen_t &seen)
                  {
                    auto window = vui::window_t::create(*display, {.title = "d3d12, lent", .size = {240, 160}});
                    REQUIRE(window.has_value());
-                   ui::run_config_t config;
+                   vui::run_config_t config;
                    config.d3d12_device = gpu.lent();
                    config.on_renderer = [&seen](std::string_view what) { seen.reports.emplace_back(what); };
-                   config.on_display_list = [&seen](const ui::display_list_t &list) { seen.textures = std::max(seen.textures, list.textures.size()); };
-                   config.on_stats = [&seen, &gpu](const ui::frame_stats_t &stats)
+                   config.on_display_list = [&seen](const vui::display_list_t &list) { seen.textures = std::max(seen.textures, list.textures.size()); };
+                   config.on_stats = [&seen, &gpu](const vui::frame_stats_t &stats)
                    {
                      if (stats.prims > 0)
                      {
@@ -1297,7 +1296,7 @@ void run_lent_window(gpu_t &gpu, View &root, lent_seen_t &seen)
                        seen.device_references = references(gpu.device.get());
                      }
                    };
-                   auto running = ui::run(*window, root, std::move(config));
+                   auto running = vui::run(*window, root, std::move(config));
                    co_await settle(loop, [&] { return seen.frames >= 1; });
                    for (int step = 1; step <= 3; ++step)
                    {
@@ -1314,14 +1313,14 @@ void run_lent_window(gpu_t &gpu, View &root, lent_seen_t &seen)
 
 struct texture_view_t
 {
-  ui::native_texture_t texture;
-  ui::node_t view() const
+  vui::native_texture_t texture;
+  vui::node_t view() const
   {
-    return ui::column_t{.gap = 4,
-                        .children = {
-                          ui::box_t{.size = {60, 20}, .color = red, .radius = 4},
-                          ui::texture_t{.size = {64, 64}, .texture = texture, .radius = 6},
-                        }};
+    return vui::column_t{.gap = 4,
+                         .children = {
+                           vui::box_t{.size = {60, 20}, .color = red, .radius = 4},
+                           vui::texture_t{.size = {64, 64}, .texture = texture, .radius = 6},
+                         }};
   }
 };
 } // namespace
@@ -1360,15 +1359,15 @@ TEST_CASE("d3d12: a lent device and queue that will not do are refused with a re
   if (!gpu)
     return;
   std::string why;
-  const ui::d3d12_device_t no_queue{gpu->device.get(), nullptr};
-  CHECK_FALSE(ui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &no_queue));
+  const vui::d3d12_device_t no_queue{gpu->device.get(), nullptr};
+  CHECK_FALSE(vui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &no_queue));
   CHECK(why == "d3d12_device_t has no queue");
   ref_t<ID3D12CommandQueue> copy;
   D3D12_COMMAND_QUEUE_DESC desc{};
   desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
   REQUIRE(SUCCEEDED(gpu->device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), copy.put())));
-  const ui::d3d12_device_t copy_queue{gpu->device.get(), copy.get()};
-  CHECK_FALSE(ui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &copy_queue));
+  const vui::d3d12_device_t copy_queue{gpu->device.get(), copy.get()};
+  CHECK_FALSE(vui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &copy_queue));
   CHECK(why == "the program's queue is not a direct queue");
 }
 
@@ -1382,7 +1381,7 @@ TEST_CASE("d3d12: a window shows a texture_t of the program's own on the lent de
   const auto texture = make_texture(*gpu, DXGI_FORMAT_R8G8B8A8_UNORM);
   const ULONG before = references(texture.get());
   {
-    texture_view_t root{ui::d3d12_texture(texture.get())};
+    texture_view_t root{vui::d3d12_texture(texture.get())};
     lent_seen_t seen;
     run_lent_window(*gpu, root, seen);
     REQUIRE(!seen.reports.empty());

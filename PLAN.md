@@ -80,8 +80,8 @@ milliseconds) and quits after it, which is how CI runs them.
 | `input_echo` | every input event through three typed subscriptions, cursor shapes, clipboard copy and awaited paste |
 | `windows_and_network` | two windows and a TCP server on one loop; text that arrives over TCP becomes the window titles |
 | `vulkan_clear` | an instance from `required_instance_extensions`, a surface, a swapchain rebuilt on resize, and the device UUID CUDA matches |
-| `metal_clear` | a `CAMetalLayer` from `metal::create_layer`, cleared every frame (macOS) |
-| `d3d12_clear` | a swap chain from `d3d12::create_swap_chain`, resized with the window, and the adapter LUID CUDA matches (Windows) |
+| `metal_clear` | a `CAMetalLayer` from `metal_create_layer`, cleared every frame (macOS) |
+| `d3d12_clear` | a swap chain from `d3d12_create_swap_chain`, resized with the window, and the adapter LUID CUDA matches (Windows) |
 
 ## The loop
 
@@ -170,26 +170,26 @@ A component is one struct that holds its state, a `view()` that describes it, an
 struct counter_t
 {
   int count = 0;
-  ui::input_source_t inc, dec;
+  vui::input_source_t inc, dec;
 
-  ui::node_t view() const
+  vui::node_t view() const
   {
-    return ui::row_t{.gap = 8, .children = {
-      ui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .events = dec},
-      ui::box_t{.size = {60, 60}, .color = green, .events = inc},
-      ui::box_t{.size = {20.f * count, 60}, .color = grey},
+    return vui::row_t{.gap = 8, .children = {
+      vui::box_t{.size = {60, 60}, .color = dec.held() ? dark_red : red, .events = dec},
+      vui::box_t{.size = {60, 60}, .color = green, .events = inc},
+      vui::box_t{.size = {20.f * count, 60}, .color = grey},
     }};
   }
 
-  ui::behaviour_t behave(ui::scope_t &scope)
+  vui::behaviour_t behave(vui::scope_t &scope)
   {
-    auto presses = ui::subscribe<ui::press_event_t>(inc, dec);
+    auto presses = vui::subscribe<vui::press_event_t>(inc, dec);
     while (auto press = co_await presses)
       count += press->source == &inc ? 1 : -1;
   }
 };
 
-co_await ui::run(*window, counter_t{});
+co_await vui::run(*window, counter_t{});
 ```
 
 `view()` is `const`: it describes and never mutates. `behave()` runs once, for the life of the
@@ -237,60 +237,60 @@ components. They are controlled: the parent holds the value, mounts the widget w
 applies the change the widget asks for through an event.
 
 ```cpp
-ui::mount(quality_box, {.options = {"Low", "High"}, .selected = quality})
+vui::mount(quality_box, {.options = {"Low", "High"}, .selected = quality})
 ...
-auto picks = ui::subscribe<ui::select_event_t>(quality_box.changed);
+auto picks = vui::subscribe<vui::select_event_t>(quality_box.changed);
 while (auto pick = co_await picks)
   quality = int(pick->index);
 ```
 
-Two things in the runtime exist for them. **Focus**: a `input_source_t{ui::focusable}` is focused by
-a press or by Tab, is sent every key as a source of `key_event_t`, and is pressed by Space.
-**Popups**: `ui::mount(menu).on_top(dismiss)` is placed by its parent but takes no room, is drawn
+Two things in the runtime exist for them. **Focus**: a `input_source_t{vui::focusable}` is focused
+by a press or by Tab, is sent every key as a source of `key_event_t`, and is pressed by Space.
+**Popups**: `vui::mount(menu).on_top(dismiss)` is placed by its parent but takes no room, is drawn
 and hit-tested over everything, is kept inside the window, and sends a press anywhere outside it to
 `dismiss`. `examples/ui_widgets.cpp` is a settings form using all three.
 
 `drawer_t` (G110) is a widget that holds a component of the program's: a panel over the left edge
 of the box it is put in, with the controls beside a picture in it. Its content is a mount among
-its props (`.content = ui::mount(controls, {...})`), a handle shuts and opens it with a slide, its
+its props (`.content = vui::mount(controls, {...})`), a handle shuts and opens it with a slide, its
 edge is dragged to another width, and it scrolls what is taller than it. `open` and `width` are
 the parent's, as with the rest.
 
-Panels that leave their window (G111): `ui::mount(child).dockable({.title = "Inspector"})` shows
+Panels that leave their window (G111): `vui::mount(child).dockable({.title = "Inspector"})` shows
 the child under a tab, and the tab is dragged to take the child, with everything it mounts, into
 a window of its own, or onto another panel to share its place, beside it or among its tabs. Its
 behaviours run through all of it: the slots move from the one window's runtime to the other's.
 Where the parent mounts it is its home, where it returns when its floating window is closed; a
 double click on its tab takes it out, and back to where it was last docked. A
-home that holds nothing takes no room. `ui::mount(document).dock_space()` makes a child what
+home that holds nothing takes no room. `vui::mount(document).dock_space()` makes a child what
 panels are docked around: one dropped on a side of it stands there at its own size, and the
 child has the rest. A drag over a window shows where the panel can go in squares: five over a
 panel, four over a dock space, and one for each home that holds nothing where the window shows
 no dock space. `dock_t::style` says how a
 panel's tab and strip are drawn where the theme is not wanted.
-`ui::docked`, `ui::undock` and `ui::redock` ask and move from code. The drag is the window
+`vui::docked`, `vui::undock` and `vui::redock` ask and move from code. The drag is the window
 layer's `start_local_drag`, which takes the floating window along with the pointer: by the
 display's own doing on Windows, X11 and macOS, through `xdg_toplevel_drag_v1` on Wayland.
 `examples/ui_dock.cpp` shows four panels around a document.
 
-Lazy mounts (G112): `ui::mount(child).lazy(size)` is a child whose view runs only while the place
+Lazy mounts (G112): `vui::mount(child).lazy(size)` is a child whose view runs only while the place
 its parent gave it is in view, in the frame that brings it there, and whose output is let go of
 once it is well out of view. The mount states its size, since the parent's layout cannot ask a
-child that has not run. A component with a `ui::rect_t in_view` member is told what part of it
+child that has not run. A component with a `vui::rect_t in_view` member is told what part of it
 is in view, and makes that part: a list of any length is one such child. `examples/ui_chips.cpp`
 mounts its tiles this way.
 
 File dialogs (G81): `co_await window.file_dialog(options)` asks the window system (the common item
-dialog, an NSOpenPanel sheet, the desktop portal), and `ui::file_dialog` falls back to
-`ui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
+dialog, an NSOpenPanel sheet, the desktop portal), and `vui::file_dialog` falls back to
+`vui::file_picker_t`, a dialog drawn by the toolkit, where there is none.
 
-Text came next (G50): `ui::label`, `line_edit_t` and `text_edit_t`, the last two in the
+Text came next (G50): `vui::label`, `line_edit_t` and `text_edit_t`, the last two in the
 fixed-width font so that a column is an advance and caret, selection and slicing are arithmetic.
 The line edit is controlled like the rest. The text edit holds its own lines, because a document
 copied through props costs as much as the document, and a parent changes it through methods that
 take a scope. What the runtime gained for them: `box_t::clip`, a grid mode on `text_t`, drag,
 wheel and ordered `typing_event_t` input on input sources, `input_source_t::bounds()`, and
-`ui::invalidate(scope, component)`. `examples/ui_text.cpp` shows them together.
+`vui::invalidate(scope, component)`. `examples/ui_text.cpp` shows them together.
 
 ### Cells
 
@@ -301,30 +301,30 @@ whole pixel from one anchor, so cells meet with no seam, and a paint is converte
 while it is unchanged, so a view that runs again for a blinking cursor costs the grid nothing.
 
 ```cpp
-auto paint = std::make_shared<ui::paint_t>();
+auto paint = std::make_shared<vui::paint_t>();
 const auto cell = font.cell_metrics(15, scope.scale());
-const auto bold = paint->font(font.styled(ui::font_style_t::bold), 15);
+const auto bold = paint->font(font.styled(vui::font_style_t::bold), 15);
 paint->rect(x, y, cell.width, cell.height, background);
 paint->glyph(bold, x, y + cell.baseline, U'A', foreground);
-paint->line(ui::line_style_t::curly, x, y + cell.underline, cell.width, cell.underline_thickness, red);
-// in view(): ui::canvas_t{size, paint}
+paint->line(vui::line_style_t::curly, x, y + cell.underline, cell.width, cell.underline_thickness, red);
+// in view(): vui::canvas_t{size, paint}
 ```
 
 `font_t::styled` finds a family's bold and italic files, or synthesizes them (G75); `cell_metrics`
 gives a cell of whole pixels with the font's own decoration places (G74, G76); a code point the font
 lacks comes from a short list of system fonts (G77). For its input a terminal takes
-`input_source_t{ui::raw_input}`, which keeps Tab, and `mouse_event_t`, every button pressed and
+`input_source_t{vui::raw_input}`, which keeps Tab, and `mouse_event_t`, every button pressed and
 released on the input source that took it (G78). `examples/ui_cells.cpp` draws a styled grid with
 all of it.
 
 ### Two trees
 
-- The **component tree** is retained. `ui::run` owns the root, children are members of their
-  parent, and `ui::list_t<T>` holds dynamic children at stable addresses. Identity is that stable
+- The **component tree** is retained. `vui::run` owns the root, children are members of their
+  parent, and `vui::list_t<T>` holds dynamic children at stable addresses. Identity is that stable
   ownership, so there are no reconciliation keys and no diffing. Interaction state (hovered, held,
   focused) lives in the event source, for example `input_source_t`, which a view may read.
 - The **node tree** is disposable. Each component caches its last `view()` output. A
-  `ui::mount(child)` in that output is a reference to the child component, not the child's nodes.
+  `vui::mount(child)` in that output is a reference to the child component, not the child's nodes.
 
 At a frame, only dirty components re-run `view()`. A parent that re-runs mounts the same child
 again and does not rebuild it. Layout and drawing walk the stitched result and are whole-window
@@ -332,13 +332,13 @@ to begin with.
 
 **A `view()` reads only its own component's state.** A parent that reads `left.count` is not
 rebuilt when `left` changes, and nothing reports the stale frame. Data flows down as props,
-`ui::mount(left, {.highlight = selected == 0})`: those props are part of the parent's output, and
+`vui::mount(left, {.highlight = selected == 0})`: those props are part of the parent's output, and
 the child is rebuilt when they compare unequal. Data flows up as events: the child exposes a
 source and the parent's behaviour subscribes to it.
 
 ### Invalidation
 
-`behave()` returns `ui::behaviour_t`, whose promise has an `await_transform`. Every `co_await`
+`behave()` returns `vui::behaviour_t`, whose promise has an `await_transform`. Every `co_await`
 in a behaviour, whether a UI event, `vio::sleep`, a socket read or a QUIC stream, is wrapped, and
 the wrapper marks the component dirty when the coroutine resumes. The rule is: **a behaviour that
 woke up rebuilds its view.** Being dirty only calls `request_frame()`, so ten wake-ups in one
@@ -365,7 +365,7 @@ members without locks.
 - `spawn` returns `spawned_t<T>`, which can be awaited for the result. Dropping it does not
   detach the behaviour.
 - An exception in a behaviour terminates, as it does in `task_t`. Keeping it in the promise and
-  rethrowing it out of `ui::run`, the way a throwing callback leaves `run()` (D52), is still to do.
+  rethrowing it out of `vui::run`, the way a throwing callback leaves `run()` (D52), is still to do.
 
 ### Unmount and cancellation
 
@@ -410,15 +410,15 @@ mechanism and retire `scope.bind`.
 
 ### Several events at once
 
-- **Several sources of one kind:** `ui::subscribe<press_event_t>(inc, dec)` reports which one
+- **Several sources of one kind:** `vui::subscribe<press_event_t>(inc, dec)` reports which one
   fired, as `window.subscribe<A, B>()` reports which type arrived.
 - **Independent concerns:** `scope.spawn` one straight-line loop per concern. This should be the
   common case.
-- **First of several:** `ui::merge(a, b, c)` yields a variant from whichever source has
+- **First of several:** `vui::merge(a, b, c)` yields a variant from whichever source has
   something. It is over *sources*, things that queue the way subscriptions do, never over one-shot
   operations: a one-shot operation that loses the race must either be cancelled, which can drop
   what it already read, or carried into the next iteration and armed twice. Timers and sockets
-  join through adapters (`ui::every`, `ui::lines`) that keep one operation armed and hold its
+  join through adapters (`vui::every`, `vui::lines`) that keep one operation armed and hold its
   result until it is taken.
 
 ### Input and drawing
@@ -623,7 +623,7 @@ Open:
 | 5 | Cocoa backend, NSOpenGL and Metal | macOS CI |
 | 6 | UI: components, `behaviour_t` with dirty marking, scopes with `spawn` and unmount cancellation, `box`/`row`/`column`, mount, hit testing, scissor-clear drawing | a counter and a sleep-driven clock example; unit tests for scope teardown |
 | 7 | UI: `list_t`, props, child scopes, `spawned_t<T>`; flex. **In on Windows** (G42) | a dynamic list example; unmount tests |
-| 8 | UI: `merge` and the source adapters. **In on Windows** (G43): `ui::merge`, `ui::every`, `ui::lines` | a component mixing presses, a timer and a socket |
+| 8 | UI: `merge` and the source adapters. **In on Windows** (G43): `vui::merge`, `vui::every`, `vui::lines` | a component mixing presses, a timer and a socket |
 | 9 | Renderer: display list with per-slot commands, dirty propagation and chunks, cached layout, logical-unit layout, Slang shaders, the primitive pipeline on Vulkan, damage repaint. **In on Windows**; Linux and macOS not yet run | rounded rects, borders and shadows on screen; an expose with no change repaints |
 | 10 | Text: FreeType and HarfBuzz through cmake-dep, glyph atlas, label component, icons. **In on Windows**; Linux and macOS not yet run | labels at 1x and 2x scale; a shaping test with a non-Latin script |
 | 11 | Plots: polylines with joins, mesh pipeline, markers, heatmaps, M4 decimation. **In on Windows** (G41, G44); no mesh pipeline | thick translucent zigzag lines; a million-point series panned at frame rate |

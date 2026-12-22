@@ -733,7 +733,7 @@ private:
   void follow_monitor(bool mode_changed = false);
   void turn_until_drawn();
   [[nodiscard]] bool turn_until_idle();
-  void button(button_t which, bool pressed, LPARAM lparam);
+  void button(pointer_button_t which, bool pressed, LPARAM lparam);
   void run_drag();
 
   win32_display_t &_display;
@@ -1694,7 +1694,7 @@ void win32_window_t::run_drag()
     POINT at{};
     GetCursorPos(&at);
     ScreenToClient(handle, &at);
-    _window.on_input(pointer_button_event_t{button_t::left, false, {double(at.x), double(at.y)}, current_modifiers()});
+    _window.on_input(pointer_button_event_t{pointer_button_t::left, false, {double(at.x), double(at.y)}, current_modifiers()});
   }
 }
 
@@ -1915,7 +1915,7 @@ bool win32_window_t::turn_until_idle()
   return true;
 }
 
-void win32_window_t::button(button_t which, bool pressed, LPARAM lparam)
+void win32_window_t::button(pointer_button_t which, bool pressed, LPARAM lparam)
 {
   if (pressed)
   {
@@ -2072,19 +2072,19 @@ LRESULT win32_window_t::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
     return 0;
   case WM_LBUTTONDOWN:
   case WM_LBUTTONUP:
-    button(button_t::left, message == WM_LBUTTONDOWN, lparam);
+    button(pointer_button_t::left, message == WM_LBUTTONDOWN, lparam);
     return 0;
   case WM_RBUTTONDOWN:
   case WM_RBUTTONUP:
-    button(button_t::right, message == WM_RBUTTONDOWN, lparam);
+    button(pointer_button_t::right, message == WM_RBUTTONDOWN, lparam);
     return 0;
   case WM_MBUTTONDOWN:
   case WM_MBUTTONUP:
-    button(button_t::middle, message == WM_MBUTTONDOWN, lparam);
+    button(pointer_button_t::middle, message == WM_MBUTTONDOWN, lparam);
     return 0;
   case WM_XBUTTONDOWN:
   case WM_XBUTTONUP:
-    button(GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? button_t::back : button_t::forward, message == WM_XBUTTONDOWN, lparam);
+    button(GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? pointer_button_t::back : pointer_button_t::forward, message == WM_XBUTTONDOWN, lparam);
     return TRUE;
   case WM_MOUSEWHEEL:
   case WM_MOUSEHWHEEL:
