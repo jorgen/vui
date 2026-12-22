@@ -297,14 +297,14 @@ a.run:hover { text-decoration: none; filter: brightness(1.08); }
   h1 { font-size: 1.8rem; }
   .hero h1 { font-size: 2.1rem; }
   .top-inner { padding: 0 18px; }
-  .top-links a { padding: 6px 8px; font-size: 13.5px; }
+  .top-links { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .top-links a { padding: 6px 8px; font-size: 13.5px; white-space: nowrap; }
   .gallery td img { width: 118px; }
 }
 
 @media (max-width: 560px) {
   .brand em { display: none; }
-  .top-links { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .top-links a { white-space: nowrap; padding: 6px 7px; font-size: 13px; }
+  .top-links a { padding: 6px 7px; font-size: 13px; }
   .gallery table, .gallery tbody, .gallery tr, .gallery td { display: block; }
   .gallery tr { padding: 16px 0; border-bottom: 1px solid var(--line); }
   .gallery td { border: 0; padding: 0; }

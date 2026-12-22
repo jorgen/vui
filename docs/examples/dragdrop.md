@@ -51,8 +51,8 @@ Then one call hands the data to the window system:
 const bool started = ui::start_drag(scope, std::move(data), allowed);
 ```
 
-`data` is a `vui::drag_data_t`: text, paths or both. `allowed` is what the target may do with
-it.
+`data` is a `vui::drag_data_t`: paths, text, an object of the program's own, or bytes under a
+name of its choosing. `allowed` is what the target may do with it.
 
 When the drag ends, the same pressable gets its `end`, with what the target did:
 
