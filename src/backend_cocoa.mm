@@ -1766,7 +1766,7 @@ using vui::text_event_t;
     owner->left_event = event;
     owner->left_down = true;
   }
-  [self button:button_t::left pressed:true event:event];
+  [self button:pointer_button_t::left pressed:true event:event];
 }
 
 - (void)mouseUp:(NSEvent *)event
@@ -1776,17 +1776,17 @@ using vui::text_event_t;
     owner->left_event = nil;
     owner->left_down = false;
   }
-  [self button:button_t::left pressed:false event:event];
+  [self button:pointer_button_t::left pressed:false event:event];
 }
 
 - (void)rightMouseDown:(NSEvent *)event
 {
-  [self button:button_t::right pressed:true event:event];
+  [self button:pointer_button_t::right pressed:true event:event];
 }
 
 - (void)rightMouseUp:(NSEvent *)event
 {
-  [self button:button_t::right pressed:false event:event];
+  [self button:pointer_button_t::right pressed:false event:event];
 }
 
 - (void)otherMouseDown:(NSEvent *)event
