@@ -34,7 +34,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 // One per vui::run that mounts a dockable child: it knows where every panel is, opens the windows
 // panels float in and runs a runtime in each. Made by the runtime of the window the program runs,
@@ -117,4 +117,4 @@ struct dock_panel_info_t
 [[nodiscard]] std::vector<dock_panel_info_t> dock_panels(runtime_t &runtime);
 // The manager's runtime for a scope, for a test that has only a scope.
 [[nodiscard]] std::vector<dock_panel_info_t> dock_panels(scope_t &scope);
-} // namespace vui::detail
+} // namespace vui::internal

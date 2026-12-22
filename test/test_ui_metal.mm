@@ -66,7 +66,7 @@ bool have_metal()
   return MTLCreateSystemDefaultDevice() != nil;
 }
 
-std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::internal::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * std::size_t(image.extent.width) + std::size_t(x)) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -84,10 +84,10 @@ bool matches(std::array<int, 4> a, std::array<int, 4> b, int tolerance = 2)
 
 // Where a Vulkan device is too (MoltenVK), the two images of the same lists agree pixel for pixel
 // but for rounding: the same shader, blending and formats.
-void compare_with_vulkan(std::span<const vui::display_list_t> lists, const vui::detail::offscreen_image_t &metal)
+void compare_with_vulkan(std::span<const vui::display_list_t> lists, const vui::internal::offscreen_image_t &metal)
 {
   std::string why;
-  auto vulkan = vui::detail::render_offscreen_vulkan(lists, why);
+  auto vulkan = vui::internal::render_offscreen_vulkan(lists, why);
   if (!vulkan)
   {
     MESSAGE("no Vulkan to compare with: " << why);
@@ -110,18 +110,18 @@ void compare_with_vulkan(std::span<const vui::display_list_t> lists, const vui::
 
 // The GL renderer (G106) draws the same lists with the same shader, made GLSL: its image agrees
 // with Metal's as Metal's does with Vulkan's. Its context needs a window, which is never shown.
-void compare_with_gl(std::span<const vui::display_list_t> lists, const vui::detail::offscreen_image_t &metal)
+void compare_with_gl(std::span<const vui::display_list_t> lists, const vui::internal::offscreen_image_t &metal)
 {
   vio::event_loop_t loop;
-  std::optional<vui::detail::offscreen_image_t> gl;
+  std::optional<vui::internal::offscreen_image_t> gl;
   std::string why;
-  run_gui_test(loop, [](vio::event_loop_t &loop, std::span<const vui::display_list_t> lists, std::optional<vui::detail::offscreen_image_t> &gl, std::string &why) -> vio::task_t<void> {
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::span<const vui::display_list_t> lists, std::optional<vui::internal::offscreen_image_t> &gl, std::string &why) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     REQUIRE(display.has_value());
     {
       auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
       REQUIRE(window.has_value());
-      gl = vui::detail::render_offscreen_gl(*window, lists, why);
+      gl = vui::internal::render_offscreen_gl(*window, lists, why);
     }
     loop.stop();
     co_return;
@@ -204,7 +204,7 @@ std::vector<vui::prim_t> shapes()
 // the screen recording permission. CGWindowListCreateImage is gone from the macOS 15 SDK but not
 // from the system, so it is looked up; where it is not there either, or the screen is locked, the
 // caller skips.
-std::optional<vui::detail::offscreen_image_t> capture_window(vui::window_t &window)
+std::optional<vui::internal::offscreen_image_t> capture_window(vui::window_t &window)
 {
   using capture_t = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
   static const auto capture = reinterpret_cast<capture_t>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
@@ -218,7 +218,7 @@ std::optional<vui::detail::offscreen_image_t> capture_window(vui::window_t &wind
   CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID([ns_window windowNumber]), kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
   if (!image)
     return std::nullopt;
-  vui::detail::offscreen_image_t out;
+  vui::internal::offscreen_image_t out;
   out.extent = {int(CGImageGetWidth(image)), int(CGImageGetHeight(image))};
   out.rgba.resize(std::size_t(out.extent.width) * std::size_t(out.extent.height) * 4);
   // Drawn into a bitmap of our own layout, whatever the window server's is.
@@ -251,7 +251,7 @@ TEST_CASE("metal: the UI pipeline draws rounded corners, borders and shadows")
   list.scale = 2;
 
   std::string why;
-  auto image = vui::detail::render_offscreen_metal(list, why);
+  auto image = vui::internal::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   MESSAGE("rendered on " << image->device);
   CHECK(image->extent == vui::extent_t{100, 100});
@@ -301,7 +301,7 @@ TEST_CASE("metal: a run's clip cuts what it draws to whole pixels")
   list.framebuffer = {80, 80};
   list.scale = 2;
   std::string why;
-  auto image = vui::detail::render_offscreen_metal(list, why);
+  auto image = vui::internal::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   CHECK(matches(pixel(*image, 20, 10), {0, 0, 255, 255}));
   CHECK(matches(pixel(*image, 39, 49), {0, 0, 255, 255}));
@@ -350,13 +350,13 @@ TEST_CASE("metal: coverage comes from the glyph atlas texel for texel, and a dir
   lists[1].atlas = {after, {8, 8}, {4, 0, 4, 8}, 7, 1};
 
   std::string why;
-  auto first = vui::detail::render_offscreen_metal(std::span<const vui::display_list_t>(lists).first(1), why);
+  auto first = vui::internal::render_offscreen_metal(std::span<const vui::display_list_t>(lists).first(1), why);
   REQUIRE_MESSAGE(first.has_value(), why);
   CHECK(matches(pixel(*first, 11, 12), {0, 0, 0, 255}));
   CHECK(matches(pixel(*first, 13, 17), {0, 0, 0, 255}));
   CHECK(matches(pixel(*first, 14, 12), white));
   CHECK(matches(pixel(*first, 9, 12), white));
-  auto second = vui::detail::render_offscreen_metal(lists, why);
+  auto second = vui::internal::render_offscreen_metal(lists, why);
   REQUIRE_MESSAGE(second.has_value(), why);
   CHECK(matches(pixel(*second, 11, 12), {0, 0, 0, 255}));
   CHECK(matches(pixel(*second, 16, 12), {0, 0, 0, 255}));
@@ -416,7 +416,7 @@ TEST_CASE("metal: an image is sampled from the image atlas, rounded and faded as
   list.images = {atlas, {6, 6}, {0, 0, 6, 6}, 1, 4};
 
   std::string why;
-  auto image = vui::detail::render_offscreen_metal(list, why);
+  auto image = vui::internal::render_offscreen_metal(list, why);
   REQUIRE_MESSAGE(image.has_value(), why);
   CHECK(matches(pixel(*image, 30, 30), {255, 0, 0, 255}));
   CHECK(matches(pixel(*image, 70, 30), {0, 255, 0, 255}));
@@ -548,7 +548,7 @@ void check_on_screen(vui::render_api_t api, std::string_view drawn_by)
   {
     std::vector<std::string> reports;
     int frames = 0;
-    std::optional<vui::detail::offscreen_image_t> image;
+    std::optional<vui::internal::offscreen_image_t> image;
     float scale = 1;
   };
   vio::event_loop_t loop;
@@ -668,7 +668,7 @@ TEST_CASE("metal: frames are drawn through a live resize, and the window ends at
     std::vector<std::string> reports;
     vui::extent_t before;
     vui::extent_t after;
-    std::optional<vui::detail::offscreen_image_t> image;
+    std::optional<vui::internal::offscreen_image_t> image;
     float scale = 1;
   };
   vio::event_loop_t loop;
@@ -806,7 +806,7 @@ vui::prim_t texture_prim(float x, float y, float width, float height, vui::textu
 
 // Draw `prims`, each a run of its own showing the texture of the same index, 50 by 50 at twice the
 // size on white, on the device the textures were made on.
-std::optional<vui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device, const std::vector<vui::prim_t> &prims, const std::vector<vui::native_texture_t> &textures)
+std::optional<vui::internal::offscreen_image_t> draw_textures(id<MTLDevice> device, const std::vector<vui::prim_t> &prims, const std::vector<vui::native_texture_t> &textures)
 {
   std::vector<vui::run_t> runs;
   for (std::uint32_t i = 0; i < prims.size(); ++i)
@@ -825,7 +825,7 @@ std::optional<vui::detail::offscreen_image_t> draw_textures(id<MTLDevice> device
   list.scale = 2;
   const vui::metal_device_t lent{(__bridge void *)device};
   std::string why;
-  auto image = vui::detail::render_offscreen_metal(list, why, &lent);
+  auto image = vui::internal::render_offscreen_metal(list, why, &lent);
   if (!image)
     FAIL("the program's device did not draw: " << why);
   return image;
@@ -1025,7 +1025,7 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
     int frames = 0;
     bool shape_checked = false;
     float pixels_per_unit = 1;
-    std::optional<vui::detail::offscreen_image_t> image;
+    std::optional<vui::internal::offscreen_image_t> image;
   };
   id<MTLTexture> made = texture_of(lent, MTLPixelFormatRGBA8Unorm, 2, 2, four_texels);
   const bool was_made = made != nil;
@@ -1057,7 +1057,7 @@ TEST_CASE("metal: a view shows a texture the program made on the device it lent"
         seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
         const vui::metal_device_t shared{device};
         std::string why;
-        seen.image = vui::detail::render_offscreen_metal(list, why, &shared);
+        seen.image = vui::internal::render_offscreen_metal(list, why, &shared);
       };
       config.on_stats = [&seen](const vui::frame_stats_t &) { ++seen.frames; };
       auto running = vui::run(*window, root, std::move(config));

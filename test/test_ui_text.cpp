@@ -177,11 +177,11 @@ void run_label(snapshot_t &one, snapshot_t &two)
 
 TEST_CASE("ui text: HarfBuzz shapes Devanagari and Arabic, not just Latin")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   // KA followed by the vowel sign I, which is written before the consonant it follows: shaped, the
   // sign comes first and KA second, the reverse of the code points.
   const auto devanagari = load("test/subset/data/fonts/NotoSansDevanagari-Regular.ttf");
-  const auto ka = vui::detail::text_engine_t::nominal_glyph(devanagari, U'क');
+  const auto ka = vui::internal::text_engine_t::nominal_glyph(devanagari, U'क');
   REQUIRE(ka != 0);
   const auto glyphs = engine.shape(devanagari, 32, "\xE0\xA4\x95\xE0\xA4\xBF");
   REQUIRE(glyphs.size() == 2);
@@ -192,7 +192,7 @@ TEST_CASE("ui text: HarfBuzz shapes Devanagari and Arabic, not just Latin")
   // Two BEHs join: the first takes its initial form and the second its final form, neither the
   // isolated glyph the cmap names, and in visual order the final one comes first.
   const auto amiri = load("perf/fonts/Amiri-Regular.ttf");
-  const auto beh = vui::detail::text_engine_t::nominal_glyph(amiri, U'ب');
+  const auto beh = vui::internal::text_engine_t::nominal_glyph(amiri, U'ب');
   REQUIRE(beh != 0);
   const auto joined = engine.shape(amiri, 32, "\xD8\xA8\xD8\xA8");
   REQUIRE(joined.size() == 2);
@@ -360,7 +360,7 @@ TEST_CASE("ui text: a tight label is centred on its box by its ink, not by its l
 
 TEST_CASE("ui text: a full atlas is emptied and says so once")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   std::vector<vui::prim_t> prims;
   bool reset = false;
@@ -380,7 +380,7 @@ TEST_CASE("ui text: a full atlas is emptied and says so once")
 
 TEST_CASE("ui text: on a grid every code point is one advance, whatever the font says")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   const auto metrics = font.metrics(20);
   CHECK(metrics.advance > 5);
@@ -407,7 +407,7 @@ TEST_CASE("vulkan: text and an icon reach the screen")
   snapshot_t two;
   run_label(one, two);
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(two.list({1, 1, 1, 1}), why);
+  auto image = vui::internal::render_offscreen_vulkan(two.list({1, 1, 1, 1}), why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -516,7 +516,7 @@ TEST_CASE("vulkan: a glyph added later reaches the screen through the atlas's di
   for (const auto &frame : frames)
     lists.push_back(frame.list({1, 1, 1, 1}));
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(lists, why);
+  auto image = vui::internal::render_offscreen_vulkan(lists, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);

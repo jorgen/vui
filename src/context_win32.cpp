@@ -34,7 +34,7 @@ Copyright (c) 2026 Jørgen Lind
 
 namespace vui
 {
-namespace detail
+namespace internal
 {
 namespace
 {
@@ -136,7 +136,7 @@ wgl_t *wgl()
   return status == 0 ? &instance : nullptr;
 }
 
-class wgl_context_t final : public gl_impl_t
+class wgl_context_t final : public detail::gl_impl_t
 {
 public:
   ~wgl_context_t() override
@@ -144,7 +144,7 @@ public:
     release();
   }
 
-  int create(window_impl_t &window, const gl_config_t &config)
+  int create(detail::window_impl_t &window, const gl_config_t &config)
   {
     _wgl = wgl();
     if (!_wgl)
@@ -319,14 +319,14 @@ HRESULT create_factory(REFIID id, void **factory)
 }
 } // namespace
 
-std::expected<std::unique_ptr<gl_impl_t>, int> make_wgl_context(window_impl_t &window, const gl_config_t &config)
+std::expected<std::unique_ptr<detail::gl_impl_t>, int> make_wgl_context(detail::window_impl_t &window, const gl_config_t &config)
 {
   auto context = std::make_unique<wgl_context_t>();
   if (int result = context->create(window, config); result < 0)
     return std::unexpected(result);
   return context;
 }
-} // namespace detail
+} // namespace internal
 
 std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, void *command_queue, const d3d12_swap_chain_config_t &config)
 {
@@ -334,18 +334,18 @@ std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, vo
     return std::unexpected(vio::make_error(vio::errc::canceled));
   if (!command_queue || config.buffer_count < 2)
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
-  detail::com_t<IDXGIFactory2> factory;
-  if (FAILED(detail::create_factory(__uuidof(IDXGIFactory2), reinterpret_cast<void **>(factory.put()))))
+  internal::com_t<IDXGIFactory2> factory;
+  if (FAILED(internal::create_factory(__uuidof(IDXGIFactory2), reinterpret_cast<void **>(factory.put()))))
     return std::unexpected(vio::make_error(vio::errc::not_supported));
   UINT flags = 0;
   if (config.allow_tearing)
   {
-    detail::com_t<IDXGIFactory5> factory5;
+    internal::com_t<IDXGIFactory5> factory5;
     BOOL allowed = FALSE;
     if (SUCCEEDED(factory->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void **>(factory5.put()))) && SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowed, sizeof(allowed))) && allowed)
       flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
   }
-  const HWND hwnd = detail::win32_handle(*window.impl());
+  const HWND hwnd = internal::win32_handle(*window.impl());
   const auto framebuffer = window.framebuffer_size();
   DXGI_SWAP_CHAIN_DESC1 description{};
   description.Width = static_cast<UINT>(std::max(1, framebuffer.width));
@@ -358,7 +358,7 @@ std::expected<void *, vio::error_t> d3d12_create_swap_chain(window_t &window, vo
   description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   description.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
   description.Flags = flags;
-  detail::com_t<IDXGISwapChain1> chain;
+  internal::com_t<IDXGISwapChain1> chain;
   if (FAILED(factory->CreateSwapChainForHwnd(static_cast<IUnknown *>(command_queue), hwnd, &description, nullptr, nullptr, chain.put())))
     return std::unexpected(vio::make_error(vio::errc::not_supported));
   factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
@@ -384,15 +384,15 @@ std::expected<std::array<std::uint8_t, 8>, vio::error_t> adapter_luid(window_t &
 {
   if (!window)
     return std::unexpected(vio::make_error(vio::errc::canceled));
-  detail::com_t<IDXGIFactory1> factory;
-  if (FAILED(detail::create_factory(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.put()))))
+  internal::com_t<IDXGIFactory1> factory;
+  if (FAILED(internal::create_factory(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.put()))))
     return std::unexpected(vio::make_error(vio::errc::not_supported));
-  const HMONITOR monitor = MonitorFromWindow(detail::win32_handle(*window.impl()), MONITOR_DEFAULTTONEAREST);
+  const HMONITOR monitor = MonitorFromWindow(internal::win32_handle(*window.impl()), MONITOR_DEFAULTTONEAREST);
   std::optional<LUID> found;
   std::optional<LUID> first;
   for (UINT index = 0; !found; ++index)
   {
-    detail::com_t<IDXGIAdapter1> adapter;
+    internal::com_t<IDXGIAdapter1> adapter;
     if (factory->EnumAdapters1(index, adapter.put()) == DXGI_ERROR_NOT_FOUND)
       break;
     DXGI_ADAPTER_DESC1 description{};
@@ -401,7 +401,7 @@ std::expected<std::array<std::uint8_t, 8>, vio::error_t> adapter_luid(window_t &
       first = description.AdapterLuid;
     for (UINT output_index = 0;; ++output_index)
     {
-      detail::com_t<IDXGIOutput> output;
+      internal::com_t<IDXGIOutput> output;
       if (adapter->EnumOutputs(output_index, output.put()) == DXGI_ERROR_NOT_FOUND)
         break;
       DXGI_OUTPUT_DESC output_description{};

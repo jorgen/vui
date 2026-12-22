@@ -36,7 +36,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 class renderer_t
 {
@@ -150,4 +150,4 @@ inline std::optional<offscreen_image_t> render_offscreen_metal(const display_lis
   return render_offscreen_metal(std::span<const display_list_t>(&list, 1), why, shared);
 }
 #endif
-} // namespace vui::detail
+} // namespace vui::internal

@@ -46,7 +46,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/ui/ui.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 class prim_store_t
 {
@@ -126,4 +126,4 @@ private:
   // What this plan holds only for itself: the list's own prims, and chunks with no id.
   std::vector<held_t> _passing;
 };
-} // namespace vui::detail
+} // namespace vui::internal

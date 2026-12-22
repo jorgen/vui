@@ -54,7 +54,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_glsl.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -920,7 +920,7 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &window, std::span
   }
   return out;
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {

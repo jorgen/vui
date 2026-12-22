@@ -23,38 +23,16 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstring>
 #include <string_view>
 
-#include "vui/backends.h"
+#include "backends.h"
 #include "vui/context.h"
 
 namespace vui
 {
-namespace detail
+namespace internal
 {
-std::expected<std::unique_ptr<gl_impl_t>, int> make_egl_context(window_impl_t &window, const gl_config_t &config);
-std::expected<std::unique_ptr<gl_impl_t>, int> make_wgl_context(window_impl_t &window, const gl_config_t &config);
-std::expected<std::unique_ptr<gl_impl_t>, int> make_cgl_context(window_impl_t &window, const gl_config_t &config);
-
-std::expected<std::unique_ptr<gl_impl_t>, int> make_gl_context(window_impl_t &window, const gl_config_t &config)
-{
-  switch (window.display.backend->platform())
-  {
-#if defined(VUI_HAVE_X11) || defined(VUI_HAVE_WAYLAND)
-  case platform_t::x11:
-  case platform_t::wayland:
-    return make_egl_context(window, config);
-#endif
-#if defined(_WIN32)
-  case platform_t::win32:
-    return make_wgl_context(window, config);
-#endif
-#if defined(__APPLE__)
-  case platform_t::cocoa:
-    return make_cgl_context(window, config);
-#endif
-  default:
-    return std::unexpected(vio::errc::not_supported);
-  }
-}
+std::expected<std::unique_ptr<detail::gl_impl_t>, int> make_egl_context(detail::window_impl_t &window, const gl_config_t &config);
+std::expected<std::unique_ptr<detail::gl_impl_t>, int> make_wgl_context(detail::window_impl_t &window, const gl_config_t &config);
+std::expected<std::unique_ptr<detail::gl_impl_t>, int> make_cgl_context(detail::window_impl_t &window, const gl_config_t &config);
 
 namespace
 {
@@ -125,6 +103,32 @@ Function vk_proc(vulkan_get_instance_proc_addr_t get, void *instance, const char
   return reinterpret_cast<Function>(get(instance, name));
 }
 } // namespace
+} // namespace internal
+
+// What vui/context.h declares for gl_context_t::create.
+namespace detail
+{
+std::expected<std::unique_ptr<gl_impl_t>, int> make_gl_context(window_impl_t &window, const gl_config_t &config)
+{
+  switch (window.display.backend->platform())
+  {
+#if defined(VUI_HAVE_X11) || defined(VUI_HAVE_WAYLAND)
+  case platform_t::x11:
+  case platform_t::wayland:
+    return internal::make_egl_context(window, config);
+#endif
+#if defined(_WIN32)
+  case platform_t::win32:
+    return internal::make_wgl_context(window, config);
+#endif
+#if defined(__APPLE__)
+  case platform_t::cocoa:
+    return internal::make_cgl_context(window, config);
+#endif
+  default:
+    return std::unexpected(vio::errc::not_supported);
+  }
+}
 } // namespace detail
 
 std::expected<gl_context_t, vio::error_t> gl_context_t::create(window_t &window, const gl_config_t &config)
@@ -189,7 +193,7 @@ std::vector<std::intptr_t> gl_context_t::opencl_properties(void *platform) const
     return properties;
   if (platform)
   {
-    properties.push_back(detail::cl_context_platform);
+    properties.push_back(internal::cl_context_platform);
     properties.push_back(reinterpret_cast<std::intptr_t>(platform));
   }
   auto shared = _impl->opencl_properties();
@@ -216,22 +220,22 @@ std::expected<std::array<std::uint8_t, 16>, vio::error_t> gl_context_t::device_u
   if (get_integer && get_string_i)
   {
     int count = 0;
-    get_integer(detail::gl_num_extensions, &count);
+    get_integer(internal::gl_num_extensions, &count);
     for (int i = 0; i < count && !supported; ++i)
     {
-      const auto *name = get_string_i(detail::gl_extensions, static_cast<unsigned>(i));
+      const auto *name = get_string_i(internal::gl_extensions, static_cast<unsigned>(i));
       supported = name && std::string_view(reinterpret_cast<const char *>(name)) == "GL_EXT_memory_object";
     }
   }
   else if (get_string)
   {
-    const auto *all = get_string(detail::gl_extensions);
+    const auto *all = get_string(internal::gl_extensions);
     supported = all && std::string_view(reinterpret_cast<const char *>(all)).find("GL_EXT_memory_object") != std::string_view::npos;
   }
   if (!supported || !get_bytes)
     return std::unexpected(vio::make_error(vio::errc::not_supported));
   std::array<std::uint8_t, 16> uuid{};
-  get_bytes(detail::gl_device_uuid_ext, 0, uuid.data());
+  get_bytes(internal::gl_device_uuid_ext, 0, uuid.data());
   return uuid;
 }
 
@@ -268,15 +272,15 @@ std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &windo
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
   const auto native = window.native();
   std::uint64_t surface = 0;
-  detail::vk_result_t result = -7;
+  internal::vk_result_t result = -7;
   switch (native.platform)
   {
   case platform_t::x11:
   {
-    auto create = detail::vk_proc<detail::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateXlibSurfaceKHR");
+    auto create = internal::vk_proc<internal::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateXlibSurfaceKHR");
     if (!create)
       return std::unexpected(vio::make_error(vio::errc::not_supported));
-    detail::vk_xlib_surface_info_t info;
+    internal::vk_xlib_surface_info_t info;
     info.display = native.display;
     info.window = static_cast<unsigned long>(native.id);
     result = create(instance, &info, allocator, &surface);
@@ -284,10 +288,10 @@ std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &windo
   }
   case platform_t::wayland:
   {
-    auto create = detail::vk_proc<detail::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateWaylandSurfaceKHR");
+    auto create = internal::vk_proc<internal::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateWaylandSurfaceKHR");
     if (!create)
       return std::unexpected(vio::make_error(vio::errc::not_supported));
-    detail::vk_wayland_surface_info_t info;
+    internal::vk_wayland_surface_info_t info;
     info.display = native.display;
     info.surface = native.handle;
     result = create(instance, &info, allocator, &surface);
@@ -295,10 +299,10 @@ std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &windo
   }
   case platform_t::win32:
   {
-    auto create = detail::vk_proc<detail::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateWin32SurfaceKHR");
+    auto create = internal::vk_proc<internal::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateWin32SurfaceKHR");
     if (!create)
       return std::unexpected(vio::make_error(vio::errc::not_supported));
-    detail::vk_win32_surface_info_t info;
+    internal::vk_win32_surface_info_t info;
     info.instance = native.display;
     info.window = native.handle;
     result = create(instance, &info, allocator, &surface);
@@ -306,13 +310,13 @@ std::expected<std::uint64_t, vio::error_t> vulkan_create_surface(window_t &windo
   }
   case platform_t::cocoa:
   {
-    auto create = detail::vk_proc<detail::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateMetalSurfaceEXT");
+    auto create = internal::vk_proc<internal::vk_create_surface_t>(get_instance_proc_addr, instance, "vkCreateMetalSurfaceEXT");
     if (!create)
       return std::unexpected(vio::make_error(vio::errc::not_supported));
     auto layer = metal_create_layer(window);
     if (!layer)
       return std::unexpected(layer.error());
-    detail::vk_metal_surface_info_t info;
+    internal::vk_metal_surface_info_t info;
     info.layer = *layer;
     result = create(instance, &info, allocator, &surface);
     break;
@@ -330,13 +334,13 @@ std::expected<std::array<std::uint8_t, 16>, vio::error_t> vulkan_device_uuid(voi
   if (!instance || !physical_device || !get_instance_proc_addr)
     return std::unexpected(vio::make_error(vio::errc::invalid_argument));
   using get_properties2_t = void (*)(void *, void *);
-  auto get = detail::vk_proc<get_properties2_t>(get_instance_proc_addr, instance, "vkGetPhysicalDeviceProperties2");
+  auto get = internal::vk_proc<get_properties2_t>(get_instance_proc_addr, instance, "vkGetPhysicalDeviceProperties2");
   if (!get)
-    get = detail::vk_proc<get_properties2_t>(get_instance_proc_addr, instance, "vkGetPhysicalDeviceProperties2KHR");
+    get = internal::vk_proc<get_properties2_t>(get_instance_proc_addr, instance, "vkGetPhysicalDeviceProperties2KHR");
   if (!get)
     return std::unexpected(vio::make_error(vio::errc::not_supported));
-  detail::vk_id_properties_t ids;
-  detail::vk_properties2_t properties;
+  internal::vk_id_properties_t ids;
+  internal::vk_properties2_t properties;
   properties.next = &ids;
   get(physical_device, &properties);
   std::array<std::uint8_t, 16> uuid{};

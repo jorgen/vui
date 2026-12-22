@@ -88,6 +88,17 @@ python -m http.server -d build/docs
   exposes what vui needs: `fd_watch.h` for the display connection, `host_loop.h`, `loop_hooks.h`
   and `handle_wait.h`. If vui needs more, add it to vio properly rather than reaching in.
 - vui code lives in `namespace vui`, so vio names are always written `vio::`.
+- Three namespaces and no more (G123, G124). **`vui`** is everything a program names, the
+  toolkit included; do not add a public namespace inside it. **`vui::detail`** is what a public
+  header (`src/vui/`) has to define or declare that a program should not name: the bodies of
+  templates, the classes behind `window_t` and `display_t`, the functions the templates call
+  into the library by. **`vui::internal`** is everything the sources under `src/` declare for
+  themselves: backends, renderers, text, docking, D-Bus, the portal, the shaders. A public header
+  names an internal type only to point at it (`internal::runtime_t`, `slot_t`, `font_data_t`,
+  declared and never defined there). A source that uses many `detail` names says
+  `using namespace detail;` once at the top of its `internal` block; a private header writes
+  `detail::` out. What a public header declares in `detail` and a source defines is defined in a
+  `namespace detail` block of that source.
 - Text widgets (G50) are fixed-width: `text_t::advance` puts text on a grid, so caret and selection
   are column arithmetic. A text input reads `typing_event_t`, never a merge of keys and text,
   which reorders them. A box that moves runs its view again only once something has called
@@ -221,7 +232,7 @@ python -m http.server -d build/docs
   `queue()` too, or the view never runs. A slot counts the mounts that name it (`refs`), knows
   the slot that mounts it (`parent`) and the slots of its own mounts (`children`); only
   `take()` and `release()` change those, and a slot left with no mount is unmounted by
-  `leave()` at the end of the build. A view runs once in a build. `detail::set_walk_check`
+  `leave()` at the end of the build. A view runs once in a build. `internal::set_walk_check`
   makes every frame check all of it against itself, and `test/test_main.cpp` sets it for the
   whole suite: a test that fails with "the toolkit's record of what is mounted" has found that
   bookkeeping wrong. `frame_stats_t::visited` is how many components a build looked at.
@@ -262,12 +273,12 @@ python -m http.server -d build/docs
   `all()` is the list of every box and is made only when called: use `at()` for what is at a
   point and `owner_of()` for the slot that shows an input source. Every frame calls it while any
   input source in the process names drag formats (`take_formats`, counted in
-  `detail::formats_named`, G119), so a test that measures what a frame goes through must not
+  `internal::formats_named`, G119), so a test that measures what a frame goes through must not
   leave one alive, nor keep anything else of the process's that changes what a frame does:
   the suite runs in the order of its files' names, which is another order on each system, and
   has to pass in any (`./build/vui_tests -ob=name`). It is also the only walk that
   comes to a slot with nothing to press in it, so it is what `runtime_placed` asks
-  (`slot_t::corner_in`): nothing else says where such a slot is. `detail::set_walk_check` checks
+  (`slot_t::corner_in`): nothing else says where such a slot is. `internal::set_walk_check` checks
   each of these against the long way round in every frame of every test (`check_kept`,
   `check_refreshed`, `check_under`, `check_bounds`), under the same "record of what is
   mounted" report. Those say a shortcut was right, not that it was taken: for that a test

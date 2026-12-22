@@ -33,9 +33,9 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/detail/core.h"
 
-namespace vui::detail
+namespace vui::internal
 {
-HWND win32_handle(window_impl_t &window);
+HWND win32_handle(detail::window_impl_t &window);
 
 inline FARPROC win32_user32(const char *name)
 {
@@ -77,4 +77,4 @@ inline void win32_adjust_rect(RECT &rect, DWORD style, DWORD ex_style, UINT dpi)
   else
     AdjustWindowRectEx(&rect, style, FALSE, ex_style);
 }
-} // namespace vui::detail
+} // namespace vui::internal

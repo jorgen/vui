@@ -26,7 +26,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/errc.h>
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -160,7 +160,7 @@ std::string portal_t::request_path(const std::string &token) const
   return std::string(portal_path) + "/request/" + sender + "/" + token;
 }
 
-void portal_t::open_file_dialog(std::shared_ptr<file_dialog_request_t> request, std::string parent)
+void portal_t::open_file_dialog(std::shared_ptr<detail::file_dialog_request_t> request, std::string parent)
 {
   auto pending = std::make_shared<pending_t>(pending_t{std::move(request), std::move(parent), {}});
   if (_bus && _bus->connected())
@@ -335,7 +335,7 @@ void portal_t::on_message(const dbus::message_t &message)
   finish(pending, code == 0 ? paths_from_uris(uris) : std::vector<std::string>{});
 }
 
-void portal_t::finish(const std::shared_ptr<pending_t> &pending, file_dialog_result_t result)
+void portal_t::finish(const std::shared_ptr<pending_t> &pending, detail::file_dialog_result_t result)
 {
   if (auto it = _shown.find(pending->path); it != _shown.end() && it->second == pending)
   {
@@ -355,4 +355,4 @@ void portal_t::fail_all(int error)
   for (auto &[path, pending] : shown)
     pending->request->finish(std::unexpected(error));
 }
-} // namespace vui::detail
+} // namespace vui::internal

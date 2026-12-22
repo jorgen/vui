@@ -64,7 +64,7 @@ constexpr vui::color_t black{0, 0, 0, 1};
 constexpr vui::color_t white{1, 1, 1, 1};
 using rgba_t = std::array<int, 4>;
 
-rgba_t pixel(const vui::detail::offscreen_image_t &image, int x, int y)
+rgba_t pixel(const vui::internal::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -207,7 +207,7 @@ scene_t image()
 }
 
 // Text and an icon at 1.5x, black and blue on white: the glyph atlas, read texel for texel.
-scene_t text(vui::detail::text_engine_t &engine)
+scene_t text(vui::internal::text_engine_t &engine)
 {
   scene_t s;
   s.name = "text";
@@ -310,7 +310,7 @@ scene_t scaled_and_clipped()
   return s;
 }
 
-std::vector<scene_t> scenes(vui::detail::text_engine_t &engine)
+std::vector<scene_t> scenes(vui::internal::text_engine_t &engine)
 {
   std::vector<scene_t> out;
   out.push_back(shapes());
@@ -322,10 +322,10 @@ std::vector<scene_t> scenes(vui::detail::text_engine_t &engine)
 }
 
 // The D3D11 image of `scene`, or nothing with the reason printed.
-std::optional<vui::detail::offscreen_image_t> draw(const scene_t &scene)
+std::optional<vui::internal::offscreen_image_t> draw(const scene_t &scene)
 {
   std::string why;
-  auto image = vui::detail::render_offscreen_d3d11(scene.list(), why);
+  auto image = vui::internal::render_offscreen_d3d11(scene.list(), why);
   if (!image)
     MESSAGE("no Direct3D 11 device here, skipped: " << why);
   return image;
@@ -340,7 +340,7 @@ struct difference_t
   std::size_t differing = 0;
 };
 
-difference_t compare(const vui::detail::offscreen_image_t &a, const vui::detail::offscreen_image_t &b)
+difference_t compare(const vui::internal::offscreen_image_t &a, const vui::internal::offscreen_image_t &b)
 {
   difference_t out;
   for (int y = 0; y < a.extent.height; ++y)
@@ -426,7 +426,7 @@ TEST_CASE("d3d11: an image is sampled from the image atlas, rounded and faded as
 
 TEST_CASE("d3d11: text and an icon reach the screen")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   auto image = draw(text(engine));
   if (!image)
     return;
@@ -533,7 +533,7 @@ TEST_CASE("d3d11: a second list draws over the first, with only its atlas change
   second.runs = {{0, 2, 2, 2}};
   const std::vector<vui::display_list_t> lists{first.list(), second.list()};
   std::string why;
-  auto image = vui::detail::render_offscreen_d3d11(lists, why);
+  auto image = vui::internal::render_offscreen_d3d11(lists, why);
   if (!image)
   {
     MESSAGE("no Direct3D 11 device here, skipped: " << why);
@@ -551,19 +551,19 @@ namespace
 // Every scene through both renderers, each image required to match the other's.
 void compare_with_vulkan(const char *what)
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto all = scenes(engine);
   int worst = 0;
   for (const auto &scene : all)
   {
     std::string why;
-    auto d3d = vui::detail::render_offscreen_d3d11(scene.list(), why);
+    auto d3d = vui::internal::render_offscreen_d3d11(scene.list(), why);
     if (!d3d)
     {
       MESSAGE("no Direct3D 11 device here, skipped: " << why);
       return;
     }
-    auto vk = vui::detail::render_offscreen_vulkan(scene.list(), why);
+    auto vk = vui::internal::render_offscreen_vulkan(scene.list(), why);
     if (!vk)
     {
       MESSAGE("no Vulkan to compare with, skipped: " << why);
@@ -990,11 +990,11 @@ scene_t showing(const vui::native_texture_t &texture, vui::prim_t prim)
   return s;
 }
 
-std::optional<vui::detail::offscreen_image_t> draw_on(const program_device_t &program, const scene_t &scene)
+std::optional<vui::internal::offscreen_image_t> draw_on(const program_device_t &program, const scene_t &scene)
 {
   std::string why;
   const auto lent = program.lent();
-  auto image = vui::detail::render_offscreen_d3d11(scene.list(), why, &lent);
+  auto image = vui::internal::render_offscreen_d3d11(scene.list(), why, &lent);
   if (!image)
     FAIL("the program's device did not draw: " << why);
   return image;
@@ -1278,7 +1278,7 @@ TEST_CASE("d3d11: a texture that is not this device's to read draws nothing")
   CHECK(blank(dangling));
   // And on a device of the renderer's own, where no texture of a program's can be.
   std::string why;
-  auto own = vui::detail::render_offscreen_d3d11(showing(vui::d3d11_texture(view), texture_prim(5, 5, 40, 40)).list(), why);
+  auto own = vui::internal::render_offscreen_d3d11(showing(vui::d3d11_texture(view), texture_prim(5, 5, 40, 40)).list(), why);
   if (own)
     CHECK(matches(pixel(*own, 20, 20), white_pixel));
   view->Release();
@@ -1399,8 +1399,8 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
     std::vector<void *> named;
     int frames = 0;
     bool shape_checked = false;
-    std::optional<vui::detail::offscreen_image_t> with_first;
-    std::optional<vui::detail::offscreen_image_t> with_second;
+    std::optional<vui::internal::offscreen_image_t> with_first;
+    std::optional<vui::internal::offscreen_image_t> with_second;
     float pixels_per_unit = 1;
     ULONG first_references_later = 0;
   } seen;
@@ -1442,7 +1442,7 @@ TEST_CASE("d3d11: a view shows a texture the program made on the device it lent"
                      {
                        std::string why;
                        const auto lent = program.lent();
-                       image = vui::detail::render_offscreen_d3d11(list, why, &lent);
+                       image = vui::internal::render_offscreen_d3d11(list, why, &lent);
                      }
                      (void)second;
                    };
@@ -1585,7 +1585,7 @@ TEST_CASE("d3d11: a program that draws from another thread takes turns with the 
                      // thread broke into is missing its boxes or its texture.
                      std::string why;
                      const auto lent = program.lent();
-                     const auto image = vui::detail::render_offscreen_d3d11(list, why, &lent);
+                     const auto image = vui::internal::render_offscreen_d3d11(list, why, &lent);
                      if (!image)
                        return;
                      const float pixels = float(list.framebuffer.width) / float(list.logical.width);

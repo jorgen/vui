@@ -43,9 +43,9 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/host_loop.h>
 #include <vio/operation/fd_watch.h>
 
+#include "backends.h"
 #include "drag_linux.h"
 #include "portal_linux.h"
-#include "vui/backends.h"
 #include "vui/vui.h"
 
 #include <X11/XKBlib.h>
@@ -56,8 +56,10 @@ Copyright (c) 2026 Jørgen Lind
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
 
-namespace vui::detail
+namespace vui::internal
 {
+using namespace detail;
+
 namespace
 {
 int ignore_x_error(Display *, XErrorEvent *)
@@ -2279,4 +2281,4 @@ std::expected<std::unique_ptr<display_backend_t>, int> make_x11_backend(display_
     return std::unexpected(result);
   return made;
 }
-} // namespace vui::detail
+} // namespace vui::internal

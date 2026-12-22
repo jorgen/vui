@@ -40,7 +40,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <thread>
 #include <vector>
 
-#include "vui/backends.h"
+#include "backends.h"
 #include "vui/vui.h"
 #include "vio/host_loop.h"
 #include "win32_common.h"
@@ -54,8 +54,10 @@ Copyright (c) 2026 Jørgen Lind
 #include <shlobj.h>
 #include <shobjidl.h>
 
-namespace vui::detail
+namespace vui::internal
 {
+using namespace detail;
+
 namespace
 {
 constexpr UINT wake_message = WM_APP + 1;
@@ -2266,4 +2268,4 @@ std::expected<std::unique_ptr<display_backend_t>, int> make_win32_backend(displa
     return std::unexpected(result);
   return made;
 }
-} // namespace vui::detail
+} // namespace vui::internal

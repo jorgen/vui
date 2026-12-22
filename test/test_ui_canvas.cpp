@@ -94,7 +94,7 @@ std::vector<vui::prim_t> of(const std::vector<vui::prim_t> &prims, vui::prim_kin
 }
 
 // Coverage summed under a glyph's atlas rectangle.
-long ink(const vui::detail::text_engine_t &engine, const vui::prim_t &prim)
+long ink(const vui::internal::text_engine_t &engine, const vui::prim_t &prim)
 {
   const auto atlas = engine.atlas();
   long sum = 0;
@@ -130,7 +130,7 @@ struct font_folder_t
 
 TEST_CASE("ui canvas: rectangles are whole pixels from one anchor, so neighbours meet exactly")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   engine.set_scale(1.5f);
   auto paint = std::make_shared<vui::paint_t>();
   // Cells 7.3 units wide: 10.95 pixels, so their edges fall at fractions a shape would blend.
@@ -161,7 +161,7 @@ TEST_CASE("ui canvas: rectangles are whole pixels from one anchor, so neighbours
 
 TEST_CASE("ui canvas: a glyph is the font's own for its code point, on a whole-pixel baseline")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 20);
@@ -188,7 +188,7 @@ TEST_CASE("ui canvas: a glyph is the font's own for its code point, on a whole-p
 
 TEST_CASE("ui canvas: the same paint again is a copy of what it became, wherever it is placed")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 14);
@@ -219,7 +219,7 @@ TEST_CASE("ui canvas: the same paint again is a copy of what it became, wherever
 
 TEST_CASE("ui canvas: a new scale converts the paint again")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   auto paint = std::make_shared<vui::paint_t>();
   paint->rect(0, 0, 10, 10, {0, 0, 1, 1});
   std::vector<vui::prim_t> one;
@@ -235,7 +235,7 @@ TEST_CASE("ui canvas: a new scale converts the paint again")
 
 TEST_CASE("ui canvas: decorations: solid, double, dotted, dashed and curly, continuous across cells")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto line = [&](vui::line_style_t style, float x, float width)
   {
     auto paint = std::make_shared<vui::paint_t>();
@@ -313,7 +313,7 @@ TEST_CASE("ui canvas: cell metrics are whole pixels at the scale asked for")
 
 TEST_CASE("ui canvas: a grid of 12,000 cells becomes one prim each for its colour and its glyph")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   auto paint = std::make_shared<vui::paint_t>();
   const auto face = paint->font(font, 14);
@@ -393,7 +393,7 @@ TEST_CASE("ui faces: Windows' short names, and a file named bold that is not ref
 
 TEST_CASE("ui faces: synthetic bold inks more and synthetic italic leans, in text and on a canvas")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto regular = roboto();
   const auto bold = regular.styled(vui::font_style_t::bold);
   const auto italic = regular.styled(vui::font_style_t::italic);
@@ -420,7 +420,7 @@ TEST_CASE("ui faces: synthetic bold inks more and synthetic italic leans, in tex
 
 TEST_CASE("ui fallback: a code point the font lacks comes from a system font, in the same style")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   // Roboto has no CJK, no box drawing and no snowman.
   const auto font = roboto();
   REQUIRE_FALSE(font.has_glyph(U'☃'));
@@ -455,7 +455,7 @@ TEST_CASE("ui fallback: a code point the font lacks comes from a system font, in
 
 TEST_CASE("ui fallback: an emoji comes from a colour font in colour, through the image atlas")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   const auto face = engine.resolve(font, U'😀');
   if (*face.font == font || !face.font->has_glyph(U'😀'))
@@ -581,7 +581,7 @@ TEST_CASE("vulkan: cells at 1.5x on a fractional origin cover every pixel once, 
   auto paint = std::make_shared<vui::paint_t>();
   for (int column = 0; column < 30; ++column)
     paint->rect(float(column) * 7.3f, 0, 7.3f, 10, column % 2 ? vui::color_t{1, 0, 0, 1} : vui::color_t{0, 0, 1, 1});
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   engine.set_scale(1.5f);
   std::vector<vui::prim_t> prims;
   engine.add_canvas({{220, 10}, paint}, 0, 0, prims);
@@ -595,7 +595,7 @@ TEST_CASE("vulkan: cells at 1.5x on a fractional origin cover every pixel once, 
   list.scale = 1.5f;
   list.atlas = engine.atlas();
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -629,7 +629,7 @@ TEST_CASE("ui fallback: Japanese and Korean cells resolve once, quickly, and are
   // yat drew these through a canvas and its window stopped answering for seconds: every fallback
   // font was read a character at a time through a stream iterator. Now a file is one read, and each
   // code point is looked up once per font, found or not.
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   const auto font = roboto();
   const char32_t cells[] = {U'\u65e5', U'\u672c', U'\u8a9e', U'\ud55c', U'\uad6d', U'\uc5b4', U'\u4e2d'};
   auto paint = std::make_shared<vui::paint_t>();

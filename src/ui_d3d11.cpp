@@ -54,7 +54,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "shaders/ui_dxbc.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -922,7 +922,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d11(std::span<const display_
   d.report_messages();
   return out;
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {
@@ -969,7 +969,7 @@ native_texture_t d3d11_texture(void *shader_resource_view)
   view->GetDesc(&desc);
   if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
     return out;
-  detail::com_t<ID3D11Device> device;
+  internal::com_t<ID3D11Device> device;
   view->GetDevice(device.put());
   UINT support = 0;
   if (FAILED(device->CheckFormatSupport(desc.Format, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE))

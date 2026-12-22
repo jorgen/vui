@@ -24,13 +24,13 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/detail/core.h"
 
-namespace vui::detail
+namespace vui::internal
 {
-std::expected<std::unique_ptr<display_backend_t>, int> make_null_backend(display_impl_t &display);
-std::expected<std::unique_ptr<display_backend_t>, int> make_x11_backend(display_impl_t &display);
-std::expected<std::unique_ptr<display_backend_t>, int> make_wayland_backend(display_impl_t &display);
-std::expected<std::unique_ptr<display_backend_t>, int> make_win32_backend(display_impl_t &display);
-std::expected<std::unique_ptr<display_backend_t>, int> make_cocoa_backend(display_impl_t &display);
-std::expected<std::unique_ptr<display_backend_t>, int> make_web_backend(display_impl_t &display);
-void *cocoa_metal_layer(window_impl_t &window);
-} // namespace vui::detail
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_null_backend(detail::display_impl_t &display);
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_x11_backend(detail::display_impl_t &display);
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_wayland_backend(detail::display_impl_t &display);
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_win32_backend(detail::display_impl_t &display);
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_cocoa_backend(detail::display_impl_t &display);
+std::expected<std::unique_ptr<detail::display_backend_t>, int> make_web_backend(detail::display_impl_t &display);
+void *cocoa_metal_layer(detail::window_impl_t &window);
+} // namespace vui::internal

@@ -55,7 +55,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_prim_store.h"
 #include "ui_renderer.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -1448,7 +1448,7 @@ std::optional<offscreen_image_t> render_offscreen_d3d12(std::span<const display_
     std::memcpy(out.rgba.data() + std::size_t(y) * std::size_t(extent.width) * 4, rows + std::uint64_t(y) * pitch, std::size_t(extent.width) * 4);
   return out;
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {

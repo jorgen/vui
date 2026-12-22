@@ -70,7 +70,7 @@ constexpr vui::color_t blue{0, 0, 1, 1};
 constexpr vui::color_t white{1, 1, 1, 1};
 constexpr vui::color_t black{0, 0, 0, 1};
 
-std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::internal::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -348,7 +348,7 @@ struct difference_t
   int differing = 0;
 };
 
-difference_t compare(const vui::detail::offscreen_image_t &a, const vui::detail::offscreen_image_t &b)
+difference_t compare(const vui::internal::offscreen_image_t &a, const vui::internal::offscreen_image_t &b)
 {
   difference_t d;
   for (int y = 0; y < a.extent.height; ++y)
@@ -369,10 +369,10 @@ difference_t compare(const vui::detail::offscreen_image_t &a, const vui::detail:
   return d;
 }
 
-std::optional<vui::detail::offscreen_image_t> render_d3d12(const vui::display_list_t &list)
+std::optional<vui::internal::offscreen_image_t> render_d3d12(const vui::display_list_t &list)
 {
   std::string why;
-  auto image = vui::detail::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
+  auto image = vui::internal::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
   if (!image)
     MESSAGE("no Direct3D 12 here, skipped: " << why);
   return image;
@@ -401,13 +401,13 @@ void compare_with_vulkan(const std::string &where)
   {
     const auto list = scene.list();
     std::string why;
-    auto d3d12 = vui::detail::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
+    auto d3d12 = vui::internal::render_offscreen_d3d12(std::span<const vui::display_list_t>(&list, 1), why);
     if (!d3d12)
     {
       MESSAGE("no Direct3D 12 here, skipped: " << why);
       return;
     }
-    auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
+    auto vulkan = vui::internal::render_offscreen_vulkan(list, why);
     if (!vulkan)
     {
       MESSAGE("no Vulkan here, skipped: " << why);
@@ -541,7 +541,7 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
   second.prims[0].fill = white;
   const std::vector<vui::display_list_t> lists{first.list(), second.list()};
   std::string why;
-  auto image = vui::detail::render_offscreen_d3d12(lists, why);
+  auto image = vui::internal::render_offscreen_d3d12(lists, why);
   if (!image)
   {
     MESSAGE("no Direct3D 12 here, skipped: " << why);
@@ -552,7 +552,7 @@ TEST_CASE("d3d12: a second list after a first uploads only its dirty rectangle a
   CHECK(matches(pixel(*image, 16, 16), {0, 0, 0, 255}));
   // The first list's white background is gone under the second's black.
   CHECK(matches(pixel(*image, 2, 2), {0, 0, 0, 255}));
-  auto vulkan = vui::detail::render_offscreen_vulkan(lists, why);
+  auto vulkan = vui::internal::render_offscreen_vulkan(lists, why);
   if (vulkan)
   {
     const auto d = compare(*image, *vulkan);
@@ -567,7 +567,7 @@ TEST_CASE("d3d12: text from the glyph atlas matches Vulkan")
   auto font = vui::font_t::from_file(std::string(VUI_TEST_FONTS) + "/perf/fonts/Roboto-Regular.ttf");
   // The message is asked for even when the check holds (doctest -s), and there is no error then.
   REQUIRE_MESSAGE(font.has_value(), (font ? std::string() : font.error()));
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   engine.set_scale(1.5f);
   std::vector<vui::prim_t> prims;
   engine.add_text({.text = "Direct3D 12, glyphs", .size = 18, .color = {0.1f, 0.1f, 0.2f, 1}, .font = *font}, {}, 4, 6, prims);
@@ -591,7 +591,7 @@ TEST_CASE("d3d12: text from the glyph atlas matches Vulkan")
     ink += image->rgba[i] < 80 ? 1 : 0;
   CHECK(ink > 50);
   std::string why;
-  auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
+  auto vulkan = vui::internal::render_offscreen_vulkan(list, why);
   if (!vulkan)
     return;
   const auto d = compare(*image, *vulkan);
@@ -1011,11 +1011,11 @@ std::array<std::array<int, 2>, 4> quadrants(int x, int y)
   return {{{x + 24, y + 24}, {x + 75, y + 24}, {x + 24, y + 75}, {x + 75, y + 75}}};
 }
 
-std::optional<vui::detail::offscreen_image_t> render_lent(const scene_t &s, gpu_t &gpu)
+std::optional<vui::internal::offscreen_image_t> render_lent(const scene_t &s, gpu_t &gpu)
 {
   std::string why;
   const auto lent = gpu.lent();
-  auto image = vui::detail::render_offscreen_d3d12(s.list(), why, &lent);
+  auto image = vui::internal::render_offscreen_d3d12(s.list(), why, &lent);
   if (!image)
     FAIL_CHECK("the lent device did not draw: " << why);
   return image;
@@ -1211,7 +1211,7 @@ TEST_CASE("d3d12: a texture that is not this renderer's is not drawn")
   // nothing fails.
   auto own = texture_scene({100, 100}, black);
   add_texture(own, 0, 0, vui::d3d12_texture(foreign.get()));
-  auto unlent = vui::detail::render_offscreen_d3d12(own.list(), why);
+  auto unlent = vui::internal::render_offscreen_d3d12(own.list(), why);
   REQUIRE_MESSAGE(unlent, why);
   CHECK_FALSE(unlent->device.ends_with("(the program's device)"));
   CHECK(matches(pixel(*unlent, 24, 24), {0, 0, 0, 255}));
@@ -1239,7 +1239,7 @@ TEST_CASE("d3d12: frames show different textures, many in one frame, and let go 
     const std::vector<vui::display_list_t> lists{one.list(), two.list()};
     std::string why;
     const auto lent = gpu->lent();
-    auto image = vui::detail::render_offscreen_d3d12(lists, why, &lent);
+    auto image = vui::internal::render_offscreen_d3d12(lists, why, &lent);
     REQUIRE_MESSAGE(image, why);
     for (int i = 0; i < 12; ++i)
     {
@@ -1360,14 +1360,14 @@ TEST_CASE("d3d12: a lent device and queue that will not do are refused with a re
     return;
   std::string why;
   const vui::d3d12_device_t no_queue{gpu->device.get(), nullptr};
-  CHECK_FALSE(vui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &no_queue));
+  CHECK_FALSE(vui::internal::render_offscreen_d3d12(shapes_scene().list(), why, &no_queue));
   CHECK(why == "d3d12_device_t has no queue");
   ref_t<ID3D12CommandQueue> copy;
   D3D12_COMMAND_QUEUE_DESC desc{};
   desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
   REQUIRE(SUCCEEDED(gpu->device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), copy.put())));
   const vui::d3d12_device_t copy_queue{gpu->device.get(), copy.get()};
-  CHECK_FALSE(vui::detail::render_offscreen_d3d12(shapes_scene().list(), why, &copy_queue));
+  CHECK_FALSE(vui::internal::render_offscreen_d3d12(shapes_scene().list(), why, &copy_queue));
   CHECK(why == "the program's queue is not a direct queue");
 }
 

@@ -34,7 +34,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "dbus_linux.h"
 #include "vui/detail/core.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 class portal_t
 {
@@ -46,12 +46,12 @@ public:
   ~portal_t();
 
   // `parent` names the window it is for, as the portal spells it: "x11:<hex id>", or empty.
-  void open_file_dialog(std::shared_ptr<file_dialog_request_t> request, std::string parent);
+  void open_file_dialog(std::shared_ptr<detail::file_dialog_request_t> request, std::string parent);
 
 private:
   struct pending_t
   {
-    std::shared_ptr<file_dialog_request_t> request;
+    std::shared_ptr<detail::file_dialog_request_t> request;
     std::string parent;
     std::string path;
   };
@@ -59,7 +59,7 @@ private:
   void connect();
   void start(std::shared_ptr<pending_t> pending);
   void on_message(const dbus::message_t &message);
-  void finish(const std::shared_ptr<pending_t> &pending, file_dialog_result_t result);
+  void finish(const std::shared_ptr<pending_t> &pending, detail::file_dialog_result_t result);
   void fail_all(int error);
   [[nodiscard]] std::string request_path(const std::string &token) const;
 
@@ -76,4 +76,4 @@ private:
 
 // What the portal answers with: file:// URIs, as paths. Anything else is left out.
 [[nodiscard]] std::vector<std::string> paths_from_uris(const std::vector<std::string> &uris);
-} // namespace vui::detail
+} // namespace vui::internal

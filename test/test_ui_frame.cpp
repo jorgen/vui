@@ -260,7 +260,7 @@ namespace
 {
 // A renderer that draws nothing. One that keeps chunks counts, as a real one does, the prims it
 // would have had to be sent: those of the chunks it does not hold.
-struct fake_renderer_t final : vui::detail::renderer_t
+struct fake_renderer_t final : vui::internal::renderer_t
 {
   bool keeps = true;
   bool fails = false;
@@ -273,7 +273,7 @@ struct fake_renderer_t final : vui::detail::renderer_t
   // Counts the frames it drew.
   int *renders = nullptr;
   int asked = 0;
-  vui::detail::prim_store_t store;
+  vui::internal::prim_store_t store;
   std::size_t last_sent = 0;
 
   bool render(const vui::display_list_t &list) override
@@ -312,13 +312,13 @@ struct fakes_t
 {
   explicit fakes_t(std::function<std::unique_ptr<fake_renderer_t>(int)> make = [](int) { return std::make_unique<fake_renderer_t>(); })
   {
-    vui::detail::set_renderer_source([make = std::move(make), made = 0](vui::window_t &) mutable -> std::unique_ptr<vui::detail::renderer_t> { return make(made++); });
+    vui::internal::set_renderer_source([make = std::move(make), made = 0](vui::window_t &) mutable -> std::unique_ptr<vui::internal::renderer_t> { return make(made++); });
   }
   fakes_t(const fakes_t &) = delete;
   fakes_t &operator=(const fakes_t &) = delete;
   ~fakes_t()
   {
-    vui::detail::set_renderer_source({});
+    vui::internal::set_renderer_source({});
   }
 };
 
@@ -1180,7 +1180,7 @@ TEST_CASE("ui frame: a component taken into a window that does not mount it ends
 
                    // Taken, with no view in the second window to mount it: it ends there. The
                    // first window's view did not run and mounts it still, so it starts again there.
-                   REQUIRE(vui::detail::runtime_adopt(to, from, vui::mount(leaf), {}));
+                   REQUIRE(vui::internal::runtime_adopt(to, from, vui::mount(leaf), {}));
                    co_await settle(loop);
                    CHECK(leaf.stopped == 1);
                    CHECK(leaf.started == 2);
@@ -1190,7 +1190,7 @@ TEST_CASE("ui frame: a component taken into a window that does not mount it ends
                    CHECK(in_two == 0);
 
                    // Taken as the views change hands: it goes on as it was, in the second window.
-                   REQUIRE(vui::detail::runtime_adopt(to, from, vui::mount(leaf), {}));
+                   REQUIRE(vui::internal::runtime_adopt(to, from, vui::mount(leaf), {}));
                    first.holds = false;
                    second.holds = true;
                    first.scope->invalidate();

@@ -49,7 +49,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "vui/vui.h"
 
 using namespace std::chrono_literals;
-namespace dbus = vui::detail::dbus;
+namespace dbus = vui::internal::dbus;
 
 namespace
 {
@@ -256,7 +256,7 @@ request_ptr ask(const std::string &address, vui::file_dialog_t options, asked_t 
         REQUIRE(co_await until(loop, [&] { return fake->named; }));
       }
       {
-        vui::detail::portal_t portal(loop, address);
+        vui::internal::portal_t portal(loop, address);
         portal.open_file_dialog(request, "x11:2a");
         CHECK(co_await until(loop, [&] { return request->result.has_value(); }));
       }
@@ -271,7 +271,7 @@ request_ptr ask(const std::string &address, vui::file_dialog_t options, asked_t 
 
 TEST_CASE("portal: file URIs become paths, percent escapes decoded, a host dropped, other schemes left out")
 {
-  const auto paths = vui::detail::paths_from_uris({"file:///tmp/a%20b.txt", "file://localhost/home/me/x", "https://example.com/y", "file:///%C3%A6%2", "file:///plain"});
+  const auto paths = vui::internal::paths_from_uris({"file:///tmp/a%20b.txt", "file://localhost/home/me/x", "https://example.com/y", "file:///%C3%A6%2", "file:///plain"});
   CHECK(paths == std::vector<std::string>{"/tmp/a b.txt", "/home/me/x", "/\xC3\xA6%2", "/plain"});
 }
 
@@ -414,7 +414,7 @@ TEST_CASE("portal: a window closing under its dialog asks the portal to close it
     fake.start(address);
     REQUIRE(co_await until(loop, [&] { return fake.named; }));
     {
-      vui::detail::portal_t portal(loop, address);
+      vui::internal::portal_t portal(loop, address);
       auto request = std::make_shared<vui::detail::file_dialog_request_t>(vui::file_dialog_t{.mode = vui::file_dialog_mode_t::folder});
       portal.open_file_dialog(request, {});
       REQUIRE(co_await until(loop, [&] { return !fake.token.empty(); }));

@@ -40,7 +40,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/host_loop.h>
 
-#include "vui/backends.h"
+#include "backends.h"
 #include "vui/detail/core.h"
 
 EM_JS_DEPS(vui_web, "$UTF8ToString");
@@ -98,8 +98,10 @@ EM_JS(void, vui_web_write_clipboard, (const char *text), {
 
 EM_JS(int, vui_web_hidden, (), { return document.hidden ? 1 : 0; });
 
-namespace vui::detail
+namespace vui::internal
 {
+using namespace detail;
+
 namespace
 {
 class web_display_t;
@@ -699,6 +701,6 @@ std::expected<std::unique_ptr<display_backend_t>, int> make_web_backend(display_
 {
   return std::make_unique<web_display_t>(display);
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 #endif

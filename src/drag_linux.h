@@ -33,7 +33,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/events.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 inline constexpr std::string_view uri_list_name = "text/uri-list";
 inline constexpr std::string_view plain_text_name = "text/plain";
@@ -218,4 +218,4 @@ inline void store_drag_read(drag_data_t &into, const drag_read_t &read, std::str
     break;
   }
 }
-} // namespace vui::detail
+} // namespace vui::internal

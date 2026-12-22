@@ -38,7 +38,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <poll.h>
 #include <unistd.h>
 
-#include "vui/backends.h"
+#include "backends.h"
 #include "vui/context.h"
 #include "vui/vui.h"
 #include "vio/host_loop.h"
@@ -48,7 +48,7 @@ Copyright (c) 2026 Jørgen Lind
 #import <QuartzCore/CAMetalLayer.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-namespace vui::detail
+namespace vui::internal
 {
 class cocoa_window_t;
 class cocoa_thread_t;
@@ -57,7 +57,7 @@ class cocoa_thread_t;
 @interface VioView : NSView <NSDraggingSource>
 {
 @public
-  vui::detail::cocoa_window_t *owner;
+  vui::internal::cocoa_window_t *owner;
   NSTrackingArea *tracking;
 }
 @end
@@ -65,7 +65,7 @@ class cocoa_thread_t;
 @interface VioWindowDelegate : NSObject <NSWindowDelegate>
 {
 @public
-  vui::detail::cocoa_window_t *owner;
+  vui::internal::cocoa_window_t *owner;
 }
 @end
 
@@ -83,8 +83,10 @@ class cocoa_thread_t;
 }
 @end
 
-namespace vui::detail
+namespace vui::internal
 {
+using namespace detail;
+
 namespace
 {
 constexpr short wake_subtype = 0x7669;
@@ -1605,7 +1607,7 @@ std::expected<std::unique_ptr<gl_impl_t>, int> make_cgl_context(window_impl_t &w
     return std::unexpected(result);
   return context;
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {
@@ -1613,7 +1615,7 @@ std::expected<void *, vio::error_t> metal_create_layer(window_t &window)
 {
   if (!window)
     return std::unexpected(vio::make_error(vio::errc::canceled));
-  return detail::cocoa_metal_layer(*window.impl());
+  return internal::cocoa_metal_layer(*window.impl());
 }
 } // namespace vui
 
@@ -1720,7 +1722,7 @@ using vui::text_event_t;
 - (void)mouseMoved:(NSEvent *)event
 {
   if (owner)
-    owner->window.on_input(pointer_move_event_t{[self pointFor:event], vui::detail::translate_flags([event modifierFlags])});
+    owner->window.on_input(pointer_move_event_t{[self pointFor:event], vui::internal::translate_flags([event modifierFlags])});
 }
 
 - (void)mouseDragged:(NSEvent *)event
@@ -1743,7 +1745,7 @@ using vui::text_event_t;
 - (void)button:(pointer_button_t)button pressed:(bool)pressed event:(NSEvent *)event
 {
   if (owner)
-    owner->window.on_input(pointer_button_event_t{button, pressed, [self pointFor:event], vui::detail::translate_flags([event modifierFlags])});
+    owner->window.on_input(pointer_button_event_t{button, pressed, [self pointFor:event], vui::internal::translate_flags([event modifierFlags])});
 }
 
 - (pointer_button_t)otherButton:(NSEvent *)event
@@ -1842,7 +1844,7 @@ using vui::text_event_t;
 {
   if (owner)
     owner->drag_ended(at, operation);
-  else if (auto thread = vui::detail::current_thread.lock())
+  else if (auto thread = vui::internal::current_thread.lock())
     thread->dragging.reset();
 }
 
@@ -1858,14 +1860,14 @@ using vui::text_event_t;
     dy *= 0.1;
   }
   if (dx != 0 || dy != 0)
-    owner->window.on_input(scroll_event_t{dx, dy, [self pointFor:event], vui::detail::translate_flags([event modifierFlags])});
+    owner->window.on_input(scroll_event_t{dx, dy, [self pointFor:event], vui::internal::translate_flags([event modifierFlags])});
 }
 
 - (void)keyDown:(NSEvent *)event
 {
   if (!owner)
     return;
-  key_event_t key{vui::detail::translate_key([event keyCode]), [event keyCode], vui::detail::translate_flags([event modifierFlags]), true, static_cast<bool>([event isARepeat])};
+  key_event_t key{vui::internal::translate_key([event keyCode]), [event keyCode], vui::internal::translate_flags([event modifierFlags]), true, static_cast<bool>([event isARepeat])};
   owner->window.on_input(key);
   NSString *characters = [event characters];
   std::string text;
@@ -1885,7 +1887,7 @@ using vui::text_event_t;
 {
   if (!owner)
     return;
-  key_event_t key{vui::detail::translate_key([event keyCode]), [event keyCode], vui::detail::translate_flags([event modifierFlags]), false, false};
+  key_event_t key{vui::internal::translate_key([event keyCode]), [event keyCode], vui::internal::translate_flags([event modifierFlags]), false, false};
   owner->window.on_input(key);
 }
 
@@ -1893,12 +1895,12 @@ using vui::text_event_t;
 {
   if (!owner)
     return;
-  const auto key = vui::detail::translate_key([event keyCode]);
-  const NSEventModifierFlags flag = vui::detail::flag_for(key);
+  const auto key = vui::internal::translate_key([event keyCode]);
+  const NSEventModifierFlags flag = vui::internal::flag_for(key);
   if (!flag)
     return;
   const bool pressed = ([event modifierFlags] & flag) != 0;
-  owner->window.on_input(key_event_t{key, [event keyCode], vui::detail::translate_flags([event modifierFlags]), pressed, false});
+  owner->window.on_input(key_event_t{key, [event keyCode], vui::internal::translate_flags([event modifierFlags]), pressed, false});
 }
 
 @end

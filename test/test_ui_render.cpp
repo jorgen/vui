@@ -239,7 +239,7 @@ struct renderers_seen_t
   int made = 0;
 };
 
-class failing_renderer_t final : public vui::detail::renderer_t
+class failing_renderer_t final : public vui::internal::renderer_t
 {
 public:
   // Draws `draws` frames, then fails; never fails when it is negative.
@@ -273,8 +273,8 @@ struct fake_renderers_t
 {
   fake_renderers_t(renderers_seen_t &seen, std::function<int(int)> draws)
   {
-    vui::detail::set_renderer_source(
-      [&seen, draws = std::move(draws)](vui::window_t &) -> std::unique_ptr<vui::detail::renderer_t>
+    vui::internal::set_renderer_source(
+      [&seen, draws = std::move(draws)](vui::window_t &) -> std::unique_ptr<vui::internal::renderer_t>
       {
         const int index = seen.made++;
         seen.drawn.push_back(0);
@@ -285,7 +285,7 @@ struct fake_renderers_t
   fake_renderers_t &operator=(const fake_renderers_t &) = delete;
   ~fake_renderers_t()
   {
-    vui::detail::set_renderer_source({});
+    vui::internal::set_renderer_source({});
   }
 };
 
@@ -547,7 +547,7 @@ TEST_CASE("ui render: an expose repaints without running a view")
 
 namespace
 {
-std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::internal::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -601,7 +601,7 @@ TEST_CASE("vulkan: the UI pipeline draws rounded corners, borders and shadows")
   list.scale = 2;
 
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -635,17 +635,17 @@ namespace
 {
 // The GL image of `list`, through a context on a window that is never shown, or nothing, with the
 // reason, where no GL 4.1 context can be made.
-std::optional<vui::detail::offscreen_image_t> draw_with_gl(const vui::display_list_t &list, std::string &why)
+std::optional<vui::internal::offscreen_image_t> draw_with_gl(const vui::display_list_t &list, std::string &why)
 {
   vio::event_loop_t loop;
-  std::optional<vui::detail::offscreen_image_t> image;
-  run_gui_test(loop, [](vio::event_loop_t &loop, const vui::display_list_t &list, std::optional<vui::detail::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
+  std::optional<vui::internal::offscreen_image_t> image;
+  run_gui_test(loop, [](vio::event_loop_t &loop, const vui::display_list_t &list, std::optional<vui::internal::offscreen_image_t> &image, std::string &why) -> vio::task_t<void> {
     auto display = vui::display_t::open(loop);
     if (display)
     {
       auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
       if (window)
-        image = vui::detail::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), why);
+        image = vui::internal::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), why);
       else
         why = window.error().msg;
     }
@@ -658,10 +658,10 @@ std::optional<vui::detail::offscreen_image_t> draw_with_gl(const vui::display_li
 }
 
 // GL's image of `list` against Vulkan's, where there is a Vulkan to draw it.
-void compare_gl_with_vulkan(const vui::display_list_t &list, const vui::detail::offscreen_image_t &image)
+void compare_gl_with_vulkan(const vui::display_list_t &list, const vui::internal::offscreen_image_t &image)
 {
   std::string why;
-  auto vulkan = vui::detail::render_offscreen_vulkan(list, why);
+  auto vulkan = vui::internal::render_offscreen_vulkan(list, why);
   if (!vulkan)
   {
     MESSAGE("no Vulkan to compare with: " << why);
@@ -800,7 +800,7 @@ TEST_CASE("gl: a prim larger than the target is whole inside a run's clip, and i
 
 TEST_CASE("ui image: pixels go into the image atlas with a border of their own edge, once per version")
 {
-  vui::detail::text_engine_t engine;
+  vui::internal::text_engine_t engine;
   auto data = std::make_shared<vui::image_data_t>();
   data->width = 2;
   data->height = 1;
@@ -888,7 +888,7 @@ TEST_CASE("vulkan: an image is sampled from the image atlas, rounded and faded a
   list.images = {atlas, {6, 6}, {0, 0, 6, 6}, 1, 4};
 
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -1391,11 +1391,11 @@ int over_white(float linear, float alpha)
   return linear_to_srgb_byte(linear * alpha + (1.0f - alpha));
 }
 
-std::optional<vui::detail::offscreen_image_t> draw_lent(const texture_scene_t &scene, lent_vulkan_t &lent)
+std::optional<vui::internal::offscreen_image_t> draw_lent(const texture_scene_t &scene, lent_vulkan_t &lent)
 {
   std::string why;
   const auto device = lent.lent();
-  auto image = vui::detail::render_offscreen_vulkan(scene.list(), why, &device);
+  auto image = vui::internal::render_offscreen_vulkan(scene.list(), why, &device);
   if (!image)
     FAIL_CHECK("not drawn on the lent device: " << why);
   return image;
@@ -1593,7 +1593,7 @@ TEST_CASE("vulkan: a texture that is not the renderer's own draws nothing")
   own.texture(0, 0, 0, 42, 42);
   own.shape(42, 0, 42, 42, green);
   std::string why;
-  auto drawn = vui::detail::render_offscreen_vulkan(own.list(), why);
+  auto drawn = vui::internal::render_offscreen_vulkan(own.list(), why);
   REQUIRE_MESSAGE(drawn, why);
   CHECK(matches(pixel(*drawn, near_edge, near_edge), white));
   CHECK(matches(pixel(*drawn, 42 + near_edge, near_edge), {0, 255, 0, 255}));
@@ -1627,11 +1627,11 @@ TEST_CASE("vulkan: frames show different textures, the same one twice, and more 
     for (const auto &each : scenes)
       lists.push_back(each.list());
     std::string why;
-    auto image = vui::detail::render_offscreen_vulkan(std::span(lists).first(2), why, &device);
+    auto image = vui::internal::render_offscreen_vulkan(std::span(lists).first(2), why, &device);
     REQUIRE_MESSAGE(image, why);
     CHECK(matches(pixel(*image, near_edge, near_edge), bottom_right));
     CHECK(matches(pixel(*image, far_edge, far_edge), top_left));
-    image = vui::detail::render_offscreen_vulkan(lists, why, &device);
+    image = vui::internal::render_offscreen_vulkan(lists, why, &device);
     REQUIRE_MESSAGE(image, why);
     CHECK(matches(pixel(*image, near_edge, near_edge), top_left));
     CHECK(matches(pixel(*image, far_edge, far_edge), bottom_right));
@@ -1743,8 +1743,8 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
     int released_at = -1;
     bool shape_checked = false;
     std::weak_ptr<int> watched;
-    std::optional<vui::detail::offscreen_image_t> with_first;
-    std::optional<vui::detail::offscreen_image_t> with_second;
+    std::optional<vui::internal::offscreen_image_t> with_first;
+    std::optional<vui::internal::offscreen_image_t> with_second;
     std::string why;
     float pixels_per_unit = 1;
   } seen;
@@ -1806,7 +1806,7 @@ TEST_CASE("vulkan: a view shows a texture the program made on the device it lent
               if (!image)
               {
                 const auto device = lent->lent();
-                image = vui::detail::render_offscreen_vulkan(list, seen.why, &device);
+                image = vui::internal::render_offscreen_vulkan(list, seen.why, &device);
               }
             };
             config.on_stats = [&seen](const vui::frame_stats_t &stats)
@@ -2011,11 +2011,11 @@ bool with_program_context(std::string &why, const std::function<void(vui::window
   return ran;
 }
 
-std::optional<vui::detail::offscreen_image_t> draw_in(vui::window_t &window, const texture_scene_t &scene, vui::gl_context_t *lent)
+std::optional<vui::internal::offscreen_image_t> draw_in(vui::window_t &window, const texture_scene_t &scene, vui::gl_context_t *lent)
 {
   const auto list = scene.list();
   std::string why;
-  auto image = vui::detail::render_offscreen_gl(window, std::span<const vui::display_list_t>(&list, 1), why, lent);
+  auto image = vui::internal::render_offscreen_gl(window, std::span<const vui::display_list_t>(&list, 1), why, lent);
   if (!image)
     FAIL_CHECK("not drawn: " << why);
   return image;
@@ -2141,7 +2141,7 @@ TEST_CASE("gl: a window draws with the context the program lends, and shows a te
     int frames = 0;
     int named = 0;
     bool still_a_texture = false;
-    std::optional<vui::detail::offscreen_image_t> image;
+    std::optional<vui::internal::offscreen_image_t> image;
     std::string why;
     float pixels_per_unit = 1;
   } seen;
@@ -2175,7 +2175,7 @@ TEST_CASE("gl: a window draws with the context the program lends, and shows a te
           if (seen.named != 2)
             return;
           seen.pixels_per_unit = float(list.framebuffer.width) / float(list.logical.width);
-          seen.image = vui::detail::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), seen.why, &*context);
+          seen.image = vui::internal::render_offscreen_gl(*window, std::span<const vui::display_list_t>(&list, 1), seen.why, &*context);
         };
         config.on_stats = [&seen](const vui::frame_stats_t &stats) {
           if (stats.prims > 0)

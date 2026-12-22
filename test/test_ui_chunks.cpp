@@ -48,7 +48,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 
 using namespace std::chrono_literals;
-using vui::detail::prim_store_t;
+using vui::internal::prim_store_t;
 
 namespace
 {
@@ -422,7 +422,7 @@ TEST_CASE("prim store: whatever is drawn is in the buffer, and nothing is writte
 
 namespace
 {
-using image_t = vui::detail::offscreen_image_t;
+using image_t = vui::internal::offscreen_image_t;
 using draw_t = std::function<std::optional<image_t>(std::span<const vui::display_list_t>, std::string &)>;
 using rgba_t = std::array<int, 4>;
 
@@ -562,7 +562,7 @@ std::optional<image_t> draw_with_gl(std::span<const vui::display_list_t> lists, 
                  {
                    auto window = vui::window_t::create(*display, {.title = "gl offscreen", .size = {64, 64}, .visible = false});
                    if (window)
-                     image = vui::detail::render_offscreen_gl(*window, lists, why);
+                     image = vui::internal::render_offscreen_gl(*window, lists, why);
                    else
                      why = window.error().msg;
                  }
@@ -577,7 +577,7 @@ std::optional<image_t> draw_with_gl(std::span<const vui::display_list_t> lists, 
 
 TEST_CASE("vulkan: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Vulkan", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_vulkan(lists, why); });
+  check_renderer("Vulkan", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::internal::render_offscreen_vulkan(lists, why); });
 }
 
 TEST_CASE("gl: frames drawn from kept chunks are the frames drawn with every prim sent")
@@ -588,12 +588,12 @@ TEST_CASE("gl: frames drawn from kept chunks are the frames drawn with every pri
 #if defined(_WIN32)
 TEST_CASE("d3d11: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Direct3D 11", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_d3d11(lists, why); });
+  check_renderer("Direct3D 11", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::internal::render_offscreen_d3d11(lists, why); });
 }
 
 TEST_CASE("d3d12: frames drawn from kept chunks are the frames drawn with every prim sent")
 {
-  check_renderer("Direct3D 12", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::detail::render_offscreen_d3d12(lists, why); });
+  check_renderer("Direct3D 12", [](std::span<const vui::display_list_t> lists, std::string &why) { return vui::internal::render_offscreen_d3d12(lists, why); });
 }
 #endif
 

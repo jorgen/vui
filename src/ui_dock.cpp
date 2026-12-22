@@ -53,7 +53,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "vui/ui/widgets.h"
 #include "vui/vui.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -330,7 +330,7 @@ public:
   {
     if (!site)
       return shown_in;
-    return scope ? &scope_runtime(*scope) : nullptr;
+    return scope ? &detail::scope_runtime(*scope) : nullptr;
   }
   void touch() const noexcept
   {
@@ -1019,7 +1019,7 @@ public:
   {
     if (drag || closing || panels.empty() || !panels.front()->leaf)
       return;
-    auto &source = scope_runtime(scope);
+    auto &source = detail::scope_runtime(scope);
     auto &window = runtime_window(source);
     local_drag_t options;
     dock_place_t *carried = nullptr;
@@ -1843,35 +1843,6 @@ std::shared_ptr<dock_panel_t> panel_of(runtime_t &runtime, void *component, node
 }
 } // namespace
 
-docked_t docked(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept
-{
-  const auto panel = panel_of(runtime, component, view);
-  if (!panel || !panel->leaf)
-    return docked_t::none;
-  const auto *place = panel->leaf->place;
-  if (!place->site)
-    return docked_t::floating;
-  return place == panel->home ? docked_t::home : docked_t::elsewhere;
-}
-
-bool undock(runtime_t &runtime, void *component, node_t (*view)(const void *))
-{
-  const auto panel = panel_of(runtime, component, view);
-  if (!panel || !panel->leaf || !panel->leaf->place->site || panel->manager.drag || panel->settings.space)
-    return false;
-  auto *place = panel->manager.float_out(panel);
-  if (place)
-    place->window.show();
-  return place != nullptr;
-}
-
-void redock(runtime_t &runtime, void *component, node_t (*view)(const void *))
-{
-  const auto panel = panel_of(runtime, component, view);
-  if (panel && panel->leaf && !panel->manager.drag && !panel->manager.closing)
-    panel->manager.go_home(panel);
-}
-
 std::vector<dock_panel_info_t> dock_panels(runtime_t &runtime)
 {
   std::vector<dock_panel_info_t> all;
@@ -1899,6 +1870,39 @@ std::vector<dock_panel_info_t> dock_panels(runtime_t &runtime)
 
 std::vector<dock_panel_info_t> dock_panels(scope_t &scope)
 {
-  return dock_panels(scope_runtime(scope));
+  return dock_panels(detail::scope_runtime(scope));
+}
+} // namespace vui::internal
+
+// What vui/ui/ui.h declares for vui::docked, vui::undock and vui::redock.
+namespace vui::detail
+{
+docked_t docked(internal::runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept
+{
+  const auto panel = internal::panel_of(runtime, component, view);
+  if (!panel || !panel->leaf)
+    return docked_t::none;
+  const auto *place = panel->leaf->place;
+  if (!place->site)
+    return docked_t::floating;
+  return place == panel->home ? docked_t::home : docked_t::elsewhere;
+}
+
+bool undock(internal::runtime_t &runtime, void *component, node_t (*view)(const void *))
+{
+  const auto panel = internal::panel_of(runtime, component, view);
+  if (!panel || !panel->leaf || !panel->leaf->place->site || panel->manager.drag || panel->settings.space)
+    return false;
+  auto *place = panel->manager.float_out(panel);
+  if (place)
+    place->window.show();
+  return place != nullptr;
+}
+
+void redock(internal::runtime_t &runtime, void *component, node_t (*view)(const void *))
+{
+  const auto panel = internal::panel_of(runtime, component, view);
+  if (panel && panel->leaf && !panel->manager.drag && !panel->manager.closing)
+    panel->manager.go_home(panel);
 }
 } // namespace vui::detail

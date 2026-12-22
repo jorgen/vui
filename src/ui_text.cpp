@@ -44,7 +44,7 @@ Copyright (c) 2026 Jørgen Lind
 
 namespace vui
 {
-namespace detail
+namespace internal
 {
 // What a font_t shares: the file's bytes and HarfBuzz's face over them. Both are immutable once
 // made, and an hb_face_t is safe to use from any thread, which is what lets font_t be shared. A
@@ -291,13 +291,13 @@ char32_t next_code_point(std::string_view text, std::size_t &i) noexcept
   i += std::size_t(length);
   return cp;
 }
-} // namespace detail
+} // namespace internal
 
 // ---- font_t
 
 std::expected<font_t, std::string> font_t::from_memory(std::vector<std::byte> bytes, unsigned index)
 {
-  auto data = detail::make_data(std::make_shared<const std::vector<std::byte>>(std::move(bytes)), index);
+  auto data = internal::make_data(std::make_shared<const std::vector<std::byte>>(std::move(bytes)), index);
   if (!data)
     return std::unexpected(data.error());
   return font_t(std::move(*data));
@@ -305,10 +305,10 @@ std::expected<font_t, std::string> font_t::from_memory(std::vector<std::byte> by
 
 std::expected<font_t, std::string> font_t::from_file(const std::string &path, unsigned index)
 {
-  auto bytes = detail::read_file(path);
+  auto bytes = internal::read_file(path);
   if (!bytes)
     return std::unexpected(bytes.error());
-  auto data = detail::make_data(std::move(*bytes), index);
+  auto data = internal::make_data(std::move(*bytes), index);
   if (!data)
     return std::unexpected(path + ": " + data.error());
   (*data)->path = path;
@@ -320,22 +320,22 @@ font_t font_t::styled(font_style_t style) const
   if (!_data || _data->style == style)
     return *this;
   // The family's faces are kept by the face first asked; a face made for it asks that one.
-  std::shared_ptr<const detail::font_data_t> root = _data->family.lock();
+  std::shared_ptr<const internal::font_data_t> root = _data->family.lock();
   if (!root)
     root = _data;
   if (root->style == style)
     return font_t(root);
   std::lock_guard lock(root->mutex);
   // The family's own face of a style, or null; looked for once.
-  const auto own = [&root](font_style_t of) -> std::shared_ptr<const detail::font_data_t>
+  const auto own = [&root](font_style_t of) -> std::shared_ptr<const internal::font_data_t>
   {
     const auto i = std::size_t(of);
     if (!root->searched[i])
     {
       root->searched[i] = true;
-      if (auto found = detail::find_sibling(*root, of))
+      if (auto found = internal::find_sibling(*root, of))
       {
-        std::const_pointer_cast<detail::font_data_t>(found)->family = root;
+        std::const_pointer_cast<internal::font_data_t>(found)->family = root;
         root->styles[i] = std::move(found);
       }
     }
@@ -349,7 +349,7 @@ font_t font_t::styled(font_style_t style) const
       return font_t(found);
     // The nearest face the family has, made up the rest of the way: a bold italic from the italic,
     // or from the bold, where only one of them exists.
-    std::shared_ptr<const detail::font_data_t> made;
+    std::shared_ptr<const internal::font_data_t> made;
     if (style == font_style_t::bold_italic)
     {
       for (const auto nearest : {font_style_t::italic, font_style_t::bold})
@@ -357,12 +357,12 @@ font_t font_t::styled(font_style_t style) const
         if (made || nearest == root->style)
           continue;
         if (auto face = own(nearest))
-          made = detail::synthesize(*face, style);
+          made = internal::synthesize(*face, style);
       }
     }
     if (!made)
-      made = detail::synthesize(*root, style);
-    std::const_pointer_cast<detail::font_data_t>(made)->family = root;
+      made = internal::synthesize(*root, style);
+    std::const_pointer_cast<internal::font_data_t>(made)->family = root;
     slot = std::move(made);
   }
   return font_t(slot);
@@ -536,7 +536,7 @@ void paint_t::text(std::uint16_t font, float x, float baseline, std::string_view
   std::size_t i = 0;
   for (int column = 0; i < text.size(); ++column)
   {
-    const char32_t cp = detail::next_code_point(text, i);
+    const char32_t cp = internal::next_code_point(text, i);
     if (cp != U' ')
       glyph(font, x + float(column) * advance, baseline, cp, color);
   }
@@ -580,7 +580,7 @@ path_t &path_t::close()
   return *this;
 }
 
-namespace detail
+namespace internal
 {
 namespace
 {
@@ -1852,5 +1852,5 @@ std::uint32_t text_engine_t::nominal_glyph(const font_t &font, char32_t codepoin
   hb_font_destroy(hb);
   return glyph;
 }
-} // namespace detail
+} // namespace internal
 } // namespace vui

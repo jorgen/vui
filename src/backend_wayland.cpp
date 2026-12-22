@@ -42,9 +42,9 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/operation/fd_watch.h>
 
+#include "backends.h"
 #include "drag_linux.h"
 #include "portal_linux.h"
-#include "vui/backends.h"
 #include "vui/vui.h"
 
 #include <linux/input-event-codes.h>
@@ -69,8 +69,10 @@ struct wp_alpha_modifier_v1;
 struct wp_alpha_modifier_surface_v1;
 #endif
 
-namespace vui::detail
+namespace vui::internal
 {
+using namespace detail;
+
 namespace
 {
 constexpr const char *text_mime = "text/plain;charset=utf-8";
@@ -2359,4 +2361,4 @@ std::expected<std::unique_ptr<display_backend_t>, int> make_wayland_backend(disp
     return std::unexpected(result);
   return made;
 }
-} // namespace vui::detail
+} // namespace vui::internal

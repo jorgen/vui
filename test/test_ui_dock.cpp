@@ -256,9 +256,9 @@ vui::color_t fill_at(const std::vector<seen_t> &seen, const vui::rect_t &rect)
 }
 
 // Where a panel is, by its component.
-vui::detail::dock_panel_info_t where(vui::scope_t &scope, const void *component)
+vui::internal::dock_panel_info_t where(vui::scope_t &scope, const void *component)
 {
-  for (auto &info : vui::detail::dock_panels(scope))
+  for (auto &info : vui::internal::dock_panels(scope))
   {
     if (info.component == component)
       return info;
@@ -1237,12 +1237,12 @@ TEST_CASE("ui dock: a home that holds nothing has its square in a program that i
     explicit unchecked_t(bool off) : off(off)
     {
       if (off)
-        vui::detail::set_walk_check({});
+        vui::internal::set_walk_check({});
     }
     ~unchecked_t()
     {
       if (off)
-        vui::detail::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
+        vui::internal::set_walk_check([](const std::string &what) { FAIL_CHECK("the toolkit's record of what is mounted: " << what); });
     }
     bool off;
   };

@@ -63,15 +63,14 @@ class scope_t;
 class input_source_t;
 class behaviour_t;
 
-namespace detail
+// What runs a window's components, a mounted component's place in it, and a loaded font: defined
+// in the library's sources. This header only points at them.
+namespace internal
 {
 class runtime_t;
 struct slot_t;
 struct font_data_t;
-using vui::detail::value_waiter_t;
-using vui::detail::waiter_list_t;
-using vui::detail::waiter_t;
-} // namespace detail
+} // namespace internal
 
 struct color_t
 {
@@ -298,7 +297,7 @@ public:
   subscription_core_t &operator=(const subscription_core_t &) = delete;
   inline ~subscription_core_t();
 
-  inline void push(const E &event, runtime_t &runtime);
+  inline void push(const E &event, internal::runtime_t &runtime);
   inline void source_gone(source_t<E> *source) noexcept;
 
   std::vector<source_t<E> *> sources;
@@ -336,7 +335,7 @@ public:
       subscriber->source_gone(this);
   }
 
-  void emit(const E &event, runtime_t &runtime)
+  void emit(const E &event, internal::runtime_t &runtime)
   {
     for (std::size_t i = 0; i < _subscribers.size(); ++i)
       _subscribers[i]->push(event, runtime);
@@ -360,7 +359,7 @@ private:
 };
 
 // What runtime_t does for a header template. Defined in ui.cpp.
-void ready(runtime_t &runtime, waiter_t &waiter) noexcept;
+void ready(internal::runtime_t &runtime, waiter_t &waiter) noexcept;
 
 template <typename E>
 subscription_core_t<E>::~subscription_core_t()
@@ -370,7 +369,7 @@ subscription_core_t<E>::~subscription_core_t()
 }
 
 template <typename E>
-void subscription_core_t<E>::push(const E &event, runtime_t &runtime)
+void subscription_core_t<E>::push(const E &event, internal::runtime_t &runtime)
 {
   if (auto *front = waiters.pop_front())
   {
@@ -431,7 +430,7 @@ public:
     return std::move(this->value);
   }
 
-  void cancel_wait(runtime_t &runtime) noexcept
+  void cancel_wait(internal::runtime_t &runtime) noexcept
   {
     if (this->list != &_core->waiters)
       return;
@@ -630,7 +629,7 @@ public:
   void take_formats(std::vector<std::string> names);
 
 private:
-  friend class detail::runtime_t;
+  friend class internal::runtime_t;
   bool _focusable = false;
   bool _text_input = false;
   bool _raw_input = false;
@@ -860,18 +859,18 @@ public:
   {
     return bool(_data);
   }
-  [[nodiscard]] const detail::font_data_t *data() const noexcept
+  [[nodiscard]] const internal::font_data_t *data() const noexcept
   {
     return _data.get();
   }
   friend bool operator==(const font_t &, const font_t &) = default;
 
 private:
-  explicit font_t(std::shared_ptr<const detail::font_data_t> data) noexcept
+  explicit font_t(std::shared_ptr<const internal::font_data_t> data) noexcept
     : _data(std::move(data))
   {
   }
-  std::shared_ptr<const detail::font_data_t> _data;
+  std::shared_ptr<const internal::font_data_t> _data;
 };
 
 // One line of text, shaped as a single run: HarfBuzz picks the direction and script from the text
@@ -1462,7 +1461,7 @@ decltype(auto) get_awaiter(A &&awaitable)
 }
 
 template <typename T>
-concept ui_cancellable = requires(T &awaiter, runtime_t &runtime) { awaiter.cancel_wait(runtime); };
+concept ui_cancellable = requires(T &awaiter, internal::runtime_t &runtime) { awaiter.cancel_wait(runtime); };
 
 // An await a cancelled scope does not refuse: joining a child scope.
 template <typename T>
@@ -1475,9 +1474,9 @@ concept ui_uninterruptible = requires { requires std::remove_cvref_t<T>::uninter
 // behaviours running (G111); what must outlast a suspension holds the home_t, which is told.
 struct home_t
 {
-  runtime_t *runtime = nullptr;
+  internal::runtime_t *runtime = nullptr;
 };
-[[nodiscard]] runtime_t &scope_runtime(scope_t &scope) noexcept;
+[[nodiscard]] internal::runtime_t &scope_runtime(scope_t &scope) noexcept;
 [[nodiscard]] std::shared_ptr<home_t> scope_home(scope_t &scope) noexcept;
 [[nodiscard]] vio::cancellation_t &scope_token(scope_t &scope) noexcept;
 void scope_woke(scope_t &scope) noexcept;
@@ -1822,7 +1821,7 @@ private:
 class scope_t
 {
 public:
-  scope_t(detail::runtime_t &runtime, detail::slot_t *slot)
+  scope_t(internal::runtime_t &runtime, internal::slot_t *slot)
     : _home(std::make_shared<detail::home_t>(detail::home_t{&runtime}))
     , _slot(slot)
   {
@@ -1931,9 +1930,9 @@ public:
   }
 
 private:
-  friend class detail::runtime_t;
+  friend class internal::runtime_t;
   friend bool detail::scope_cancelled(const scope_t &) noexcept;
-  friend detail::runtime_t &detail::scope_runtime(scope_t &) noexcept;
+  friend internal::runtime_t &detail::scope_runtime(scope_t &) noexcept;
   friend std::shared_ptr<detail::home_t> detail::scope_home(scope_t &) noexcept;
   friend vio::cancellation_t &detail::scope_token(scope_t &) noexcept;
   friend void detail::scope_woke(scope_t &) noexcept;
@@ -1945,7 +1944,7 @@ private:
 
   // Shared with every scope made under this one, so all of them move together (G111).
   std::shared_ptr<detail::home_t> _home;
-  detail::slot_t *_slot;
+  internal::slot_t *_slot;
   vio::cancellation_t _token;
   vio::registration_t _on_parent;
   detail::waiter_t *_joiner = nullptr;
@@ -2023,9 +2022,9 @@ void emit(event_source_t<E> &source, const E &event, scope_t &scope)
 
 namespace detail
 {
-void invalidate_component(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
-void request_focus(runtime_t &runtime, const input_source_t *source) noexcept;
-bool start_drag(runtime_t &runtime, drag_data_t data, drop_action_t allowed);
+void invalidate_component(internal::runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
+void request_focus(internal::runtime_t &runtime, const input_source_t *source) noexcept;
+bool start_drag(internal::runtime_t &runtime, drag_data_t data, drop_action_t allowed);
 } // namespace detail
 
 // Begin dragging files, text or both from the input source the left button is held on (G70), from
@@ -2059,9 +2058,9 @@ enum class docked_t : std::uint8_t
 
 namespace detail
 {
-[[nodiscard]] docked_t docked(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
-bool undock(runtime_t &runtime, void *component, node_t (*view)(const void *));
-void redock(runtime_t &runtime, void *component, node_t (*view)(const void *));
+[[nodiscard]] docked_t docked(internal::runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
+bool undock(internal::runtime_t &runtime, void *component, node_t (*view)(const void *));
+void redock(internal::runtime_t &runtime, void *component, node_t (*view)(const void *));
 } // namespace detail
 
 // Where a child mounted with dockable() is now, asked from a behaviour of the program's: any
@@ -2294,7 +2293,7 @@ class merge_awaitable_t : public waiter_t
 public:
   using value_type = std::variant<Es...>;
 
-  merge_awaitable_t(std::tuple<subscription_core_t<Es> *...> cores, std::size_t &next, runtime_t &runtime) noexcept
+  merge_awaitable_t(std::tuple<subscription_core_t<Es> *...> cores, std::size_t &next, internal::runtime_t &runtime) noexcept
     : _cores(cores)
     , _next(&next)
     , _runtime(&runtime)
@@ -2325,7 +2324,7 @@ public:
   }
 
   // The scope was cancelled: wake with nothing.
-  void cancel_wait(runtime_t &runtime) noexcept
+  void cancel_wait(internal::runtime_t &runtime) noexcept
   {
     if (list)
       return;
@@ -2371,7 +2370,7 @@ private:
 
   std::tuple<subscription_core_t<Es> *...> _cores;
   std::size_t *_next;
-  runtime_t *_runtime;
+  internal::runtime_t *_runtime;
   std::optional<value_type> _value;
   bool _cancelled = false;
 };
@@ -2398,7 +2397,7 @@ public:
 private:
   std::tuple<detail::subscription_core_t<Es> *...> _cores;
   std::size_t _next = 0;
-  detail::runtime_t *_runtime;
+  internal::runtime_t *_runtime;
 };
 
 template <typename... Es>
@@ -2485,7 +2484,7 @@ struct draw_item_t
   rect_t rect;
   color_t color;
   const box_t *box = nullptr;
-  detail::slot_t *slot = nullptr;
+  internal::slot_t *slot = nullptr;
   int ordinal = 0;
   // `rect` before clipping.
   rect_t whole;

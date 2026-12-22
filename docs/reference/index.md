@@ -34,7 +34,9 @@ as it stands in the header, then says what it does.
   it, then use `*result`; `result.error().msg` says what went wrong. vui throws nothing.
 - **Awaits end with the window.** Every awaitable of a window yields `std::nullopt` once the
   window has closed, so `while (auto event = co_await events)` needs no flag.
-- **Names end in `_t`** for types. Everything in `detail` is vui's own and may change.
+- **Names end in `_t`** for types.
+- **One namespace.** Everything you name is in `vui`. What is in `vui::detail` or
+  `vui::internal` is vui's own and may change.
 - **Sizes are in layout units**, not pixels, unless a name says `framebuffer`. A unit is
   `scale` pixels.
 - **UTF-8 everywhere.** Titles, text, paths and typed input are UTF-8 `std::string`s.

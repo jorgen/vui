@@ -29,7 +29,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include "vui/context.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -155,7 +155,7 @@ struct egl_t
   }
 };
 
-class egl_context_t final : public gl_impl_t
+class egl_context_t final : public detail::gl_impl_t
 {
 public:
   egl_context_t(std::shared_ptr<egl_t> egl, platform_t platform)
@@ -169,7 +169,7 @@ public:
     release();
   }
 
-  int create(window_impl_t &window, const gl_config_t &config)
+  int create(detail::window_impl_t &window, const gl_config_t &config)
   {
     auto &egl = *_egl;
     const auto native = window.backend->native();
@@ -343,12 +343,12 @@ private:
   EGLenum _api = egl_opengl_api;
   void *_wayland_window = nullptr;
   unsigned long _x11_window = 0;
-  window_impl_t *_window = nullptr;
+  detail::window_impl_t *_window = nullptr;
   extent_t _framebuffer;
 };
 } // namespace
 
-std::expected<std::unique_ptr<gl_impl_t>, int> make_egl_context(window_impl_t &window, const gl_config_t &config)
+std::expected<std::unique_ptr<detail::gl_impl_t>, int> make_egl_context(detail::window_impl_t &window, const gl_config_t &config)
 {
   auto &display = window.display;
   const auto platform = display.backend->platform();
@@ -365,4 +365,4 @@ std::expected<std::unique_ptr<gl_impl_t>, int> make_egl_context(window_impl_t &w
     return std::unexpected(result);
   return context;
 }
-} // namespace vui::detail
+} // namespace vui::internal

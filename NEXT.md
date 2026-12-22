@@ -182,6 +182,15 @@ per window system below.
   thread or queue is the program's to order against the frame that reads it.
 - The exact refresh rate is read on Windows only (G99); X11 (RandR) and macOS use what they had.
 - Frames are not timed to the compositor's own clock anywhere (G96).
+- **`ui frame: a popup takes the presses over what it covers` fails on a busy machine.** It
+  opens the popup, waits 40 ms (`settle` in `test/test_ui_frame.cpp`) and presses it. The first
+  check then fails alone: the popup's cell has had no press, and neither has a cell under it.
+  Measured on Windows on 22 December 2026 with ten compilers running beside it: 7 runs of 8
+  failed, and 6 of 8 with the tests of 11b4d52, the commit before the namespaces changed (G122
+  to G124). With the machine quiet both pass, and so does a `settle` of 400 ms. The other tests
+  of that file wait the same way and passed; this one's view mounts 1,800 cells. Not traced: it
+  looks like a press that comes before the frame that would have taken it, and if so the test
+  should wait for the frame and not for a time.
 
 ## 4. Panels that leave their window (G111): what is left to check
 

@@ -60,7 +60,7 @@ Copyright (c) 2026 Jørgen Lind
 #include "ui_renderer.h"
 #include "vui/context.h"
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -1883,7 +1883,7 @@ std::optional<offscreen_image_t> render_offscreen_vulkan(std::span<const display
     d.vkFreeMemory(d.device, image_memory, nullptr);
   return result;
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {

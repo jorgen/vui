@@ -34,7 +34,7 @@ Copyright (c) 2026 Jørgen Lind
 
 #include <vio/errc.h>
 
-namespace vui::detail::dbus
+namespace vui::internal::dbus
 {
 namespace
 {
@@ -772,4 +772,4 @@ void connection_t::fail(int error)
   if (_on_closed)
     _on_closed();
 }
-} // namespace vui::detail::dbus
+} // namespace vui::internal::dbus

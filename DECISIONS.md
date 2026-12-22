@@ -3585,3 +3585,59 @@ as a machine without the X11 and Wayland headers goes. Not verified: `src/backen
 `src/backend_wayland.cpp`, and everything of macOS (`src/backend_cocoa.mm`, `src/ui_metal.mm`,
 `test/test_cocoa.mm`, `test/test_ui_metal.mm`, `examples/metal_clear.mm`), where the names
 were replaced by the same rules and nothing compiled them.
+
+## G124. `vui::internal` is the library's own; `vui::detail` is what a public header must show
+
+Everything that was not public was in `detail`: the classes behind `window_t` that `vui.h`
+defines, and with them the X11 backend, the Vulkan renderer and the text engine, which no
+header a program includes ever mentions. A reader of a header could not tell the part of the
+library it leans on from the part it has no business with. (`private` would have been the name,
+but it is a keyword.)
+
+Now there are three namespaces, and what a name is in says who may see it:
+
+- **`vui`**: what a program names.
+- **`vui::detail`**: what a public header (`src/vui/`) has to define or declare, and a program
+  should not name. The bodies of templates (`source_t<E>`, `subscription_core_t<E>`), the
+  classes behind the handles (`window_impl_t`, `display_impl_t`, `gl_impl_t`), and the
+  functions a template calls into the library by (`scope_runtime`, `ready`, `run_root`).
+- **`vui::internal`**: what the sources under `src/` declare for themselves. The backends, the
+  renderers, the text engine, the dock manager, D-Bus (`internal::dbus`), the portal, the
+  shaders (`internal::shaders`).
+
+A public header names an internal type only to point at it. There are three: `runtime_t`,
+`slot_t` and `font_data_t`, declared in `ui.h` and defined in the sources. They could have
+stayed in `detail` on the ground that the header declares them, and then `ui.cpp` would have
+been cut into pieces, a `detail` block for each of them between the `internal` blocks of what
+they are made of. As it is `ui.cpp` is one `internal` block, with the twelve functions `ui.h`
+declares in a `detail` block at its end.
+
+How the sources say it:
+
+- A source that uses many `detail` names has `using namespace detail;` at the top of its
+  `internal` block: the five backends, `display.cpp` and `ui.cpp`. One that uses a few writes
+  `detail::`, and so does every private header.
+- What a public header declares in `detail` and a source defines is in a `namespace detail`
+  block of that source, and says `internal::` for what it uses: the members of
+  `window_impl_t` and `display_impl_t` in `display.cpp`, of `text_editor_t` and `menu_t` in
+  `ui_widgets.cpp`, `make_gl_context` in `context.cpp`, `docked`, `undock` and `redock` at the
+  end of `ui_dock.cpp`.
+- `vui/backends.h`, which declares the backends' factories and which only sources included, is
+  `src/backends.h`. A header in `src/vui/` is one a program may include.
+- The generators in `cmake/` write the shaders into `vui::internal::shaders`, as the committed
+  headers have it.
+
+The tests reach in as they did, now by the right name: `vui::internal::render_offscreen_vulkan`,
+`vui::internal::text_engine_t`, `vui::internal::set_walk_check`. The decisions before this one
+say `detail::` for all of it, and are left as they were written.
+
+Tested: nothing new. On Windows the whole tree builds and the suite passes; the web build
+compiles and links; on Linux every source but the two backends compiles without linking under
+g++ 16 and clang 23. One test, "ui frame: a popup takes the presses over what it covers", fails
+when the machine is busy: 7 runs of 8 with ten compilers running beside it, and 6 of 8 with the
+tests of the commit before these three. It waits 40 ms for a frame; with the machine quiet both
+pass (`NEXT.md`, section 3).
+Not verified: `src/backend_x11.cpp` and `src/backend_wayland.cpp`, which need headers this
+machine has not got, and everything of macOS. In those the whole file is one `internal` block
+with the using-directive, and every `detail::` left in them was checked by script to be a name
+a public header declares; no compiler has read them.

@@ -50,8 +50,10 @@ Copyright (c) 2026 Jørgen Lind
 
 namespace vui
 {
-namespace detail
+namespace internal
 {
+using namespace detail;
+
 // How many input sources name formats they take from a drag (G102): while none does, no frame looks
 // for them (G119).
 std::atomic<std::size_t> &formats_named() noexcept
@@ -5445,11 +5447,6 @@ void set_renderer_source(renderer_source_t source)
   renderer_source() = std::move(source);
 }
 
-vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
-{
-  return run_root(window, std::move(root), std::move(config), nullptr, nullptr);
-}
-
 vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config, std::shared_ptr<dock_manager_t> dock, runtime_t **started)
 {
   // A renderer that fails is replaced (G88), but only so many times before a frame draws: a
@@ -5571,23 +5568,32 @@ dock_manager_t *runtime_dock(runtime_t &runtime) noexcept
 {
   return runtime.dock_if_any();
 }
+} // namespace internal
 
-void ready(runtime_t &runtime, waiter_t &waiter) noexcept
+// What vui/ui/ui.h declares for its templates to call.
+namespace detail
+{
+vio::task_t<void> run_root(window_t &window, mount_t root, run_config_t config)
+{
+  return internal::run_root(window, std::move(root), std::move(config), nullptr, nullptr);
+}
+
+void ready(internal::runtime_t &runtime, waiter_t &waiter) noexcept
 {
   runtime.ready(waiter);
 }
 
-void invalidate_component(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept
+void invalidate_component(internal::runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept
 {
   runtime.invalidate_component(component, view);
 }
 
-void request_focus(runtime_t &runtime, const input_source_t *source) noexcept
+void request_focus(internal::runtime_t &runtime, const input_source_t *source) noexcept
 {
   runtime.request_focus(source);
 }
 
-bool start_drag(runtime_t &runtime, drag_data_t data, drop_action_t allowed)
+bool start_drag(internal::runtime_t &runtime, drag_data_t data, drop_action_t allowed)
 {
   return runtime.start_drag(std::move(data), allowed);
 }
@@ -5597,7 +5603,7 @@ bool scope_cancelled(const scope_t &scope) noexcept
   return scope.cancelled();
 }
 
-runtime_t &scope_runtime(scope_t &scope) noexcept
+internal::runtime_t &scope_runtime(scope_t &scope) noexcept
 {
   return *scope._home->runtime;
 }
@@ -5694,9 +5700,9 @@ void input_source_t::take_formats(std::vector<std::string> names)
 {
   // Counted for as long as it names some (G119).
   if (_drop_formats.empty() && !names.empty())
-    detail::formats_named().fetch_add(1, std::memory_order_relaxed);
+    internal::formats_named().fetch_add(1, std::memory_order_relaxed);
   else if (!_drop_formats.empty() && names.empty())
-    detail::formats_named().fetch_sub(1, std::memory_order_relaxed);
+    internal::formats_named().fetch_sub(1, std::memory_order_relaxed);
   _drop_formats = std::move(names);
 }
 

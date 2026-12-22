@@ -40,7 +40,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <vio/event_loop.h>
 #include <vio/operation/fd_watch.h>
 
-namespace vui::detail::dbus
+namespace vui::internal::dbus
 {
 enum class message_type_t : std::uint8_t
 {
@@ -234,4 +234,4 @@ private:
   std::function<void(const message_t &)> _on_message;
   std::function<void()> _on_closed;
 };
-} // namespace vui::detail::dbus
+} // namespace vui::internal::dbus

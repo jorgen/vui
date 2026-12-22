@@ -113,7 +113,7 @@ void capture(C &root, capture_t &out, std::optional<vui::point_t> press = std::n
                }(loop, root, out, press));
 }
 
-std::array<int, 4> pixel(const vui::detail::offscreen_image_t &image, int x, int y)
+std::array<int, 4> pixel(const vui::internal::offscreen_image_t &image, int x, int y)
 {
   const auto *p = &image.rgba[(std::size_t(y) * image.extent.width + x) * 4];
   return {p[0], p[1], p[2], p[3]};
@@ -372,7 +372,7 @@ TEST_CASE("vulkan: a polyline's line and fill reach the screen, and neighbouring
   list.scale = 2;
 
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -434,7 +434,7 @@ TEST_CASE("vulkan: many thin areas at a fractional scale and origin cover every 
   list.framebuffer = {600, 150};
   list.scale = 1.5f;
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -555,7 +555,7 @@ TEST_CASE("vulkan: a translucent polyline is drawn once at every joint, mitred")
   CHECK(segments[4].radii[3] == 0);
 
   std::string why;
-  auto image = vui::detail::render_offscreen_vulkan(list, why);
+  auto image = vui::internal::render_offscreen_vulkan(list, why);
   if (!image)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
@@ -652,13 +652,13 @@ TEST_CASE("vulkan: a heatmap's cells are coloured through viridis, and a changed
   CHECK(frames.front().view.generation == frames.back().view.generation);
   std::vector<vui::display_list_t> lists{frames.front().list(), frames.back().list()};
   std::string why;
-  auto before = vui::detail::render_offscreen_vulkan(std::span(lists).first(1), why);
+  auto before = vui::internal::render_offscreen_vulkan(std::span(lists).first(1), why);
   if (!before)
   {
     MESSAGE("no Vulkan here, skipped: " << why);
     return;
   }
-  auto after = vui::detail::render_offscreen_vulkan(lists, why);
+  auto after = vui::internal::render_offscreen_vulkan(lists, why);
   REQUIRE(after.has_value());
   // Cells are 20x20: the first is 0 (viridis' dark purple, about 68, 1, 84), the fourth 1 (yellow,
   // about 253, 231, 37).

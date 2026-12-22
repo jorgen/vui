@@ -995,7 +995,7 @@ TEST_CASE("wayland: a real local drag takes a panel out of its window and docks 
           // It is in a window of its own at once, and that window goes with the pointer.
           REQUIRE(co_await eventually(loop, [&] { return where() == vui::docked_t::floating; }));
           vui::window_t *floating = nullptr;
-          for (const auto &info : vui::detail::dock_panels(*root.scope))
+          for (const auto &info : vui::internal::dock_panels(*root.scope))
           {
             if (info.component == &root.left)
               floating = info.window;

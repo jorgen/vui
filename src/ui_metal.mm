@@ -52,7 +52,7 @@ Copyright (c) 2026 Jørgen Lind
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-namespace vui::detail
+namespace vui::internal
 {
 namespace
 {
@@ -664,7 +664,7 @@ std::optional<offscreen_image_t> render_offscreen_metal(std::span<const display_
     return out;
   }
 }
-} // namespace vui::detail
+} // namespace vui::internal
 
 namespace vui
 {

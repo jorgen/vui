@@ -26,7 +26,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstring>
 #include <string_view>
 
-#include "vui/backends.h"
+#include "backends.h"
 #include "vui/vui.h"
 
 namespace vui
@@ -592,6 +592,11 @@ void display_impl_t::pump()
       break;
   }
 }
+} // namespace detail
+
+namespace internal
+{
+using namespace detail;
 
 namespace
 {
@@ -785,12 +790,12 @@ backend_factory_t choose_backend(std::string_view name, int &error)
 #endif
 }
 } // namespace
-} // namespace detail
+} // namespace internal
 
 std::expected<display_t, vio::error_t> display_t::open(vio::event_loop_t &loop, const display_config_t &config)
 {
   int error = 0;
-  auto factory = detail::choose_backend(config.backend, error);
+  auto factory = internal::choose_backend(config.backend, error);
   if (!factory)
     return std::unexpected(vio::make_error(error));
   display_t display;
@@ -798,10 +803,10 @@ std::expected<display_t, vio::error_t> display_t::open(vio::event_loop_t &loop, 
   if (int result = display._impl->start(factory); result < 0)
   {
 #if defined(VUI_HAVE_WAYLAND) && defined(VUI_HAVE_X11)
-    if (factory == &detail::make_wayland_backend && config.backend.empty() && !std::getenv("VUI_BACKEND"))
+    if (factory == &internal::make_wayland_backend && config.backend.empty() && !std::getenv("VUI_BACKEND"))
     {
       display._impl.reset(new detail::display_impl_t(loop, config));
-      if (display._impl->start(&detail::make_x11_backend) == 0)
+      if (display._impl->start(&internal::make_x11_backend) == 0)
         return display;
     }
 #endif
