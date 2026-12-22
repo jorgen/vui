@@ -244,7 +244,7 @@ public:
   }
 
 private:
-  ui::pressable_t _area;
+  ui::input_source_t _area;
   std::optional<float> _pointer;
 };
 
@@ -620,9 +620,9 @@ private:
     ui::emit(selected, process_selected_t{pid}, scope);
   }
 
-  std::array<ui::pressable_t, 6> _headers;
-  ui::pressable_t _body{ui::focusable};
-  ui::pressable_t _thumb;
+  std::array<ui::input_source_t, 6> _headers;
+  ui::input_source_t _body{ui::focusable};
+  ui::input_source_t _thumb;
   int _sort = 3;
   bool _descending = true;
   float _scroll = 0;
@@ -735,7 +735,7 @@ struct task_manager_t
 
   // The widgets.
   ui::button_t performance_tab, processes_tab;
-  ui::pressable_t cpu_card, memory_card;
+  ui::input_source_t cpu_card, memory_card;
   chart_t cpu_chart, memory_chart, cpu_spark, memory_spark, swap_spark, cost_spark, process_chart;
   std::deque<chart_t> core_charts;
   ui::combobox_t core_mode_box;
@@ -743,7 +743,7 @@ struct task_manager_t
   ui::checkbox_t running_box;
   process_table_t table;
   ui::text_edit_t activity;
-  ui::pressable_t heat_area;
+  ui::input_source_t heat_area;
 
   static std::vector<float> values(const std::deque<float> &d)
   {
@@ -823,7 +823,7 @@ struct task_manager_t
 
   // ---- views
 
-  ui::node_t card(const ui::pressable_t *source, bool chosen, std::string title, std::string value, std::string detail, const chart_t &spark, chart_t::props_t spark_props) const
+  ui::node_t card(const ui::input_source_t *source, bool chosen, std::string title, std::string value, std::string detail, const chart_t &spark, chart_t::props_t spark_props) const
   {
     const auto &t = ui::theme();
     return ui::box_t{.color = chosen ? panel_raised : panel,

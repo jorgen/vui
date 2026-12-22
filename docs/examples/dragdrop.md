@@ -54,7 +54,7 @@ const bool started = ui::start_drag(scope, std::move(data), allowed);
 `data` is a `vui::drag_data_t`: paths, text, an object of the program's own, or bytes under a
 name of its choosing. `allowed` is what the target may do with it.
 
-When the drag ends, the same pressable gets its `end`, with what the target did:
+When the drag ends, the same input source gets its `end`, with what the target did:
 
 <!-- from: examples/ui_dragdrop.cpp -->
 ```cpp
@@ -70,7 +70,7 @@ A move of text is the source's to finish. Here it takes the chip off the tray.
 
 ## The target side
 
-Every zone is a pressable, and one subscription hears them all:
+Every zone is an input source, and one subscription hears them all:
 
 <!-- from: examples/ui_dragdrop.cpp -->
 ```cpp

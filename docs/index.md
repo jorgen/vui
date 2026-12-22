@@ -32,7 +32,7 @@ a coroutine that waits for events and changes the state.
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {

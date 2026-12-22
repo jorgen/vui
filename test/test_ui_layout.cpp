@@ -240,7 +240,7 @@ TEST_CASE("ui layout: pressing what is drawn on a button presses the button")
   struct button_t
   {
     int count = 0;
-    ui::pressable_t press;
+    ui::input_source_t press;
 
     ui::node_t view() const
     {
@@ -624,7 +624,7 @@ namespace
 struct heat_t
 {
   std::shared_ptr<ui::heatmap_data_t> data = std::make_shared<ui::heatmap_data_t>(ui::heatmap_data_t{4, 2, {0, 0.25f, 0.5f, 1, 1, 0.5f, 0.25f, 0}, 0});
-  ui::pressable_t poke;
+  ui::input_source_t poke;
 
   ui::node_t view() const
   {

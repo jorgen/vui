@@ -54,7 +54,7 @@ loop.
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {
@@ -78,14 +78,14 @@ struct counter_t
 ```
 
 **State.** `count` is the number shown. `inc` and `dec` are
-[pressables](reference/input.md#pressable_t): the two things that can be pressed.
+[input sources](reference/input.md#input_source_t): the two things that can be pressed.
 
 **View.** `view()` returns a [row](reference/nodes.md#row_t-and-column_t) of two
 [boxes](reference/nodes.md#box_t) and a [text](reference/nodes.md#text_t). `.events = dec` ties
-the first box to the `dec` pressable. `dec.held()` is true while the button is down on that box,
+the first box to the `dec` input source. `dec.held()` is true while the button is down on that box,
 so the view makes the box darker.
 
-**Behaviour.** `behave()` subscribes to presses on both pressables and waits. Each press changes
+**Behaviour.** `behave()` subscribes to presses on both input sources and waits. Each press changes
 `count`. The coroutine woke up, so the toolkit runs `view()` again and draws the new count.
 That is all of it.
 

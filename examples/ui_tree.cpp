@@ -31,8 +31,8 @@ Copyright (c) 2026 Jørgen Lind
 // The cases differ in what the tree is and in what changes:
 //   - one cell changes: its row is told which, as props, so three views run (root, row, cell);
 //   - a box beside the tree changes: nothing in the tree does;
-//   - the whole tree is moved, every cell pressable: no view but the root's has anything new, and
-//     every pressable's box is somewhere else. By a unit a step, and back after 61 of them, so
+//   - the whole tree is moved, every cell with an input source: no view but the root's has anything new, and
+//     every input source's box is somewhere else. By a unit a step, and back after 61 of them, so
 //     that no two frames find it in the same place however many steps apart they are;
 //   - rows too small to hold a chunk of their own (G29), one cell changing: the rows' prims are all
 //     in the root's chunk;
@@ -73,7 +73,7 @@ struct case_t
   int rows;
   int cells;
   change_t change;
-  bool pressable = false;
+  bool with_input = false;
   bool lazy = false;
   int cell_height = 1;
 };
@@ -81,7 +81,7 @@ struct case_t
 constexpr case_t cases[] = {
   {"one cell changes", 400, 250, change_t::cell},
   {"a box beside the tree changes", 400, 250, change_t::beside},
-  {"moved a unit, every cell pressable", 400, 250, change_t::moved, true},
+  {"moved a unit, every cell with an input source", 400, 250, change_t::moved, true},
   {"rows of 50 in one chunk, one cell changes", 2000, 50, change_t::cell},
   {"100,000 lazy rows, a box beside changes", 100000, 4, change_t::beside, false, true, 2},
   {"a box in one row changes", 400, 250, change_t::in_row},
@@ -119,12 +119,12 @@ struct cell_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::pressable_t press;
+  ui::input_source_t press;
   ui::node_t view() const
   {
     const float warm = float(props.value % 7) / 7.0f;
     ui::box_t box{.size = {cell_width, shown->cell_height}, .color = props.value ? ui::color_t{1, warm, 0.2f, 1} : ui::color_t{0.2f, 0.5f, 0.6f, 1}};
-    if (shown->pressable)
+    if (shown->with_input)
       box.events = press;
     return box;
   }

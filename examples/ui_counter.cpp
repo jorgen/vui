@@ -88,20 +88,20 @@ std::shared_ptr<const ui::path_t> star()
   return path;
 }
 
-ui::color_t shade(const ui::pressable_t &p, ui::color_t normal, ui::color_t hover, ui::color_t held)
+ui::color_t shade(const ui::input_source_t &p, ui::color_t normal, ui::color_t hover, ui::color_t held)
 {
   return p.held() ? held : p.hovered() ? hover : normal;
 }
 
 // A button sits on a shadow that tightens as it is pressed.
-ui::shadow_t lift(const ui::pressable_t &p)
+ui::shadow_t lift(const ui::input_source_t &p)
 {
   const float height = p.held() ? 1.0f : p.hovered() ? 5.0f : 3.0f;
   return {.x = 0, .y = height, .blur = height * 1.5f, .color = {0, 0, 0, 0.6f}};
 }
 
 // A square button with its label centred on it.
-ui::node_t button(const ui::pressable_t &p, std::string label, ui::color_t normal, ui::color_t hover, ui::color_t held)
+ui::node_t button(const ui::input_source_t &p, std::string label, ui::color_t normal, ui::color_t hover, ui::color_t held)
 {
   return ui::box_t{.size = {60, 60}, .color = shade(p, normal, hover, held), .radius = 12, .shadow = lift(p), .events = p, .children = {ui::text_t{.text = std::move(label), .size = 28, .color = ink, .tight = true}}};
 }
@@ -109,8 +109,8 @@ ui::node_t button(const ui::pressable_t &p, std::string label, ui::color_t norma
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc;
-  ui::pressable_t dec;
+  ui::input_source_t inc;
+  ui::input_source_t dec;
 
   ui::node_t view() const
   {

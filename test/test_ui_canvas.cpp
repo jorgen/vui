@@ -501,7 +501,7 @@ struct cells_t
   ui::font_t font;
   std::shared_ptr<const ui::paint_t> grid;
   bool cursor = true;
-  ui::pressable_t blink;
+  ui::input_source_t blink;
 
   void paint(const std::string &text)
   {

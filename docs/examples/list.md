@@ -29,7 +29,7 @@ struct row_t
   int number = 0;
   int count = 0;
   std::string status;
-  ui::pressable_t select, inc, dec, work, remove;
+  ui::input_source_t select, inc, dec, work, remove;
 ```
 
 A row has its own state, `count` and `status`, which no one else needs. Whether it is selected
@@ -42,7 +42,7 @@ is not its own to decide: the list knows, and tells the row through `props`.
 struct app_t
 {
   ui::list_t<row_t> rows;
-  ui::pressable_t add;
+  ui::input_source_t add;
   int next = 1;
   const row_t *selected = nullptr;
 
@@ -85,7 +85,7 @@ ui::behaviour_t watch_row(ui::scope_t &, row_t &row)
 }
 ```
 
-The list spawns one `watch_row` for each row it adds. Two components subscribing to pressables
+The list spawns one `watch_row` for each row it adds. Two components subscribing to input sources
 of the same row is fine: each subscription has its own queue.
 
 `rows.erase(row)` unmounts the row. Its behaviour stops at its next `co_await`, and the row is

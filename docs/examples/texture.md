@@ -62,7 +62,7 @@ void draw(ui::scope_t &scope)
 }
 ```
 
-`area` is a pressable on the box the picture fills. `area.laid_out()` is that box in layout
+`area` is an input source on the box the picture fills. `area.laid_out()` is that box in layout
 units, and times `scope.scale()` it is the box in pixels. Drawing at that size keeps the picture
 sharp.
 

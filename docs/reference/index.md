@@ -22,7 +22,7 @@ as it stands in the header, then says what it does.
 | --- | --- |
 | [Components](components.md) | Views, behaviours, scopes, mounting children, props, lists. |
 | [Nodes](nodes.md) | What a view returns: boxes, rows, columns, text, images, plots, a canvas. |
-| [Input](input.md) | Pressables, the toolkit's events, subscribing, merging, timers. |
+| [Input](input.md) | Input sources, the toolkit's events, subscribing, merging, timers. |
 | [Mounts](mounts.md) | Scaled, popup, lazy and dockable children. |
 | [Widgets](widgets.md) | Label, button, checkbox, combobox, line edit, text edit, menu, drawer, file dialog. |
 | [Drag and drop](drag-and-drop.md) | Dragging out of a program, into it and inside it. |

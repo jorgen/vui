@@ -53,7 +53,7 @@ constexpr ui::color_t accent{0.3f, 0.5f, 0.9f, 1};
 struct feed_t
 {
   vio::tcp_reader_t *reader = nullptr;
-  ui::pressable_t clear;
+  ui::input_source_t clear;
   std::deque<std::string> log;
   std::uint64_t seconds = 0;
   int received = 0;

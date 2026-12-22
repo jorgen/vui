@@ -91,8 +91,8 @@ python -m http.server -d build/docs
 - Text widgets (G50) are fixed-width: `text_t::advance` puts text on a grid, so caret and selection
   are column arithmetic. A text input reads `typing_event_t`, never a merge of keys and text,
   which reorders them. A box that moves runs its view again only once something has called
-  `bounds()` or `laid_out()` on its pressable (G113). A view that sizes itself from
-  `pressable_t::bounds()` must not place anything that can grow the box being measured, or it
+  `bounds()` or `laid_out()` on its input source (G113). A view that sizes itself from
+  `input_source_t::bounds()` must not place anything that can grow the box being measured, or it
   grows every frame; put it in a `box_t{.clip = true}` that has a size of its own or is given
   one, which then does not grow to fit its children (a clipping box with neither is as large as
   its content).
@@ -256,12 +256,12 @@ python -m http.server -d build/docs
   box takes presses, and `add_drawn` puts it in `drawn_t::press`, the box that hit testing goes
   down by (`runtime_t::at`), so anything new that takes presses has to be in both or a press
   misses it; `page_t::aimed` is what lets a box start to take presses with its prims as they
-  were. A pressable's box is placed by `update_bounds`, which passes over a slot that is drawn
+  were. An input source's box is placed by `update_bounds`, which passes over a slot that is drawn
   where it was unless `mark()` reached it (`unplace`): whatever moves or cuts a box without
   marking its slot, and without moving where the slot is drawn, leaves `bounds()` as it was.
   `all()` is the list of every box and is made only when called: use `at()` for what is at a
-  point and `owner_of()` for the slot that shows a pressable. Every frame calls it while any
-  pressable in the process names drag formats (`take_formats`, counted in
+  point and `owner_of()` for the slot that shows an input source. Every frame calls it while any
+  input source in the process names drag formats (`take_formats`, counted in
   `detail::formats_named`, G119), so a test that measures what a frame goes through must not
   leave one alive, nor keep anything else of the process's that changes what a frame does:
   the suite runs in the order of its files' names, which is another order on each system, and

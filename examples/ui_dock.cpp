@@ -97,7 +97,7 @@ ui::dock_style_t log_tabs()
 struct files_t
 {
   std::vector<std::string> names{"main.cpp", "window.cpp", "layout.cpp", "renderer.cpp", "README.md"};
-  std::vector<ui::pressable_t> rows = std::vector<ui::pressable_t>(5);
+  std::vector<ui::input_source_t> rows = std::vector<ui::input_source_t>(5);
   std::size_t picked = 0;
 
   ui::node_t view() const
@@ -197,7 +197,7 @@ struct app_t
   counter_t notes{.what = "Notes"};
   ui::button_t reset;
   // Where the console's home is, for the test to find its tab.
-  ui::pressable_t console_home;
+  ui::input_source_t console_home;
   bool test = false;
   int *failures = nullptr;
 

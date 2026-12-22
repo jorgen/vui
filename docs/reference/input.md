@@ -1,18 +1,18 @@
 # Input
 
-How a component hears from the user: pressables, the events they send, and the ways to wait for
+How a component hears from the user: input sources, the events they send, and the ways to wait for
 them.
 
 `#include <vui/ui/ui.h>`, namespace `vui::ui`
 
-## `pressable_t`
+## `input_source_t`
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
-pressable_t() = default;
-explicit pressable_t(focusable_t) noexcept
-explicit pressable_t(text_input_t) noexcept
-explicit pressable_t(raw_input_t) noexcept
+input_source_t() = default;
+explicit input_source_t(focusable_t) noexcept
+explicit input_source_t(text_input_t) noexcept
+explicit input_source_t(raw_input_t) noexcept
 
 bool hovered() const noexcept
 bool held() const noexcept
@@ -29,15 +29,15 @@ drop_action_t drop_answer() const noexcept
 void take_formats(std::vector<std::string> names);
 ```
 
-Something the user can act on. A pressable is a member of a component, and a
+Something the user can act on. An input source is a member of a component, and a
 [box](nodes.md#box_t) names it in its `events` field. Input on the box then arrives at the
-pressable, and a behaviour reads it with [`ui::subscribe`](#uisubscribe).
+input source, and a behaviour reads it with [`ui::subscribe`](#uisubscribe).
 
 ```cpp
 struct toggle_t
 {
   bool on = false;
-  ui::pressable_t button;
+  ui::input_source_t button;
 
   ui::node_t view() const
   {
@@ -83,13 +83,13 @@ inline constexpr text_input_t text_input{};
 inline constexpr raw_input_t raw_input{};
 ```
 
-A plain pressable takes no focus. Construct one with a tag to make it take the keyboard:
+A plain input source takes no focus. Construct one with a tag to make it take the keyboard:
 
 | Declaration | Behaviour |
 | --- | --- |
-| `ui::pressable_t button{ui::focusable};` | Takes focus by a press or by Tab. Space presses it. It is sent every key as a `key_event_t`. |
-| `ui::pressable_t field{ui::text_input};` | Also sent keys and typed text together, as [`typing_event_t`](#typing_event_t). Space is text. |
-| `ui::pressable_t terminal{ui::raw_input};` | A text input that keeps Tab too, so the keyboard cannot move focus off it. |
+| `ui::input_source_t button{ui::focusable};` | Takes focus by a press or by Tab. Space presses it. It is sent every key as a `key_event_t`. |
+| `ui::input_source_t field{ui::text_input};` | Also sent keys and typed text together, as [`typing_event_t`](#typing_event_t). Space is text. |
+| `ui::input_source_t terminal{ui::raw_input};` | A text input that keeps Tab too, so the keyboard cannot move focus off it. |
 
 Tab and Shift+Tab move through the focusable boxes in the order they are drawn.
 
@@ -97,11 +97,11 @@ Tab and Shift+Tab move through the focusable boxes in the order they are drawn.
 
 <!-- from: src/vui/ui/ui.h -->
 ```cpp
-void request_focus(scope_t &scope, const pressable_t &source)
+void request_focus(scope_t &scope, const input_source_t &source)
 ```
 
-Gives a pressable the keyboard from a behaviour. It takes effect once a box showing the
-pressable has been drawn, so it works for a field that has only just appeared.
+Gives an input source the keyboard from a behaviour. It takes effect once a box showing the
+input source has been drawn, so it works for a field that has only just appeared.
 
 ## Waiting for events
 
@@ -126,8 +126,8 @@ while (auto press = co_await presses)
   count += press->source == &inc ? 1 : -1;
 ```
 
-Every toolkit event has a `source`: the pressable it happened on. That is how one subscription
-over several pressables tells them apart.
+Every toolkit event has a `source`: the input source it happened on. That is how one subscription
+over several input sources tells them apart.
 
 A subscription queues what arrives while nobody waits, so no event is lost while the behaviour
 is busy. One coroutine at a time should await it.
@@ -203,7 +203,7 @@ line ending. The reader must outlive the scope, and is cancelled with it.
 
 ## Events
 
-Each event below is sent by a pressable. Positions are in layout units from the window's top
+Each event below is sent by an input source. Positions are in layout units from the window's top
 left; subtract `source->bounds()` for a position inside the box. An event type costs nothing
 until something subscribes to it.
 
@@ -213,13 +213,13 @@ until something subscribes to it.
 ```cpp
 struct press_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
 };
 ```
 
 The left button was pressed and released on the same box. Releasing elsewhere abandons the
-press. Space on a focused pressable presses it too.
+press. Space on a focused input source presses it too.
 
 ### `drag_event_t`
 
@@ -234,7 +234,7 @@ enum class drag_phase_t : std::uint8_t
 
 struct drag_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   drag_phase_t phase = drag_phase_t::begin;
   point_t position;
   modifier_t modifiers = modifier_t::none;
@@ -243,7 +243,7 @@ struct drag_event_t
 };
 ```
 
-The left button on a pressable, in full: `begin` when it goes down, `move` for each pointer move
+The left button on an input source, in full: `begin` when it goes down, `move` for each pointer move
 while it stays down, wherever the pointer goes, and `end` on release. Use it for a slider, a
 splitter, or selecting text. `clicks` is 2 on a double click and 3 on a triple.
 
@@ -256,13 +256,13 @@ became.
 ```cpp
 struct hover_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
   bool inside = true;
 };
 ```
 
-Where the pointer is over a pressable: sent on each move there, and once with `inside` false
+Where the pointer is over an input source: sent on each move there, and once with `inside` false
 when it leaves. Use it for a value under a chart's crosshair. To colour a box under the pointer,
 `hovered()` is enough.
 
@@ -272,7 +272,7 @@ when it leaves. Use it for a value under a chart's crosshair. To colour a box un
 ```cpp
 struct wheel_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   double dx = 0;
   double dy = 0;
   point_t position;
@@ -281,7 +281,7 @@ struct wheel_event_t
 ```
 
 The wheel, in lines. Positive `dy` is away from the user, which brings what is above into view.
-It goes to the topmost pressable under the pointer that has a wheel subscriber, so a scrolling
+It goes to the topmost input source under the pointer that has a wheel subscriber, so a scrolling
 area inside another takes the wheel first.
 
 ### `context_event_t`
@@ -290,7 +290,7 @@ area inside another takes the wheel first.
 ```cpp
 struct context_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
   modifier_t modifiers = modifier_t::none;
 };
@@ -300,11 +300,11 @@ The right button was pressed: where a [context menu](widgets.md#context_menu_t) 
 
 ### `key_event_t`
 
-A focused pressable is sent every key, as the window layer's
+A focused input source is sent every key, as the window layer's
 [`key_event_t`](events.md#key_event_t):
 
 ```cpp
-ui::pressable_t list{ui::focusable};
+ui::input_source_t list{ui::focusable};
 
 auto keys = ui::subscribe<vui::key_event_t>(list);
 while (auto key = co_await keys)
@@ -325,7 +325,7 @@ struct typing_event_t
 ```
 
 What a text input reads: keys and typed text in one queue, in the order they came. Sent to a
-focused pressable made with `ui::text_input` or `ui::raw_input`.
+focused input source made with `ui::text_input` or `ui::raw_input`.
 
 ### `navigate_event_t`
 
@@ -333,14 +333,14 @@ focused pressable made with `ui::text_input` or `ui::raw_input`.
 ```cpp
 struct navigate_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   bool forward = false;
   point_t position;
   modifier_t modifiers = modifier_t::none;
 };
 ```
 
-The mouse's back or forward button, pressed over a pressable.
+The mouse's back or forward button, pressed over an input source.
 
 ### `mouse_event_t`
 
@@ -355,7 +355,7 @@ enum class mouse_phase_t : std::uint8_t
 
 struct mouse_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   mouse_phase_t phase = mouse_phase_t::press;
   button_t button = button_t::left;
   point_t position;
@@ -374,20 +374,20 @@ context events, not in their place.
 ```cpp
 struct bounds_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   rect_t bounds;
   rect_t laid_out;
 };
 ```
 
-The box that shows a pressable moved or changed size, or the window's scale changed. It is for a
+The box that shows an input source moved or changed size, or the window's scale changed. It is for a
 behaviour that makes something to fit the box, such as a
 [texture](run.md#your-own-gpu-code) drawn at the size it is shown. A view needs no event: it
 reads `bounds()`.
 
 ### `drop_event_t`
 
-Something was dragged over a pressable. See [Drag and drop](drag-and-drop.md#taking-a-drop).
+Something was dragged over an input source. See [Drag and drop](drag-and-drop.md#taking-a-drop).
 
 ## Window events from a behaviour
 

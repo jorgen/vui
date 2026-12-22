@@ -143,7 +143,7 @@ public:
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  pressable_t press{focusable};
+  input_source_t press{focusable};
 
   [[nodiscard]] node_t view() const;
 };
@@ -173,7 +173,7 @@ public:
   behaviour_t behave(scope_t &scope);
 
 private:
-  pressable_t _press{focusable};
+  input_source_t _press{focusable};
   // What it last asked for, until its next view: two presses in one turn both see the props of
   // the frame before, so the second must ask from what the first asked, not from those.
   mutable std::optional<bool> _asked;
@@ -205,7 +205,7 @@ public:
   explicit menu_t(std::size_t rows);
 
   props_t props;
-  std::deque<pressable_t> rows;
+  std::deque<input_source_t> rows;
 
   [[nodiscard]] node_t view() const;
 };
@@ -319,8 +319,8 @@ private:
     return _asked.value_or(props.selected);
   }
 
-  pressable_t _field{focusable};
-  pressable_t _dismiss;
+  input_source_t _field{focusable};
+  input_source_t _dismiss;
   std::shared_ptr<detail::menu_t> _menu;
   int _highlight = -1;
   mutable std::optional<int> _asked;
@@ -381,7 +381,7 @@ public:
   };
   props_t props;
   event_source_t<menu_choice_t> chosen;
-  pressable_t dismiss;
+  input_source_t dismiss;
 
   [[nodiscard]] node_t view() const;
   behaviour_t behave(scope_t &scope);
@@ -409,9 +409,9 @@ private:
     [[nodiscard]] node_t view() const;
   };
   submenu_t _submenu;
-  std::array<pressable_t, max_items> _rows;
-  std::array<pressable_t, max_items> _sub_rows;
-  pressable_t _panel;
+  std::array<input_source_t, max_items> _rows;
+  std::array<input_source_t, max_items> _sub_rows;
+  input_source_t _panel;
   int _highlight = -1;
   // The submenu showing, by its row, and the row lit in it by the keyboard.
   int _open = -1;
@@ -453,11 +453,11 @@ public:
   [[nodiscard]] node_t view() const;
   behaviour_t behave(scope_t &scope);
 
-  [[nodiscard]] const pressable_t &field() const noexcept
+  [[nodiscard]] const input_source_t &field() const noexcept
   {
     return _field;
   }
-  [[nodiscard]] pressable_t &field() noexcept
+  [[nodiscard]] input_source_t &field() noexcept
   {
     return _field;
   }
@@ -483,7 +483,7 @@ public:
 private:
   void keep_caret_in_view();
 
-  pressable_t _field{text_input};
+  input_source_t _field{text_input};
   // The text as edited since the last view. That view put it back to the props, so an edit the
   // parent never applied is undone there.
   mutable detail::text_editor_t _editor{false};
@@ -555,7 +555,7 @@ public:
   {
     return _editor.caret;
   }
-  [[nodiscard]] const pressable_t &area() const noexcept
+  [[nodiscard]] const input_source_t &area() const noexcept
   {
     return _area;
   }
@@ -589,8 +589,8 @@ private:
   void trim();
   void edited_externally(scope_t &scope);
 
-  pressable_t _area{text_input};
-  pressable_t _thumb;
+  input_source_t _area{text_input};
+  input_source_t _thumb;
   detail::text_editor_t _editor{true};
   float _scroll_x = 0;
   float _scroll_y = 0;
@@ -665,10 +665,10 @@ private:
   [[nodiscard]] float out(clock_t::time_point now) const noexcept;
   [[nodiscard]] float scroll_limit() const noexcept;
 
-  pressable_t _handle{focusable};
-  pressable_t _edge;
-  pressable_t _body;
-  pressable_t _content;
+  input_source_t _handle{focusable};
+  input_source_t _edge;
+  input_source_t _body;
+  input_source_t _content;
   float _scroll = 0;
   // Whether it asked to be open, until its next view: as a checkbox's.
   mutable std::optional<bool> _asked;
@@ -729,12 +729,12 @@ public:
   {
     return _entries;
   }
-  // The pressables a test or a parent may need: the list, and the button that answers.
-  [[nodiscard]] const pressable_t &list() const noexcept
+  // The input sources a test or a parent may need: the list, and the button that answers.
+  [[nodiscard]] const input_source_t &list() const noexcept
   {
     return _list;
   }
-  [[nodiscard]] const pressable_t &accept_button() const noexcept
+  [[nodiscard]] const input_source_t &accept_button() const noexcept
   {
     return _accept.press;
   }
@@ -748,7 +748,7 @@ private:
   behaviour_t watch_path(scope_t &scope);
   behaviour_t watch_name(scope_t &scope);
   behaviour_t watch_filter(scope_t &scope);
-  behaviour_t watch_escape(scope_t &scope, pressable_t &source);
+  behaviour_t watch_escape(scope_t &scope, input_source_t &source);
 
   void navigate(std::string folder);
   void reload();
@@ -791,7 +791,7 @@ private:
   button_t _up;
   button_t _cancel;
   button_t _accept;
-  pressable_t _list{focusable};
+  input_source_t _list{focusable};
 };
 
 // A file dialog for `parent` (G81): the window system's own where there is one, and otherwise a

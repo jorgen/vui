@@ -129,7 +129,7 @@ are boxes.
 | `radius` | Rounds the corners. |
 | `border_width`, `border_color` | A border inside the edge. |
 | `shadow` | A soft shadow under the box. |
-| `events` | A [`pressable_t`](input.md#pressable_t): where input on this box goes. `.events = inc`. |
+| `events` | A [`input_source_t`](input.md#input_source_t): where input on this box goes. `.events = inc`. |
 | `cursor` | The pointer's shape over the box. |
 | `on_press` | A function to run when the box is pressed. Its component's view runs again after. For anything longer than one line, subscribe in `behave()`. |
 | `grow` | In a row or column, the share of spare room this box takes. See [Sharing space](#sharing-space). |

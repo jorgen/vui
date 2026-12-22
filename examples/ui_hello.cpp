@@ -39,7 +39,7 @@ constexpr ui::color_t dark_green{0.12f, 0.45f, 0.2f, 1};
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {

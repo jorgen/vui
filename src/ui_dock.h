@@ -50,7 +50,7 @@ std::shared_ptr<dock_manager_t> make_dock_manager(runtime_t &host);
 // home. The runtime puts it in the view's output in place of the mount it was given.
 [[nodiscard]] mount_t dock_site(dock_manager_t &manager, const mount_t &declared);
 
-// Whether a drag is a panel's, and so the manager's to answer rather than a pressable's.
+// Whether a drag is a panel's, and so the manager's to answer rather than an input source's.
 [[nodiscard]] bool dock_carries(const drag_data_t &data) noexcept;
 
 // A panel is dragged over a runtime's window, at `position` in layout units: what the window
@@ -85,10 +85,10 @@ void runtime_wake(runtime_t &runtime) noexcept;
 [[nodiscard]] point_t runtime_to_window(const runtime_t &runtime, point_t logical) noexcept;
 // The window's size in layout units, as it was last laid out.
 [[nodiscard]] extent_t runtime_extent(const runtime_t &runtime) noexcept;
-// Where the last layout put a mounted component, in layout units. A pressable's bounds do not say
-// it for a box with no size, which is what a home with nothing in it is. Nothing for a component
-// the layout did not reach: not mounted, far out of sight (a tab that is not shown), or with its
-// corner cut away by a clip.
+// Where the last layout put a mounted component, in layout units. An input source's bounds do not
+// say it for a box with no size, which is what a home with nothing in it is. Nothing for a
+// component the layout did not reach: not mounted, far out of sight (a tab that is not shown), or
+// with its corner cut away by a clip.
 [[nodiscard]] std::optional<rect_t> runtime_placed(const runtime_t &runtime, void *component, node_t (*view)(const void *));
 
 // Move a mounted component, with everything mounted under it, from one runtime to another: slots,

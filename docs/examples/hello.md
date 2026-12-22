@@ -18,7 +18,7 @@ A window with one component in it: two boxes to press and a count.
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {
@@ -73,7 +73,7 @@ window when the user asks, and that ends `ui::run`.
 
 ## Try
 
-- Add a third box that sets the count to zero. It needs a pressable, a box and one more branch
+- Add a third box that sets the count to zero. It needs an input source, a box and one more branch
   in the loop.
 - Replace `dec.held()` with `dec.hovered()` and move the pointer over the box.
 
@@ -82,5 +82,5 @@ window when the user asks, and that ends `ui::run`.
 - [Components](../reference/components.md): views, behaviours and scopes.
 - [`box_t`](../reference/nodes.md#box_t), [`row_t`](../reference/nodes.md#row_t-and-column_t)
   and [`text_t`](../reference/nodes.md#text_t).
-- [`pressable_t`](../reference/input.md#pressable_t) and
+- [`input_source_t`](../reference/input.md#input_source_t) and
   [`ui::subscribe`](../reference/input.md#uisubscribe).

@@ -47,7 +47,7 @@ namespace
 struct seen_t
 {
   ui::rect_t rect;
-  const ui::pressable_t *source = nullptr;
+  const ui::input_source_t *source = nullptr;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &)>;
@@ -107,7 +107,7 @@ void key(vui::window_t &window, vui::key_t k, vui::modifier_t modifiers = vui::m
 }
 
 // The rect of the first box reporting to `source`.
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::pressable_t *source)
+ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
 {
   for (const auto &s : seen)
   {
@@ -117,7 +117,7 @@ ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::pressable_t *sourc
   return {};
 }
 
-std::size_t count_of(const std::vector<seen_t> &seen, const ui::pressable_t *source)
+std::size_t count_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
 {
   std::size_t n = 0;
   for (const auto &s : seen)
@@ -130,7 +130,7 @@ TEST_CASE("ui focus: Tab walks the focusable boxes in drawing order, and Space p
 {
   struct root_t
   {
-    ui::pressable_t a{ui::focusable}, b, c{ui::focusable};
+    ui::input_source_t a{ui::focusable}, b, c{ui::focusable};
     int presses_a = 0, presses_c = 0;
 
     ui::node_t view() const
@@ -178,7 +178,7 @@ TEST_CASE("ui raw input: keeps Tab and Shift+Tab, in order with its text, and fo
 {
   struct root_t
   {
-    ui::pressable_t terminal{ui::raw_input}, other{ui::focusable};
+    ui::input_source_t terminal{ui::raw_input}, other{ui::focusable};
     std::vector<std::string> typed;
 
     ui::node_t view() const
@@ -223,11 +223,11 @@ TEST_CASE("ui raw input: keeps Tab and Shift+Tab, in order with its text, and fo
         });
 }
 
-TEST_CASE("ui raw input: every mouse button is pressed and released on the pressable that took it")
+TEST_CASE("ui raw input: every mouse button is pressed and released on the input source that took it")
 {
   struct root_t
   {
-    ui::pressable_t terminal, beside;
+    ui::input_source_t terminal, beside;
     std::vector<ui::mouse_event_t> events;
     int contexts = 0;
     int navigates = 0;
@@ -315,10 +315,10 @@ TEST_CASE("ui raw input: every mouse button is pressed and released on the press
 // What a popup covers cannot be seen, so a drag over the popup is not over what lies under it.
 TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
 {
-  // Most of the popup is no pressable: the drag below is over its plain part.
+  // Most of the popup is no input source: the drag below is over its plain part.
   struct menu_t
   {
-    ui::pressable_t item;
+    ui::input_source_t item;
     ui::node_t view() const
     {
       return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .align_x = ui::align_t::end, .align_y = ui::align_t::end, .children = {ui::box_t{.size = {20, 20}, .events = item}}};
@@ -327,7 +327,7 @@ TEST_CASE("ui popup: a drag over a popup does not reach a drop target under it")
   struct root_t
   {
     std::shared_ptr<menu_t> menu = std::make_shared<menu_t>();
-    ui::pressable_t under, close;
+    ui::input_source_t under, close;
     bool open = true;
     int heard = 0;
 
@@ -398,7 +398,7 @@ TEST_CASE("ui popup: takes no room, is drawn last and kept in the window, and a 
 {
   struct menu_t
   {
-    ui::pressable_t item;
+    ui::input_source_t item;
     ui::node_t view() const
     {
       return ui::box_t{.size = {150, 100}, .color = {1, 0, 0, 1}, .events = item};
@@ -407,7 +407,7 @@ TEST_CASE("ui popup: takes no room, is drawn last and kept in the window, and a 
   struct root_t
   {
     std::shared_ptr<menu_t> menu = std::make_shared<menu_t>();
-    ui::pressable_t under, close;
+    ui::input_source_t under, close;
     bool open = true;
     int under_presses = 0, closes = 0;
 
@@ -560,7 +560,7 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
         {
           const auto after_rect = rect_of(seen, &root.after.press);
           REQUIRE(after_rect.width > 0);
-          // The field is the box that is neither the button nor anything else pressable yet.
+          // The field is the box that is neither the button nor anything else input source yet.
           ui::rect_t field;
           for (const auto &s : seen)
           {
@@ -637,7 +637,7 @@ TEST_CASE("ui widgets: a combobox opens over what follows, picks by pointer and 
 
 namespace
 {
-// The rect of the first box of this size: for a widget's parts, whose pressables are its own.
+// The rect of the first box of this size: for a widget's parts, whose input sources are its own.
 ui::rect_t rect_sized(const std::vector<seen_t> &seen, int width, int height)
 {
   for (const auto &s : seen)
@@ -673,7 +673,7 @@ struct drawer_content_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::pressable_t inside;
+  ui::input_source_t inside;
 
   ui::node_t view() const
   {
@@ -687,7 +687,7 @@ struct drawer_root_t
 {
   ui::drawer_t drawer;
   drawer_content_t content;
-  ui::pressable_t under{ui::focusable};
+  ui::input_source_t under{ui::focusable};
   bool open = true;
   int width = 200;
   int content_height = 50;
@@ -740,7 +740,7 @@ struct drawer_root_t
 struct empty_drawer_root_t
 {
   ui::drawer_t drawer;
-  ui::pressable_t area;
+  ui::input_source_t area;
 
   ui::node_t view() const
   {

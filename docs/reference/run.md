@@ -264,7 +264,7 @@ The texture is read when a frame is drawn. To show a new picture, draw into the 
 the component: resume its behaviour, or call
 [`scope.invalidate()`](components.md#scope_t). The node stays the same.
 
-To draw at the size the texture is shown, give its box a pressable. `laid_out()` times
+To draw at the size the texture is shown, give its box an input source. `laid_out()` times
 `scope.scale()` is the box in pixels, and a
 [`bounds_event_t`](input.md#bounds_event_t) says when that changed.
 [The texture example](../examples/texture.md) does all of this with Direct3D 11.

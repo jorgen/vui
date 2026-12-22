@@ -170,7 +170,7 @@ A component is one struct that holds its state, a `view()` that describes it, an
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {
@@ -244,11 +244,11 @@ while (auto pick = co_await picks)
   quality = int(pick->index);
 ```
 
-Two things in the runtime exist for them. **Focus**: a `pressable_t{ui::focusable}` is focused by a
-press or by Tab, is sent every key as a source of `key_event_t`, and is pressed by Space. **Popups**:
-`ui::mount(menu).on_top(dismiss)` is placed by its parent but takes no room, is drawn and hit-tested
-over everything, is kept inside the window, and sends a press anywhere outside it to `dismiss`.
-`examples/ui_widgets.cpp` is a settings form using all three.
+Two things in the runtime exist for them. **Focus**: a `input_source_t{ui::focusable}` is focused by
+a press or by Tab, is sent every key as a source of `key_event_t`, and is pressed by Space.
+**Popups**: `ui::mount(menu).on_top(dismiss)` is placed by its parent but takes no room, is drawn
+and hit-tested over everything, is kept inside the window, and sends a press anywhere outside it to
+`dismiss`. `examples/ui_widgets.cpp` is a settings form using all three.
 
 `drawer_t` (G110) is a widget that holds a component of the program's: a panel over the left edge
 of the box it is put in, with the controls beside a picture in it. Its content is a mount among
@@ -289,7 +289,7 @@ fixed-width font so that a column is an advance and caret, selection and slicing
 The line edit is controlled like the rest. The text edit holds its own lines, because a document
 copied through props costs as much as the document, and a parent changes it through methods that
 take a scope. What the runtime gained for them: `box_t::clip`, a grid mode on `text_t`, drag,
-wheel and ordered `typing_event_t` input on pressables, `pressable_t::bounds()`, and
+wheel and ordered `typing_event_t` input on input sources, `input_source_t::bounds()`, and
 `ui::invalidate(scope, component)`. `examples/ui_text.cpp` shows them together.
 
 ### Cells
@@ -310,19 +310,19 @@ paint->line(ui::line_style_t::curly, x, y + cell.underline, cell.width, cell.und
 // in view(): ui::canvas_t{size, paint}
 ```
 
-`font_t::styled` finds a family's bold and italic files, or synthesizes them (G75);
-`cell_metrics` gives a cell of whole pixels with the font's own decoration places (G74, G76); a
-code point the font lacks comes from a short list of system fonts (G77). For its input a terminal
-takes `pressable_t{ui::raw_input}`, which keeps Tab, and `mouse_event_t`, every button pressed and
-released on the pressable that took it (G78). `examples/ui_cells.cpp` draws a styled grid with all of
-it.
+`font_t::styled` finds a family's bold and italic files, or synthesizes them (G75); `cell_metrics`
+gives a cell of whole pixels with the font's own decoration places (G74, G76); a code point the font
+lacks comes from a short list of system fonts (G77). For its input a terminal takes
+`input_source_t{ui::raw_input}`, which keeps Tab, and `mouse_event_t`, every button pressed and
+released on the input source that took it (G78). `examples/ui_cells.cpp` draws a styled grid with
+all of it.
 
 ### Two trees
 
 - The **component tree** is retained. `ui::run` owns the root, children are members of their
   parent, and `ui::list_t<T>` holds dynamic children at stable addresses. Identity is that stable
   ownership, so there are no reconciliation keys and no diffing. Interaction state (hovered, held,
-  focused) lives in the event source, for example `pressable_t`, which a view may read.
+  focused) lives in the event source, for example `input_source_t`, which a view may read.
 - The **node tree** is disposable. Each component caches its last `view()` output. A
   `ui::mount(child)` in that output is a reference to the child component, not the child's nodes.
 
@@ -481,7 +481,7 @@ scrolling regions and plot areas will need.
    (G112) is the exception to the order above: steps 1 and 2 skip its view and give it its stated
    size, and it is here, where its place in the window is first known, that its view runs and it
    is laid out, if it is in view; one that is far out of view lets go of what it had.
-5. Each pressable is told where its box is and which slot shows it (G117). The slots that moved
+5. Each input source is told where its box is and which slot shows it (G117). The slots that moved
    or changed are gone through; one that is drawn where it was, cut as it was, with nothing
    changed in it or below it, is passed over with all it mounts. No view runs for it. There is
    no list of every box unless something asks for one (`on_layout`, Tab, views that name what
@@ -714,7 +714,7 @@ run in turn, again with other work on the machine:
 | dragging a chip, all in view | 0.49 | 0.52 |
 | typing into a label, zoomed in | 4.60 | 4.55 |
 
-The chips have few pressables and no long column whose rows change, so this is what the change
+The chips have few input sources and no long column whose rows change, so this is what the change
 costs them: 0.01 to 0.02 ms of display list and 0.01 of layout. What it is for shows in
 `vui_ui_tree --bench`: with 100,000 rows in one column and a box in one of them changing,
 22.5 ms of layout and 4.6 of display list before, 0.00 and 0.06 after.

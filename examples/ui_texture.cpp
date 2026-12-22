@@ -254,7 +254,7 @@ struct viewer_t
   ui::button_t play_button;
   ui::checkbox_t round_box, half_box, bars_box;
   // The box the picture fills. Its bounds are what the picture is drawn to fit.
-  ui::pressable_t area;
+  ui::input_source_t area;
 
   ui::node_t view() const
   {

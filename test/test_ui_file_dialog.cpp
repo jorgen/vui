@@ -112,7 +112,7 @@ struct picker_root_t
 struct seen_t
 {
   ui::rect_t rect;
-  const ui::pressable_t *source = nullptr;
+  const ui::input_source_t *source = nullptr;
 };
 
 using act_t = std::function<vio::task_t<void>(vio::event_loop_t &, vui::window_t &, const std::vector<seen_t> &)>;
@@ -150,7 +150,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
   (void)co_await vio::sleep(loop, 40ms);
 }
 
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::pressable_t *source)
+ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
 {
   for (const auto &s : seen)
   {

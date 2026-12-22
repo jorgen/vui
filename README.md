@@ -141,7 +141,7 @@ constexpr ui::color_t green{0.25f, 0.75f, 0.35f, 1};
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc, dec;
+  ui::input_source_t inc, dec;
 
   ui::node_t view() const
   {

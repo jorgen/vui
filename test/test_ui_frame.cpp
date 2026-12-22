@@ -152,7 +152,7 @@ void click(vui::window_t &window, vui::point_t at)
 // and a step that each press of it moves on by one.
 struct stepper_t
 {
-  ui::pressable_t next;
+  ui::input_source_t next;
   int step = 0;
 
   [[nodiscard]] ui::node_t button() const
@@ -193,10 +193,10 @@ vio::task_t<void> press_next(vio::event_loop_t &loop, vui::window_t &window)
 
 // ---- a moved box runs its view again only for what has asked where it is
 
-// A pressable box whose view never asks where it is.
+// An input source box whose view never asks where it is.
 struct plain_t
 {
-  ui::pressable_t press;
+  ui::input_source_t press;
   mutable int views = 0;
   ui::node_t view() const
   {
@@ -208,7 +208,7 @@ struct plain_t
 // One whose view does.
 struct reader_t
 {
-  ui::pressable_t press;
+  ui::input_source_t press;
   mutable int views = 0;
   mutable ui::rect_t seen;
   ui::node_t view() const
@@ -543,7 +543,7 @@ struct leaf_t
     int value = 0;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::pressable_t press;
+  ui::input_source_t press;
   mutable int views = 0;
   int started = 0;
   int stopped = 0;
@@ -890,7 +890,7 @@ struct ticking_t
     {
     }
   }
-  ui::pressable_t never;
+  ui::input_source_t never;
 };
 
 // One whose behaviour asks for its view once more as it ends.
@@ -898,7 +898,7 @@ struct parting_t
 {
   mutable int views = 0;
   int parted = 0;
-  ui::pressable_t never;
+  ui::input_source_t never;
   ui::node_t view() const
   {
     ++views;
@@ -1012,7 +1012,7 @@ struct wide_t
   int width = 10;
   mutable int views = 0;
   ui::scope_t *scope = nullptr;
-  ui::pressable_t never;
+  ui::input_source_t never;
   ui::node_t view() const
   {
     ++views;
@@ -1114,7 +1114,7 @@ struct keeper_t
   bool holds = false;
   mutable int views = 0;
   ui::scope_t *scope = nullptr;
-  ui::pressable_t never;
+  ui::input_source_t never;
   ui::node_t view() const
   {
     ++views;
@@ -1800,7 +1800,7 @@ struct scene_step_t
 // out of the window, a scaled child, lazy rows, a wide shadow, and text. Drawn `offset` in.
 struct scene_t
 {
-  ui::pressable_t next;
+  ui::input_source_t next;
   int step = 0;
   float offset = 0;
   vui::extent_t window{300, 200};
@@ -2554,7 +2554,7 @@ namespace
 // had, or with `grows` a unit wider.
 struct cell_t
 {
-  ui::pressable_t press;
+  ui::input_source_t press;
   int presses = 0;
   bool grows = false;
   mutable int views = 0;
@@ -2603,7 +2603,7 @@ struct field_t : stepper_t
   cell_t first;
   cell_t second;
   pad_t pad;
-  ui::pressable_t close;
+  ui::input_source_t close;
   int cut = 0;
   bool open = false;
   bool backdrop = false;
@@ -2923,8 +2923,8 @@ namespace
 // next one stops it again; neither is drawn any differently for it.
 struct toggles_t
 {
-  ui::pressable_t flip;
-  ui::pressable_t target{ui::focusable};
+  ui::input_source_t flip;
+  ui::input_source_t target{ui::focusable};
   bool on = false;
   int hits = 0;
   mutable int views = 0;
@@ -3054,7 +3054,7 @@ TEST_CASE("ui frame: a component that comes to take presses, drawn as it was, is
       CHECK(toggles.target.bounds() == ui::rect_t{280, 170, 10, 10});
       CHECK(toggles.target.focused());
 
-      // The component is where it was and shows the pressable no more: nothing does, and a key
+      // The component is where it was and shows the input source no more: nothing does, and a key
       // finds the keyboard with no one.
       click(window, flip);
       co_await settle(loop);
@@ -3210,7 +3210,7 @@ namespace
 // A cell that takes a format from a drag another program brings.
 struct taker_t
 {
-  ui::pressable_t zone;
+  ui::input_source_t zone;
   ui::node_t view() const
   {
     return ui::box_t{.size = {4, 4}, .color = green, .events = zone};
@@ -3244,7 +3244,7 @@ struct taken_t : stepper_t
 // The frames of the tests above place the boxes that changed and no others. They would list
 // every box had a test before them left the toolkit looking for formats, as one did on macOS,
 // where a test that names some comes first.
-TEST_CASE("ui frame: every box is listed for the formats that views take from a drag only while a pressable names some (G119)")
+TEST_CASE("ui frame: every box is listed for the formats that views take from a drag only while an input source names some (G119)")
 {
   taken_t root;
   frames_t frames;
@@ -3290,7 +3290,7 @@ TEST_CASE("ui frame: every box is listed for the formats that views take from a 
           before = co_await press_cell(5);
           CHECK(frames.back().stats.items == 31);
 
-          // Gone: no pressable names any, and no frame lists every box.
+          // Gone: no input source names any, and no frame lists every box.
           root.taker.reset();
           before = co_await press_cell(6);
           CHECK(work_since(frames, before).boxes == 2);
@@ -3299,16 +3299,16 @@ TEST_CASE("ui frame: every box is listed for the formats that views take from a 
 
 namespace
 {
-// A box that shows the pressable it is given, and beside it one of its own that a press widens
+// A box that shows the input source it is given, and beside it one of its own that a press widens
 // by nothing: its view runs again and gives what it gave.
 struct shows_t
 {
   struct props_t
   {
-    const ui::pressable_t *shared = nullptr;
+    const ui::input_source_t *shared = nullptr;
     bool operator==(const props_t &) const = default;
   } props;
-  ui::pressable_t poke;
+  ui::input_source_t poke;
   int pokes = 0;
   mutable int views = 0;
 
@@ -3334,7 +3334,7 @@ struct wraps_t
 {
   struct props_t
   {
-    const ui::pressable_t *shared = nullptr;
+    const ui::input_source_t *shared = nullptr;
     // What it mounts is a popup, on a box of this one's own.
     bool popup = false;
     bool operator==(const props_t &) const = default;
@@ -3348,11 +3348,11 @@ struct wraps_t
   }
 };
 
-// Two showing one pressable. The one drawn first is not mounted at the second step, and is out
+// Two showing one input source. The one drawn first is not mounted at the second step, and is out
 // of the window at the fourth.
 struct twice_t : stepper_t
 {
-  ui::pressable_t shared;
+  ui::input_source_t shared;
   wraps_t one;
   shows_t other;
   // Both are popups.
@@ -3368,7 +3368,7 @@ struct twice_t : stepper_t
 };
 } // namespace
 
-TEST_CASE("ui frame: a pressable that two components show has the box of the first of them, whichever of them changes")
+TEST_CASE("ui frame: an input source that two components show has the box of the first of them, whichever of them changes")
 {
   twice_t root;
   frames_t frames;
@@ -3419,7 +3419,7 @@ TEST_CASE("ui frame: a pressable that two components show has the box of the fir
         });
 }
 
-TEST_CASE("ui frame: of two popups that show one pressable the first has its box, when it is back as it left")
+TEST_CASE("ui frame: of two popups that show one input source the first has its box, when it is back as it left")
 {
   twice_t root;
   root.popups = true;
@@ -3463,7 +3463,7 @@ struct lazily_t : stepper_t
 };
 } // namespace
 
-TEST_CASE("ui frame: a pressable in a lazy child has its box from the frame that makes the child, and none once the child is let go of")
+TEST_CASE("ui frame: an input source in a lazy child has its box from the frame that makes the child, and none once the child is let go of")
 {
   lazily_t root;
   frames_t frames;

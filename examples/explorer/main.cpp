@@ -716,7 +716,7 @@ public:
   {
     return _sort_cost;
   }
-  [[nodiscard]] ui::pressable_t &body() noexcept
+  [[nodiscard]] ui::input_source_t &body() noexcept
   {
     return _body;
   }
@@ -1494,12 +1494,12 @@ private:
   }
 
   std::vector<shell::entry_t> _entries;
-  std::array<ui::pressable_t, 4> _headers;
-  ui::pressable_t _body{ui::text_input};
-  ui::pressable_t _thumb;
+  std::array<ui::input_source_t, 4> _headers;
+  ui::input_source_t _body{ui::text_input};
+  ui::input_source_t _thumb;
   // Each column's right edge, and its width: Name's is 0 while it fills what the others leave.
   // Which edge is being dragged, from where, and the width it had then.
-  std::array<ui::pressable_t, 4> _grips;
+  std::array<ui::input_source_t, 4> _grips;
   std::array<float, 4> _widths{0, float(columns[1].width), float(columns[2].width), float(columns[3].width)};
   int _grip_column = -1;
   // A press on a row, for dragging it (G71): where, on which row, a selection kept for the drag,
@@ -1552,7 +1552,7 @@ public:
   props_t props;
   ui::event_source_t<bool> answered;
   // Everywhere outside the dialog: a press there is No.
-  ui::pressable_t dismiss;
+  ui::input_source_t dismiss;
 
   ui::node_t view() const
   {
@@ -1641,8 +1641,8 @@ struct explorer_t
 
   // The side panels' widths, and their inner edges, dragged to size them (G73).
   panel_widths_t panels;
-  ui::pressable_t sidebar_grip, details_grip;
-  const ui::pressable_t *panel_grabbed = nullptr;
+  ui::input_source_t sidebar_grip, details_grip;
+  const ui::input_source_t *panel_grabbed = nullptr;
   float panel_grab_x = 0;
   int panel_grab_width = 0, panel_grab_room = 0;
 
@@ -1690,7 +1690,7 @@ struct explorer_t
   std::string preview_key;
   int pdf_pages = 0;
   int pdf_page = 0;
-  ui::pressable_t pdf_previous, pdf_next;
+  ui::input_source_t pdf_previous, pdf_next;
 
   // The path bar while it is a field: what is typed in it, and whether it has had focus yet -- losing
   // focus after that puts the breadcrumbs back. Mutable because the view is where focus is seen.
@@ -1724,7 +1724,7 @@ struct explorer_t
   std::string rename_text;
   ui::line_edit_t rename_edit;
   // Everywhere outside the field while it is open: a press there keeps the new name.
-  ui::pressable_t rename_dismiss;
+  ui::input_source_t rename_dismiss;
   // The field in a box as wide as the Name column, a popup of its own over the row.
   struct rename_field_t
   {
@@ -1760,23 +1760,23 @@ struct explorer_t
   std::vector<shell::place_t> drives;
 
   // Widgets.
-  ui::pressable_t back_button, forward_button, up_button, home_button, refresh_button;
-  std::array<ui::pressable_t, 32> crumb_buttons;
-  std::array<ui::pressable_t, 32> place_buttons;
+  ui::input_source_t back_button, forward_button, up_button, home_button, refresh_button;
+  std::array<ui::input_source_t, 32> crumb_buttons;
+  std::array<ui::input_source_t, 32> place_buttons;
   ui::line_edit_t filter_edit;
   ui::checkbox_t hidden_box;
   file_table_t table;
   ui::text_edit_t preview;
   ui::context_menu_t menu;
   confirm_t confirm;
-  ui::pressable_t path_bar;
+  ui::input_source_t path_bar;
   // The whole window, for the mouse's back and forward buttons wherever the pointer is.
-  ui::pressable_t window_area;
+  ui::input_source_t window_area;
   // Folder sizes by path (G65), counted on a thread of their own and kept for the session.
   std::unordered_map<std::string, folder_size_t> folder_sizes;
   worker_t *sizer = nullptr;
   // The sidebar's room and its list, which scrolls inside it when the window is short.
-  ui::pressable_t sidebar_area, sidebar_content;
+  ui::input_source_t sidebar_area, sidebar_content;
   float sidebar_scroll = 0;
   ui::line_edit_t path_edit;
 
@@ -3254,7 +3254,7 @@ struct explorer_t
 
   // ---- views
 
-  static ui::node_t icon_button(const ui::pressable_t &source, const std::shared_ptr<const ui::path_t> &icon, bool enabled)
+  static ui::node_t icon_button(const ui::input_source_t &source, const std::shared_ptr<const ui::path_t> &icon, bool enabled)
   {
     const auto &t = ui::theme();
     return ui::box_t{.size = {34, 32},
@@ -3400,7 +3400,7 @@ struct explorer_t
   }
 
   // A side panel's inner edge: the gap beside it, which shows a line while it is pointed at or held.
-  ui::node_t panel_grip(const ui::pressable_t &grip) const
+  ui::node_t panel_grip(const ui::input_source_t &grip) const
   {
     const auto &t = ui::theme();
     return ui::box_t{.size = {12, 0},
@@ -4039,7 +4039,7 @@ vio::task_t<void> ui_test_panels(vio::event_loop_t &loop, vui::window_t &window,
   };
   struct side_t
   {
-    const ui::pressable_t *grip;
+    const ui::input_source_t *grip;
     int *width;
     int by;
     int expected_change;

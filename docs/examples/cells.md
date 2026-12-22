@@ -88,10 +88,10 @@ second, and each blink rebuilds only that.
 
 <!-- from: examples/ui_cells.cpp -->
 ```cpp
-ui::pressable_t input{ui::raw_input};
+ui::input_source_t input{ui::raw_input};
 ```
 
-A terminal wants every key, Tab included, and every mouse button. A pressable made with
+A terminal wants every key, Tab included, and every mouse button. An input source made with
 `ui::raw_input` gets them:
 
 <!-- from: examples/ui_cells.cpp -->

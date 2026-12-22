@@ -142,7 +142,7 @@ void click(vui::window_t &window, vui::point_t at)
 // and a step that each press of it moves on by one.
 struct stepper_t
 {
-  ui::pressable_t next;
+  ui::input_source_t next;
   int step = 0;
 
   [[nodiscard]] ui::node_t button() const
@@ -400,7 +400,7 @@ namespace
 // Grows by 15 each time a button of the root's is pressed, wherever it is itself.
 struct grown_inner_t
 {
-  ui::pressable_t *grow = nullptr;
+  ui::input_source_t *grow = nullptr;
   int width = 10;
   ui::node_t view() const
   {
@@ -427,7 +427,7 @@ struct grown_holder_t
 
 struct grown_root_t : stepper_t
 {
-  ui::pressable_t grow;
+  ui::input_source_t grow;
   grown_holder_t holder;
   grown_root_t()
   {
@@ -546,7 +546,7 @@ namespace
 {
 struct pressed_leaf_t
 {
-  ui::pressable_t press;
+  ui::input_source_t press;
   int presses = 0;
   mutable int views = 0;
   ui::node_t view() const

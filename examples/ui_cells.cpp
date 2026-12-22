@@ -243,7 +243,7 @@ struct terminal_t
   std::shared_ptr<const ui::paint_t> cells;
   bool cursor_on = true;
   std::string status = "Press keys or any mouse button over the grid; Tab stays here.";
-  ui::pressable_t input{ui::raw_input};
+  ui::input_source_t input{ui::raw_input};
 
   ui::node_t view() const
   {

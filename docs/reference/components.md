@@ -159,7 +159,7 @@ member and emits from its behaviour:
 struct stepper_t
 {
   ui::event_source_t<int> stepped;       // the parent subscribes to this
-  ui::pressable_t up, down;
+  ui::input_source_t up, down;
 
   ui::behaviour_t behave(ui::scope_t &scope)
   {

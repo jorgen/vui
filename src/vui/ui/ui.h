@@ -63,7 +63,7 @@ class gl_context_t;
 namespace vui::ui
 {
 class scope_t;
-class pressable_t;
+class input_source_t;
 class behaviour_t;
 
 namespace detail
@@ -157,21 +157,21 @@ enum class align_t : std::uint8_t
 // ---------------------------------------------------------------------------------------------
 // Event sources
 
-// A left button pressed and released on the same box. `source` is the pressable it was pressed on,
-// so one subscription over several sources can tell them apart: `press->source == &inc`. A press goes
-// to the topmost pressable under the pointer that takes it -- one that is focusable, or that something
-// subscribes to presses or drags on -- so a pressable that only tracks the pointer does not stop a
-// press reaching the one under it (G52).
+// A left button pressed and released on the same box. `source` is the input source it was pressed
+// on, so one subscription over several sources can tell them apart: `press->source == &inc`. A
+// press goes to the topmost input source under the pointer that takes it -- one that is focusable,
+// or that something subscribes to presses or drags on -- so an input source that only tracks the
+// pointer does not stop a press reaching the one under it (G52).
 struct press_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
 };
 
-// The left button on a pressable, for what a press is too coarse for: placing a caret, selecting
-// by dragging. `begin` when it goes down on the pressable, `move` for every pointer move while it
-// stays down, wherever the pointer is, and `end` when it is released. `clicks` counts quick
-// presses in the same place: 2 on a double click, 3 on a triple. Positions are window layout
+// The left button on an input source, for what a press is too coarse for: placing a caret,
+// selecting by dragging. `begin` when it goes down on the input source, `move` for every pointer
+// move while it stays down, wherever the pointer is, and `end` when it is released. `clicks` counts
+// quick presses in the same place: 2 on a double click, 3 on a triple. Positions are window layout
 // units; subtract `source->bounds()` for the box's own.
 enum class drag_phase_t : std::uint8_t
 {
@@ -182,7 +182,7 @@ enum class drag_phase_t : std::uint8_t
 
 struct drag_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   drag_phase_t phase = drag_phase_t::begin;
   point_t position;
   modifier_t modifiers = modifier_t::none;
@@ -193,28 +193,28 @@ struct drag_event_t
   drop_action_t dropped = drop_action_t::none;
 };
 
-// The right button pressed on a pressable: where a context menu opens (G53). It goes to the topmost
-// pressable under the pointer that something subscribes to context events on, so a row inside a
-// list can have a menu of its own and the list one for the rest. The position is in window layout
-// units.
+// The right button pressed on an input source: where a context menu opens (G53). It goes to the
+// topmost input source under the pointer that something subscribes to context events on, so a row
+// inside a list can have a menu of its own and the list one for the rest. The position is in window
+// layout units.
 struct context_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
   modifier_t modifiers = modifier_t::none;
 };
 
-// Where the pointer is over a pressable, sent on every move while it hovers there and once with
+// Where the pointer is over an input source, sent on every move while it hovers there and once with
 // `inside` false when it leaves (G51): a row under the pointer, a value under a chart's crosshair.
 // Only what subscribes pays for it; nothing is rebuilt for a move otherwise.
 struct hover_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   point_t position;
   bool inside = true;
 };
 
-// The box that shows a pressable is somewhere else, or another size, than a frame ago, or the
+// The box that shows an input source is somewhere else, or another size, than a frame ago, or the
 // window's scale changed and with it the box's size in pixels (G107). Sent after the layout that
 // placed it, with what bounds() and laid_out() give from then on. A view that has asked for its
 // box is rebuilt for a change of it without this (G113); this is for a behaviour that makes
@@ -223,7 +223,7 @@ struct hover_event_t
 // on, not of where the box is.
 struct bounds_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   rect_t bounds;
   rect_t laid_out;
 };
@@ -237,37 +237,37 @@ struct typing_event_t
 };
 
 // The wheel, in lines: positive `dy` is away from the user, which brings what is above into view.
-// It goes to the topmost pressable under the pointer that something subscribes to wheel events on,
-// so a scrolling area inside another takes the wheel first.
+// It goes to the topmost input source under the pointer that something subscribes to wheel events
+// on, so a scrolling area inside another takes the wheel first.
 struct wheel_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   double dx = 0;
   double dy = 0;
   point_t position;
   modifier_t modifiers = modifier_t::none;
 };
 
-// The mouse's back or forward button (G60), pressed over a pressable. Like the wheel it goes to the
-// topmost pressable under the pointer that something subscribes to these on, so a view that pages
-// can take it before the window around it does.
+// The mouse's back or forward button (G60), pressed over an input source. Like the wheel it goes to
+// the topmost input source under the pointer that something subscribes to these on, so a view that
+// pages can take it before the window around it does.
 struct navigate_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   bool forward = false;
   point_t position;
   modifier_t modifiers = modifier_t::none;
 };
 
-// Every mouse button on a pressable, raw (G78): what a terminal reports to the program in it. A
-// press of any button goes to the topmost pressable under the pointer that something subscribes to
-// mouse events on, and that pressable then has the pointer: the button's release goes to it wherever
-// the pointer is, and so does every move while a button it took is down. With no button down, a move
-// goes to the subscriber under the pointer. `held` is the buttons down after the event, a bit per
-// button_t (`1 << int(button_t::middle)`); on a move `button` is the first of them, or `other` when
-// none is. This comes besides what the buttons do otherwise -- a left press still presses, drags
-// and focuses, a right press still opens a context menu -- so a pressable takes what it wants.
-// Positions are window layout units.
+// Every mouse button on an input source, raw (G78): what a terminal reports to the program in it. A
+// press of any button goes to the topmost input source under the pointer that something subscribes
+// to mouse events on, and that input source then has the pointer: the button's release goes to it
+// wherever the pointer is, and so does every move while a button it took is down. With no button
+// down, a move goes to the subscriber under the pointer. `held` is the buttons down after the
+// event, a bit per button_t (`1 << int(button_t::middle)`); on a move `button` is the first of
+// them, or `other` when none is. This comes besides what the buttons do otherwise -- a left press
+// still presses, drags and focuses, a right press still opens a context menu -- so an input source
+// takes what it wants. Positions are window layout units.
 enum class mouse_phase_t : std::uint8_t
 {
   press,
@@ -277,7 +277,7 @@ enum class mouse_phase_t : std::uint8_t
 
 struct mouse_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   mouse_phase_t phase = mouse_phase_t::press;
   button_t button = button_t::left;
   point_t position;
@@ -285,15 +285,15 @@ struct mouse_event_t
   std::uint8_t held = 0;
 };
 
-// Something dragged over a pressable (G70): files from another program, or what ui::start_drag
-// began in this window. It goes to the topmost pressable under the pointer that something
+// Something dragged over an input source (G70): files from another program, or what ui::start_drag
+// began in this window. It goes to the topmost input source under the pointer that something
 // subscribes to drops on: `enter` when the drag comes onto it, `over` as it moves there, and then
-// `leave`, or `drop` when it is let go there and the pressable has accepted it. The pressable
+// `leave`, or `drop` when it is let go there and the input source has accepted it. The input source
 // answers with accept_drop(), which holds until the next `enter`; `none` refuses. Positions are
 // window layout units.
 struct drop_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   drop_phase_t phase = drop_phase_t::enter;
   point_t position;
   modifier_t modifiers = modifier_t::none;
@@ -304,7 +304,7 @@ struct drop_event_t
   // The drag began in this window.
   bool from_here = false;
   // On `drop`: the one action it does, which the dragging side is told (G95). It comes from the
-  // answer given before the drop, so it is the action to do even where the pressable would now
+  // answer given before the drop, so it is the action to do even where the input source would now
   // answer otherwise -- a key let go with the button, say. `none` on the other phases.
   drop_action_t action = drop_action_t::none;
 };
@@ -471,20 +471,20 @@ private:
 };
 } // namespace detail
 
-// `ui::pressable_t button{ui::focusable}`: one that takes keyboard focus.
+// `ui::input_source_t button{ui::focusable}`: one that takes keyboard focus.
 struct focusable_t
 {
 };
 inline constexpr focusable_t focusable{};
 
-// `ui::pressable_t field{ui::text_input}`: a focusable one that takes typed text, to which Space is
-// text rather than a press.
+// `ui::input_source_t field{ui::text_input}`: a focusable one that takes typed text, to which Space
+// is text rather than a press.
 struct text_input_t
 {
 };
 inline constexpr text_input_t text_input{};
 
-// `ui::pressable_t terminal{ui::raw_input}`: a text input that keeps every key (G78). Tab and
+// `ui::input_source_t terminal{ui::raw_input}`: a text input that keeps every key (G78). Tab and
 // Shift+Tab reach it and do not move focus, so the keyboard cannot take focus away from it; only a
 // press elsewhere or ui::request_focus can.
 struct raw_input_t
@@ -501,17 +501,17 @@ inline constexpr raw_input_t raw_input{};
 // key_event_t -- `ui::subscribe<key_event_t>(field)` -- and Space presses it, so whatever a press
 // does the keyboard does too. A text input is also sent keys and the window's typed text together,
 // in order, as typing_event_t (G50); a raw input keeps Tab as well (G78).
-class pressable_t : public detail::source_t<press_event_t>,
-                    public detail::source_t<key_event_t>,
-                    public detail::source_t<typing_event_t>,
-                    public detail::source_t<drag_event_t>,
-                    public detail::source_t<wheel_event_t>,
-                    public detail::source_t<hover_event_t>,
-                    public detail::source_t<context_event_t>,
-                    public detail::source_t<navigate_event_t>,
-                    public detail::source_t<drop_event_t>,
-                    public detail::source_t<mouse_event_t>,
-                    public detail::source_t<bounds_event_t>
+class input_source_t : public detail::source_t<press_event_t>,
+                       public detail::source_t<key_event_t>,
+                       public detail::source_t<typing_event_t>,
+                       public detail::source_t<drag_event_t>,
+                       public detail::source_t<wheel_event_t>,
+                       public detail::source_t<hover_event_t>,
+                       public detail::source_t<context_event_t>,
+                       public detail::source_t<navigate_event_t>,
+                       public detail::source_t<drop_event_t>,
+                       public detail::source_t<mouse_event_t>,
+                       public detail::source_t<bounds_event_t>
 {
   using presses_t = detail::source_t<press_event_t>;
   using keys_t = detail::source_t<key_event_t>;
@@ -526,23 +526,23 @@ class pressable_t : public detail::source_t<press_event_t>,
   using bounds_t = detail::source_t<bounds_event_t>;
 
 public:
-  pressable_t() = default;
-  explicit pressable_t(focusable_t) noexcept
+  input_source_t() = default;
+  explicit input_source_t(focusable_t) noexcept
     : _focusable(true)
   {
   }
-  explicit pressable_t(text_input_t) noexcept
+  explicit input_source_t(text_input_t) noexcept
     : _focusable(true)
     , _text_input(true)
   {
   }
-  explicit pressable_t(raw_input_t) noexcept
+  explicit input_source_t(raw_input_t) noexcept
     : _focusable(true)
     , _text_input(true)
     , _raw_input(true)
   {
   }
-  pressable_t(pressable_t &&other) noexcept
+  input_source_t(input_source_t &&other) noexcept
     : presses_t(std::move(other))
     , keys_t(std::move(other))
     , texts_t(std::move(other))
@@ -559,7 +559,7 @@ public:
     , _raw_input(other._raw_input)
   {
   }
-  pressable_t &operator=(pressable_t &&other) noexcept
+  input_source_t &operator=(input_source_t &&other) noexcept
   {
     presses_t::operator=(std::move(other));
     keys_t::operator=(std::move(other));
@@ -579,7 +579,7 @@ public:
   }
   // The formats it names are its own, which a move leaves where they are, and it is counted for
   // as long as it names some (G119).
-  ~pressable_t()
+  ~input_source_t()
   {
     if (!_drop_formats.empty())
       take_formats({});
@@ -637,9 +637,9 @@ public:
     _bounds_read = true;
     return _laid_out;
   }
-  // The answer to a drag over it (G70): what a drop would do, `none` to refuse. Set from a behaviour
-  // on drop_event_t `enter` or `over`; the window system is told it with the next event, so it can
-  // change with the modifiers or with where over the pressable the pointer is.
+  // The answer to a drag over it (G70): what a drop would do, `none` to refuse. Set from a
+  // behaviour on drop_event_t `enter` or `over`; the window system is told it with the next event,
+  // so it can change with the modifiers or with where over the input source the pointer is.
   void accept_drop(drop_action_t action) noexcept
   {
     _drop_answer = action;
@@ -652,7 +652,7 @@ public:
   // (G102). The window reads, of what such a drag offers, the formats named by the views that are
   // shown and listen for drops, so each view finds its own in drop_event_t::data and answers by
   // them. Said once, where the behaviour starts. A drag of this program's own needs no naming.
-  // While any pressable names some, shown or not, every frame lists every box to find them
+  // While any input source names some, shown or not, every frame lists every box to find them
   // (G119): no names takes them back.
   void take_formats(std::vector<std::string> names);
 
@@ -723,7 +723,7 @@ template <typename E, typename... Sources>
   return subscription_t<E>(std::move(core));
 }
 
-// Over a container of sources: the rows of a menu, a deque of pressables.
+// Over a container of sources: the rows of a menu, a deque of input sources.
 template <typename E, typename Range>
   requires requires(Range &range) {
     { *std::begin(range) } -> std::convertible_to<detail::source_t<E> &>;
@@ -742,21 +742,21 @@ template <typename E, typename Range>
 
 // A component's own events, for data flowing up: a member the parent subscribes to,
 // `ui::subscribe<toggle_event_t>(remember.changed)`, and the component's behaviour emits on with
-// ui::emit. Identity is its address, as for a pressable.
+// ui::emit. Identity is its address, as for an input source.
 template <typename E>
 using event_source_t = detail::source_t<E>;
 
 // ---------------------------------------------------------------------------------------------
 // Nodes
 
-// What a box reports to. Constructible from a pressable, so a literal reads `.events = inc`.
+// What a box reports to. Constructible from an input source, so a literal reads `.events = inc`.
 struct event_ref_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
 
   event_ref_t() = default;
-  event_ref_t(const pressable_t &pressable) noexcept // NOLINT(google-explicit-constructor)
-    : source(&pressable)
+  event_ref_t(const input_source_t &input) noexcept // NOLINT(google-explicit-constructor)
+    : source(&input)
   {
   }
 };
@@ -1159,7 +1159,7 @@ struct texture_region_t
 // The texture is read when a frame is drawn, so drawing into it and then waking the component (a
 // behaviour that resumes, or scope_t::invalidate) shows the new picture with the same node: a
 // frame that shows a texture is drawn even when nothing else in it changed (G118). To
-// draw it at the size it is shown, give its box a pressable_t: laid_out() times scope_t::scale()
+// draw it at the size it is shown, give its box a input_source_t: laid_out() times scope_t::scale()
 // is the box's size in pixels, and bounds_event_t says when that changed.
 struct texture_t
 {
@@ -1388,9 +1388,9 @@ struct mount_t
   float scale = 1;
   // A popup (G46): placed where the parent puts it, but taking no room there, drawn and hit-tested
   // after everything else, and moved to stay inside the window. With `dismiss`, a press anywhere
-  // outside it goes to that pressable instead of to what lies under it -- how a menu closes.
+  // outside it goes to that input source instead of to what lies under it -- how a menu closes.
   bool popup = false;
-  const pressable_t *dismiss = nullptr;
+  const input_source_t *dismiss = nullptr;
   // A panel (G111): the child is shown under a tab with its title, and the tab is dragged to take
   // the child, with everything it mounts, out of the window into one of its own, or onto another
   // panel to share its place, beside it or as a tab among its tabs. Its behaviours run on through
@@ -1443,13 +1443,13 @@ struct mount_t
     return std::move(*this);
   }
   // `ui::mount(menu).on_top(close)`
-  [[nodiscard]] mount_t on_top(const pressable_t *dismiss_ = nullptr) &&
+  [[nodiscard]] mount_t on_top(const input_source_t *dismiss_ = nullptr) &&
   {
     popup = true;
     dismiss = dismiss_;
     return std::move(*this);
   }
-  [[nodiscard]] mount_t on_top(const pressable_t &dismiss_) &&
+  [[nodiscard]] mount_t on_top(const input_source_t &dismiss_) &&
   {
     return std::move(*this).on_top(&dismiss_);
   }
@@ -2051,17 +2051,17 @@ void emit(event_source_t<E> &source, const E &event, scope_t &scope)
 namespace detail
 {
 void invalidate_component(runtime_t &runtime, void *component, node_t (*view)(const void *)) noexcept;
-void request_focus(runtime_t &runtime, const pressable_t *source) noexcept;
+void request_focus(runtime_t &runtime, const input_source_t *source) noexcept;
 bool start_drag(runtime_t &runtime, drag_data_t data, drop_action_t allowed);
 } // namespace detail
 
-// Begin dragging files, text or both from the pressable the left button is held on (G70), from its
-// drag_event_t `move` once the pointer has gone far enough to mean it. Where the backend can, the
-// window system carries the drag from the start, over this window and every other (G72), and
-// pressables subscribed to drop_event_t hear it as the window system's drop events; elsewhere the
-// runtime carries it inside the window, and Escape cancels it. The pressable gets no more moves; its
-// `end` comes when the drag is over, with `dropped` saying what the target did. False when no button
-// is held there, or nothing is given to drag.
+// Begin dragging files, text or both from the input source the left button is held on (G70), from
+// its drag_event_t `move` once the pointer has gone far enough to mean it. Where the backend can,
+// the window system carries the drag from the start, over this window and every other (G72), and
+// input sources subscribed to drop_event_t hear it as the window system's drop events; elsewhere
+// the runtime carries it inside the window, and Escape cancels it. The input source gets no more
+// moves; its `end` comes when the drag is over, with `dropped` saying what the target did. False
+// when no button is held there, or nothing is given to drag.
 inline bool start_drag(scope_t &scope, drag_data_t data, drop_action_t allowed = drop_action_t::copy | drop_action_t::move)
 {
   return detail::start_drag(detail::scope_runtime(scope), std::move(data), allowed);
@@ -2120,7 +2120,7 @@ void redock(scope_t &scope, const C &child)
 // Give `source` keyboard focus, from a behaviour, as soon as a box showing it has been drawn: a field
 // that has just appeared is not on screen until the next frame (G56). The focus shows its ring, as
 // focus given by the keyboard does.
-inline void request_focus(scope_t &scope, const pressable_t &source)
+inline void request_focus(scope_t &scope, const input_source_t &source)
 {
   detail::request_focus(detail::scope_runtime(scope), &source);
 }
@@ -2734,7 +2734,7 @@ struct frame_stats_t
   std::chrono::nanoseconds interval{0};
   std::size_t prims = 0;
   std::size_t runs = 0;
-  // The boxes whose place in the window the frame worked out: those of the pressables in what
+  // The boxes whose place in the window the frame worked out: those of the input sources in what
   // moved or changed, or every box there is when something asked for them all (G117).
   std::size_t items = 0;
   std::size_t components = 0;
@@ -2744,7 +2744,7 @@ struct frame_stats_t
   std::size_t visited = 0;
   // The entries of components' layouts, each a prim or a mounted child, and the pages of their
   // chunks, that were gone through once the views had run: to lay out, to bring the pages up to
-  // the entries, to draw, to place the pressables' boxes, and to find what is under the pointer,
+  // the entries, to draw, to place the input sources' boxes, and to find what is under the pointer,
   // in this frame and at the events since the one before (G117). It follows what changed and
   // what is in the window, not what is mounted.
   std::size_t entries = 0;

@@ -319,14 +319,14 @@ struct dragdrop_t
   model_t *model = nullptr;
   int index = 0; // which window
 
-  std::array<ui::pressable_t, chip_count> chips;
-  std::array<ui::pressable_t, row_count> row_press;
-  std::array<ui::pressable_t, file_count> file_press;
-  std::array<ui::pressable_t, scrolled_count> scrolled_press;
-  ui::pressable_t sentence_press;
-  ui::pressable_t scroller;
-  std::array<ui::pressable_t, zone_count> zones;
-  ui::pressable_t reset_press;
+  std::array<ui::input_source_t, chip_count> chips;
+  std::array<ui::input_source_t, row_count> row_press;
+  std::array<ui::input_source_t, file_count> file_press;
+  std::array<ui::input_source_t, scrolled_count> scrolled_press;
+  ui::input_source_t sentence_press;
+  ui::input_source_t scroller;
+  std::array<ui::input_source_t, zone_count> zones;
+  ui::input_source_t reset_press;
 
   // What each zone answered last, for its colour; where the list's marker is.
   std::array<std::optional<drop_action_t>, zone_count> answering;
@@ -354,7 +354,7 @@ struct dragdrop_t
                      .children = {ui::column_t{.gap = 6, .children = {heading(title), std::move(body)}}}};
   }
 
-  static ui::node_t chip(const std::string &label, const ui::pressable_t &press, bool held)
+  static ui::node_t chip(const std::string &label, const ui::input_source_t &press, bool held)
   {
     return ui::box_t{.size = {0, 24},
                      .color = held ? ui::color_t{0.35f, 0.5f, 0.8f, 1} : chip_color,
@@ -972,7 +972,7 @@ vio::task_t<void> ui_test(vio::event_loop_t &loop, vui::window_t &window, dragdr
     still = before.x == after.x && before.y == after.y && before.width == after.width ? still + 1 : 0;
   }
   auto &scope = *model.scopes[0];
-  const auto at = [&](const ui::pressable_t &p, double fx = 0.5, double fy = 0.5) { return window_point(scope, p.bounds(), fx, fy); };
+  const auto at = [&](const ui::input_source_t &p, double fx = 0.5, double fy = 0.5) { return window_point(scope, p.bounds(), fx, fy); };
 
   // A copy leaves the chip on the tray.
   co_await drag(loop, window, model, at(root.chips[0]), at(root.zones[zone_copy]));
@@ -1099,8 +1099,8 @@ struct real_point_t
   int y = 0;
 };
 
-// A point of a pressable in window `w`, on the screen in physical pixels.
-real_point_t screen_point(vui::window_t &window, ui::scope_t &scope, const ui::pressable_t &p, double fx = 0.5, double fy = 0.5)
+// A point of an input source in window `w`, on the screen in physical pixels.
+real_point_t screen_point(vui::window_t &window, ui::scope_t &scope, const ui::input_source_t &p, double fx = 0.5, double fy = 0.5)
 {
   const auto at = window_point(scope, p.bounds(), fx, fy);
   POINT point{LONG(at.x), LONG(at.y)};

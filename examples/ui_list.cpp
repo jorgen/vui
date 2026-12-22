@@ -51,7 +51,7 @@ constexpr ui::color_t hover_colour{0.4f, 0.4f, 0.48f, 1};
 constexpr ui::color_t remove_colour{0.6f, 0.22f, 0.22f, 1};
 constexpr ui::color_t accent{0.3f, 0.5f, 0.9f, 1};
 
-ui::node_t button(const ui::pressable_t &p, std::string label, ui::color_t colour = button_colour, int width = 32)
+ui::node_t button(const ui::input_source_t &p, std::string label, ui::color_t colour = button_colour, int width = 32)
 {
   return ui::box_t{.size = {width, 28}, .color = p.hovered() ? hover_colour : colour, .radius = 6, .events = p, .children = {ui::text_t{.text = std::move(label), .size = 15, .color = ink, .tight = true}}};
 }
@@ -68,7 +68,7 @@ struct row_t
   int number = 0;
   int count = 0;
   std::string status;
-  ui::pressable_t select, inc, dec, work, remove;
+  ui::input_source_t select, inc, dec, work, remove;
 
   ui::node_t view() const
   {
@@ -131,7 +131,7 @@ struct row_t
 struct app_t
 {
   ui::list_t<row_t> rows;
-  ui::pressable_t add;
+  ui::input_source_t add;
   int next = 1;
   const row_t *selected = nullptr;
 

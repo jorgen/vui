@@ -345,7 +345,7 @@ TEST_CASE("ui texture: a behaviour hears when the box it fills changes")
 {
   struct root_t
   {
-    ui::pressable_t area;
+    ui::input_source_t area;
     int width = 40;
     std::vector<ui::rect_t> heard;
     ui::node_t view() const
@@ -388,7 +388,7 @@ TEST_CASE("ui texture: a behaviour hears of a new scale as it does of a new box"
 {
   struct root_t
   {
-    ui::pressable_t area;
+    ui::input_source_t area;
     std::vector<float> scales;
     ui::node_t view() const
     {

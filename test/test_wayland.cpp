@@ -862,7 +862,7 @@ namespace ui = vui::ui;
 
 struct dock_part_t
 {
-  ui::pressable_t body;
+  ui::input_source_t body;
   int started = 0;
   int ended = 0;
 
@@ -891,7 +891,7 @@ struct dock_part_t
 struct dock_root_t
 {
   dock_part_t left, right;
-  ui::pressable_t slot_left, slot_right, idle;
+  ui::input_source_t slot_left, slot_right, idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -911,9 +911,9 @@ struct dock_root_t
   }
 };
 
-using dock_seen_t = std::vector<std::pair<ui::rect_t, const ui::pressable_t *>>;
+using dock_seen_t = std::vector<std::pair<ui::rect_t, const ui::input_source_t *>>;
 
-ui::rect_t place_of(const dock_seen_t &seen, const ui::pressable_t *source)
+ui::rect_t place_of(const dock_seen_t &seen, const ui::input_source_t *source)
 {
   for (const auto &[rect, from] : seen)
   {

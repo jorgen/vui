@@ -132,7 +132,7 @@ struct snapshot_t
 struct grower_t
 {
   int count = 0;
-  ui::pressable_t inc;
+  ui::input_source_t inc;
   mutable int views = 0;
 
   ui::node_t view() const
@@ -438,8 +438,8 @@ namespace
 struct strip_t
 {
   int n = 4;
-  ui::pressable_t less;
-  ui::pressable_t more;
+  ui::input_source_t less;
+  ui::input_source_t more;
 
   ui::node_t view() const
   {

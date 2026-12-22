@@ -48,7 +48,7 @@ namespace
 struct seen_t
 {
   ui::rect_t rect;
-  const ui::pressable_t *source = nullptr;
+  const ui::input_source_t *source = nullptr;
 };
 
 struct frame_t
@@ -114,7 +114,7 @@ void type(vui::window_t &window, std::string text)
   window.impl()->on_input(vui::text_event_t{std::move(text)});
 }
 
-ui::rect_t rect_of(const frame_t &frame, const ui::pressable_t *source)
+ui::rect_t rect_of(const frame_t &frame, const ui::input_source_t *source)
 {
   for (const auto &s : frame.items)
   {
@@ -138,8 +138,8 @@ TEST_CASE("ui clip: a clipping box keeps its size, and cuts what it holds when d
 {
   struct root_t
   {
-    ui::pressable_t inside;
-    ui::pressable_t below;
+    ui::input_source_t inside;
+    ui::input_source_t below;
     int presses = 0;
 
     ui::node_t view() const
@@ -434,11 +434,11 @@ TEST_CASE("ui text edit: a read-only log takes lines from its parent, keeps the 
         });
 }
 
-TEST_CASE("ui hover: a subscriber is told where the pointer is over its pressable, and when it leaves")
+TEST_CASE("ui hover: a subscriber is told where the pointer is over its input source, and when it leaves")
 {
   struct root_t
   {
-    ui::pressable_t area;
+    ui::input_source_t area;
     std::vector<ui::hover_event_t> seen;
 
     ui::node_t view() const
@@ -472,13 +472,13 @@ TEST_CASE("ui hover: a subscriber is told where the pointer is over its pressabl
         });
 }
 
-TEST_CASE("ui press: a pressable nothing listens to for presses lets the press through to the one under it")
+TEST_CASE("ui press: an input source nothing listens to for presses lets the press through to the one under it")
 {
   struct root_t
   {
-    ui::pressable_t card;
-    ui::pressable_t chart;
-    ui::pressable_t button;
+    ui::input_source_t card;
+    ui::input_source_t chart;
+    ui::input_source_t button;
     int card_presses = 0;
     int button_presses = 0;
     int hovers = 0;
@@ -519,7 +519,7 @@ TEST_CASE("ui press: a pressable nothing listens to for presses lets the press t
           co_await settle(loop);
           CHECK(root.card_presses == 1);
           CHECK(root.hovers > 0);
-          // A listened-to pressable on top still takes its own presses.
+          // A listened-to input source on top still takes its own presses.
           click(window, {button.x + button.width / 2.0, button.y + button.height / 2.0});
           co_await settle(loop);
           CHECK(root.button_presses == 1);
@@ -527,12 +527,12 @@ TEST_CASE("ui press: a pressable nothing listens to for presses lets the press t
         });
 }
 
-TEST_CASE("ui context: the right button goes to the topmost pressable with a context subscriber")
+TEST_CASE("ui context: the right button goes to the topmost input source with a context subscriber")
 {
   struct root_t
   {
-    ui::pressable_t list;
-    ui::pressable_t row;
+    ui::input_source_t list;
+    ui::input_source_t row;
     std::vector<ui::context_event_t> seen;
 
     ui::node_t view() const
@@ -576,8 +576,8 @@ TEST_CASE("ui cursor: the box under the pointer sets it, and a held press keeps 
 {
   struct root_t
   {
-    ui::pressable_t grip;
-    ui::pressable_t plain;
+    ui::input_source_t grip;
+    ui::input_source_t plain;
 
     ui::node_t view() const
     {
@@ -619,12 +619,12 @@ TEST_CASE("ui cursor: the box under the pointer sets it, and a held press keeps 
         });
 }
 
-TEST_CASE("ui navigate: back and forward go to the topmost pressable with a subscriber")
+TEST_CASE("ui navigate: back and forward go to the topmost input source with a subscriber")
 {
   struct root_t
   {
-    ui::pressable_t window;
-    ui::pressable_t row;
+    ui::input_source_t window;
+    ui::input_source_t row;
     std::vector<ui::navigate_event_t> seen;
 
     ui::node_t view() const
@@ -671,7 +671,7 @@ TEST_CASE("ui context menu: opens where placed, chooses by pointer and keyboard,
   struct root_t
   {
     ui::context_menu_t menu;
-    ui::pressable_t keys{ui::focusable};
+    ui::input_source_t keys{ui::focusable};
     bool open = true;
     std::vector<std::size_t> chosen;
     int dismissed = 0;
@@ -714,7 +714,7 @@ TEST_CASE("ui context menu: opens where placed, chooses by pointer and keyboard,
   drive(root, frame,
         [&](vio::event_loop_t &loop, vui::window_t &window) -> vio::task_t<void>
         {
-          // Rows that can be chosen report to their own pressables; the header, the rule and the
+          // Rows that can be chosen report to their own input sources; the header, the rule and the
           // disabled row report to nothing.
           std::vector<ui::rect_t> rows;
           for (const auto &s : frame.items)
@@ -751,7 +751,7 @@ TEST_CASE("ui context menu: a submenu opens beside its row, by pointer and by ke
   struct root_t
   {
     ui::context_menu_t menu;
-    ui::pressable_t keys{ui::focusable};
+    ui::input_source_t keys{ui::focusable};
     std::vector<std::pair<std::size_t, std::size_t>> chosen;
 
     ui::node_t view() const
@@ -852,10 +852,10 @@ TEST_CASE("ui context menu: a submenu opens beside its row, by pointer and by ke
 
 namespace
 {
-// A pressable to drag from, one that takes drops, and the events each saw (G70).
+// An input source to drag from, one that takes drops, and the events each saw (G70).
 struct drag_root_t
 {
-  ui::pressable_t from, to;
+  ui::input_source_t from, to;
   vui::drop_action_t answer = vui::drop_action_t::move;
   vui::drag_data_t dragged{{"/x/a.txt"}, {}};
   bool started = false;
@@ -990,7 +990,7 @@ TEST_CASE("ui drag and drop: the window reads the formats its views name")
 {
   struct takers_t
   {
-    ui::pressable_t clips, notes, deaf;
+    ui::input_source_t clips, notes, deaf;
     ui::node_t view() const
     {
       return ui::row_t{.children = {ui::box_t{.size = {50, 50}, .events = clips}, ui::box_t{.size = {50, 50}, .events = notes}, ui::box_t{.size = {50, 50}, .events = deaf}}};
@@ -1128,9 +1128,9 @@ TEST_CASE("ui drag and drop: where the window system cannot take a drag, leaving
 
 TEST_CASE("ui drag and drop: a drop the window system carries is the action the dragging side was told")
 {
-  // The window system answers the dragging side from the answer given before the drop. A pressable
-  // that would answer otherwise on seeing the drop -- a key let go with the button -- still gets
-  // the drop as that action, and a drop the window system refused is a leave (G95).
+  // The window system answers the dragging side from the answer given before the drop. An input
+  // source that would answer otherwise on seeing the drop -- a key let go with the button -- still
+  // gets the drop as that action, and a drop the window system refused is a leave (G95).
   drag_root_t root;
   root.answer = vui::drop_action_t::copy;
   frame_t frame;
@@ -1155,7 +1155,7 @@ TEST_CASE("ui drag and drop: a drop the window system carries is the action the 
           CHECK(root.drops.back().phase == vui::drop_phase_t::drop);
           CHECK(root.drops.back().action == vui::drop_action_t::copy);
 
-          // Refused by the window system although the pressable has accepted by now.
+          // Refused by the window system although the input source has accepted by now.
           offer(vui::drop_phase_t::enter);
           co_await settle(loop);
           offer(vui::drop_phase_t::drop, vui::drop_action_t::none);
@@ -1165,7 +1165,7 @@ TEST_CASE("ui drag and drop: a drop the window system carries is the action the 
         });
 }
 
-TEST_CASE("ui drag and drop: a drag from another program goes to the pressable under it, and is answered")
+TEST_CASE("ui drag and drop: a drag from another program goes to the input source under it, and is answered")
 {
   drag_root_t root;
   root.answer = vui::drop_action_t::copy;
@@ -1198,7 +1198,7 @@ TEST_CASE("ui drag and drop: a drag from another program goes to the pressable u
           REQUIRE(root.drops.back().data);
           CHECK(root.drops.back().data->paths.size() == 2);
           CHECK(root.ends.empty());
-          // Off the pressable again, the answer is no.
+          // Off the input source again, the answer is no.
           offer(vui::drop_phase_t::enter, at);
           co_await settle(loop);
           offer(vui::drop_phase_t::over, {10, 10});

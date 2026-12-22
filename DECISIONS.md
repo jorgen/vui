@@ -3509,3 +3509,24 @@ examples, and nothing checks it but a reader. Member functions were not counted.
 screenshots in `docs/img/` were taken by hand on Windows and will age. `examples/hello_window`
 has no picture: a window presented through GL came out white in every capture tried on this
 machine, and whether that is the capture or the window was not found out.
+
+## G122. `pressable_t` is `input_source_t`
+
+The name said one of the things it does. A box names it in `events`, and through it a behaviour
+hears presses, drags, hovering, the wheel, keys, typed text, drops and where the box is. It also
+holds what a view draws by: hovered, held, focused. A text field had a "pressable" that nothing
+presses, and so had a drop zone and a box that only wants its size.
+
+Now it is `input_source_t`. Every event already called it that (`press->source == &inc`), and
+it stands beside `event_source_t<T>`, where a component's own events come from. In comments and
+in the documentation it is "an input source". The box's field is still `events`, and the tags
+`focusable`, `text_input` and `raw_input` are as they were.
+
+The decisions before this one keep the old name, as they keep everything else they said. The
+case of `examples/ui_tree.cpp` that their tables call "moved a unit, every cell pressable" is
+now "moved a unit, every cell with an input source".
+
+Tested: nothing new, since nothing does anything new. The suite passes on Windows as it did, and
+the documentation builds, which checks every line it quotes against the sources. Not verified:
+Linux and macOS, which this was not built on; `test/test_wayland.cpp` and `test/test_cocoa.mm`
+had the name replaced like the rest.

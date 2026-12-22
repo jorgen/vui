@@ -89,7 +89,7 @@ public:
     bool enabled = true;
   };
   props_t props;
-  pressable_t press{focusable};
+  input_source_t press{focusable};
   node_t view() const;
 };
 ```
@@ -199,7 +199,7 @@ public:
   event_source_t<line_edit_event_t> changed;
   event_source_t<line_edit_event_t> submitted;
 
-  const pressable_t &field() const noexcept
+  const input_source_t &field() const noexcept
   std::size_t caret() const noexcept
   void select_all() noexcept
   void select(std::size_t from, std::size_t to) noexcept
@@ -226,7 +226,7 @@ while (auto edit = co_await edits)
 | --- | --- |
 | `placeholder` | Shown dimmed while the text is empty. |
 | `columns` | Its width in characters when nothing gives it more room. |
-| `field()` | Its pressable, for [`ui::request_focus`](input.md#uirequest_focus). |
+| `field()` | Its input source, for [`ui::request_focus`](input.md#uirequest_focus). |
 | `caret()` | The caret's byte offset in the text. |
 | `select_all()` | Select the whole text when it is next shown, so typing replaces it. |
 | `select(from, to)` | Select a byte range: a file's name without its extension, say. |
@@ -322,7 +322,7 @@ public:
   };
   props_t props;
   event_source_t<menu_choice_t> chosen;
-  pressable_t dismiss;
+  input_source_t dismiss;
   bool key(const key_event_t &event, scope_t &scope);
 };
 ```

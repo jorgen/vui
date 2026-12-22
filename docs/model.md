@@ -37,7 +37,7 @@ The toolkit shows components. A component has three parts:
 struct counter_t
 {
   int count = 0;                       // state: plain members
-  ui::pressable_t inc;
+  ui::input_source_t inc;
 
   ui::node_t view() const;             // what it shows, from the state
   ui::behaviour_t behave(ui::scope_t &); // waits for events and changes the state
@@ -65,9 +65,9 @@ frame, so the child keeps its state.
 The [widgets](reference/widgets.md) work this way. A checkbox does not hold its own value. The
 parent holds it, passes it down, and applies the change the checkbox asks for.
 
-## Pressables
+## Input sources
 
-A [`pressable_t`](reference/input.md#pressable_t) is a member that a box names in its `events`
+A [`input_source_t`](reference/input.md#input_source_t) is a member that a box names in its `events`
 field. It is where input arrives: presses, keys, drags, the wheel, hover. It also says what the
 pointer is doing to it now, `hovered()` and `held()`, so the view can draw that.
 

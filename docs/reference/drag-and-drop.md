@@ -67,7 +67,7 @@ bool start_drag(scope_t &scope, drag_data_t data, drop_action_t allowed = drop_a
 bool start_drag(scope_t &scope, std::vector<std::string> paths, drop_action_t allowed = drop_action_t::copy | drop_action_t::move)
 ```
 
-Begins a drag from the pressable the left button is held on. Call it from that pressable's
+Begins a drag from the input source the left button is held on. Call it from that input source's
 [`drag_event_t`](input.md#drag_event_t), on a `move`, once the pointer has gone far enough to
 mean it:
 
@@ -95,7 +95,7 @@ while (auto drag = co_await drags)
 }
 ```
 
-After `start_drag` the pressable gets no more moves. Its `end` comes when the drag is over, and
+After `start_drag` the input source gets no more moves. Its `end` comes when the drag is over, and
 `dropped` says what the target did: one action, or `none` if nothing took it. It returns false
 when no button is held there or there is nothing to drag.
 
@@ -110,7 +110,7 @@ another of the program's windows, or on another program.
 ```cpp
 struct drop_event_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   drop_phase_t phase = drop_phase_t::enter;
   point_t position;
   modifier_t modifiers = modifier_t::none;
@@ -132,11 +132,11 @@ enum class drop_phase_t : std::uint8_t
 };
 ```
 
-Something is dragged over a pressable. Subscribe to it on the box that takes drops. The events
+Something is dragged over an input source. Subscribe to it on the box that takes drops. The events
 come as `enter`, then `over` as the pointer moves, then `leave` or `drop`.
 
-On `enter` and `over`, answer with the pressable's
-[`accept_drop`](input.md#pressable_t). On `drop`, do what `action` says:
+On `enter` and `over`, answer with the input source's
+[`accept_drop`](input.md#input_source_t). On `drop`, do what `action` says:
 
 ```cpp
 auto drops = ui::subscribe<ui::drop_event_t>(zone);
@@ -165,7 +165,7 @@ while (auto drop = co_await drops)
 | `from_here` | The drag began in this window. |
 | `action` | On `drop`: the one action to do. It is what the source was told, from the answer given before the drop. |
 
-A view can show the answer: `zone.drop_answer()` is what the pressable last answered.
+A view can show the answer: `zone.drop_answer()` is what the input source last answered.
 
 ### Choosing an action
 
@@ -196,7 +196,7 @@ constexpr drop_action_t by_keys(drop_action_t allowed, modifier_t modifiers) noe
 void take_formats(std::vector<std::string> names);
 ```
 
-A member of `pressable_t`. It names the formats this pressable wants from a drag another
+A member of `input_source_t`. It names the formats this input source wants from a drag another
 program brings. Only named formats are read. Say it once, where the behaviour starts:
 
 ```cpp

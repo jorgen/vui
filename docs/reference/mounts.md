@@ -11,8 +11,8 @@ mount_t lazy(extent_t size) &&
 mount_t dockable(dock_t settings = {}) &&
 mount_t dock_space() &&
 mount_t scaled(float factor) &&
-mount_t on_top(const pressable_t *dismiss_ = nullptr) &&
-mount_t on_top(const pressable_t &dismiss_) &&
+mount_t on_top(const input_source_t *dismiss_ = nullptr) &&
+mount_t on_top(const input_source_t &dismiss_) &&
 ```
 
 | Call | What it does |
@@ -48,11 +48,11 @@ ui::at_t{.x = menu_x, .y = menu_y, .children = {ui::mount(menu).on_top(close)}}
 A popup is placed where the parent puts it but takes no room there. It is drawn after everything
 else, takes input first, and is moved to stay inside the window.
 
-`on_top` takes an optional pressable. With one, a press anywhere outside the popup goes to that
-pressable and not to what lies under it. That is how a menu closes:
+`on_top` takes an optional input source. With one, a press anywhere outside the popup goes to that
+input source and not to what lies under it. That is how a menu closes:
 
 ```cpp
-ui::pressable_t close;
+ui::input_source_t close;
 
 // in behave():
 auto outside = ui::subscribe<ui::press_event_t>(close);

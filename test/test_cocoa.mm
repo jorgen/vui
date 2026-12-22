@@ -415,7 +415,7 @@ struct drop_zone_t
   std::vector<vui::drop_phase_t> phases;
   vui::drop_action_t dropped = vui::drop_action_t::none;
   std::vector<std::string> paths;
-  vui::ui::pressable_t zone;
+  vui::ui::input_source_t zone;
 
   vui::ui::node_t view() const
   {
@@ -502,7 +502,7 @@ namespace
 // A view that takes one format of its own, and answers a drag by whether it offers that name.
 struct format_taker_t
 {
-  vui::ui::pressable_t zone;
+  vui::ui::input_source_t zone;
   std::vector<std::byte> got;
   bool offers_ours = false;
   bool offers_text = false;

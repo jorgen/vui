@@ -772,7 +772,7 @@ behaviour_t file_picker_t::watch_filter(scope_t &)
   }
 }
 
-behaviour_t file_picker_t::watch_escape(scope_t &scope, pressable_t &source)
+behaviour_t file_picker_t::watch_escape(scope_t &scope, input_source_t &source)
 {
   auto keys = subscribe<key_event_t>(source);
   while (auto key = co_await keys)

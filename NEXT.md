@@ -101,11 +101,11 @@ per window system below.
   action}` with phases `enter`, `over`, `leave`, `drop`. The program answers with
   `window.accept_drop(action)`; the answer is `window_impl_t::drop_answer`, reset to `none` on
   `leave` and `drop`, and `window_backend_t::drop_answer_changed()` is called when it changes.
-- `drag_data_t` has `paths`, `text`, `object` (a `std::any` that never leaves the process, G100)
-  and `formats` (bytes under names, MIME types by convention, G101).
-  `window_impl_t::drop_formats` names the formats to read from another program's drag; the
-  toolkit fills it from the views' `pressable_t::take_formats` (G102). Fill `drag_data_t::offered`
-  with every name the drag offers, read or not, so a view can answer by name.
+- `drag_data_t` has `paths`, `text`, `object` (a `std::any` that never leaves the process, G100) and
+  `formats` (bytes under names, MIME types by convention, G101). `window_impl_t::drop_formats` names
+  the formats to read from another program's drag; the toolkit fills it from the views'
+  `input_source_t::take_formats` (G102). Fill `drag_data_t::offered` with every name the drag
+  offers, read or not, so a view can answer by name.
 - A drag this program started and drops on itself should hand over the data it was started with,
   object included, not what can be read back from the window system (see `win32_thread_t::dragging`
   in `src/backend_win32.cpp`).
@@ -267,7 +267,7 @@ follows is what CI does not show.
   whatever else is passed over.
 - **Kept layouts, and boxes without a list of them (G117)** are all in `src/ui.cpp` too. Every
   frame of every test checks each kept layout, each page left alone, what is under the pointer
-  and where each pressable is against the long way round, and a fault is reported as "the
+  and where each input source is against the long way round, and a fault is reported as "the
   toolkit's record of what is mounted" followed by which of them it was: none in CI. Left is by
   hand, since input is what changed.
   `./build/vui_ui_widgets`: point at and press every control, open a combobox and press beside

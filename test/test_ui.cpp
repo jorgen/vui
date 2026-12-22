@@ -69,8 +69,8 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
 struct counter_t
 {
   int count = 0;
-  ui::pressable_t inc;
-  ui::pressable_t dec;
+  ui::input_source_t inc;
+  ui::input_source_t dec;
   mutable int views = 0;
 
   ui::node_t view() const
@@ -290,7 +290,7 @@ struct witness_t
 
 struct child_t
 {
-  ui::pressable_t button;
+  ui::input_source_t button;
   bool *ticker_gone = nullptr;
   bool *listener_ended = nullptr;
   int *ticks = nullptr;

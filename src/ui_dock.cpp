@@ -232,7 +232,7 @@ public:
   dock_tree_t *leaf = nullptr;
   // Where it was last docked, once it floats.
   dock_spot_t spot;
-  pressable_t tab;
+  input_source_t tab;
   scope_t *scope = nullptr;
 };
 
@@ -262,8 +262,8 @@ public:
   // A leaf: its panels in tab order, the one shown, its whole box and its strip of tabs.
   std::vector<std::shared_ptr<dock_panel_t>> panels;
   std::size_t active = 0;
-  pressable_t area;
-  pressable_t strip;
+  input_source_t area;
+  input_source_t strip;
   // A tab changed places and the layout has not shown it yet: where that tab was (reorder).
   bool reordered = false;
   int reordered_from = 0;
@@ -277,9 +277,9 @@ public:
   // which side.
   int length = 0;
   bool length_of_a = false;
-  pressable_t pane_a;
-  pressable_t pane_b;
-  pressable_t divider;
+  input_source_t pane_a;
+  input_source_t pane_b;
+  input_source_t divider;
   scope_t *scope = nullptr;
 };
 
@@ -354,10 +354,10 @@ public:
   window_t window;
   runtime_t *shown_in = nullptr;
   bool finished = false;
-  pressable_t area;
+  input_source_t area;
   dock_overlay_t overlay;
   // Never shown: what a behaviour with nothing to hear waits on until it is cancelled.
-  pressable_t idle;
+  input_source_t idle;
   scope_t *scope = nullptr;
 };
 
@@ -780,7 +780,7 @@ public:
   // How long a part of a tree is, along a row or down a column, as the last layout had it.
   [[nodiscard]] static int extent_of(const dock_tree_t &part, bool horizontal) noexcept
   {
-    const auto along = [&](const pressable_t &box)
+    const auto along = [&](const input_source_t &box)
     {
       const auto r = box.laid_out();
       return horizontal ? r.width : r.height;
@@ -1502,7 +1502,7 @@ node_t dock_tree_t::view() const
   if (!is_leaf())
   {
     // Two panes that divide the room by `ratio`, each cutting what it holds to its share.
-    const auto pane = [](const pressable_t &events, const std::shared_ptr<dock_tree_t> &side, float share)
+    const auto pane = [](const input_source_t &events, const std::shared_ptr<dock_tree_t> &side, float share)
     {
       return box_t{.color = clear, .events = events, .grow = share, .align_x = align_t::stretch, .align_y = align_t::stretch, .clip = true, .children = {ui::mount(side)}};
     };
@@ -1513,7 +1513,7 @@ node_t dock_tree_t::view() const
               .cursor = horizontal ? cursor_t::resize_horizontal : cursor_t::resize_vertical};
     const float share = std::clamp(ratio, 0.05f, 0.95f);
     // Beside a dock space: one pane as long as it was made, cut to that, and the other the rest.
-    const auto kept = [&](const pressable_t &events, const std::shared_ptr<dock_tree_t> &side)
+    const auto kept = [&](const input_source_t &events, const std::shared_ptr<dock_tree_t> &side)
     {
       return box_t{.size = horizontal ? extent_t{length, 0} : extent_t{0, length},
                    .color = clear,

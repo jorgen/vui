@@ -82,13 +82,13 @@ std::shared_ptr<const path_t> chevron_right_icon()
   return path;
 }
 
-event_ref_t events_if(bool enabled, const pressable_t &source)
+event_ref_t events_if(bool enabled, const input_source_t &source)
 {
   return enabled ? event_ref_t(source) : event_ref_t{};
 }
 
 // A control's fill for what the pointer is doing to it.
-color_t control_color(const theme_t &t, bool enabled, const pressable_t &source)
+color_t control_color(const theme_t &t, bool enabled, const input_source_t &source)
 {
   if (!enabled)
     return t.control_disabled;
@@ -97,7 +97,7 @@ color_t control_color(const theme_t &t, bool enabled, const pressable_t &source)
   return source.hovered() ? t.control_hovered : t.control;
 }
 
-color_t accent_color(const theme_t &t, const pressable_t &source)
+color_t accent_color(const theme_t &t, const input_source_t &source)
 {
   if (source.held())
     return t.accent_held;
@@ -577,8 +577,8 @@ void context_menu_t::open_submenu(int index, bool from_keys, scope_t &scope)
 
 namespace
 {
-// One panel of a menu: its rows, each reporting to its own pressable where it can be used.
-column_t menu_rows(const std::vector<menu_item_t> &items, const std::array<pressable_t, context_menu_t::max_items> &rows, int highlight, int open)
+// One panel of a menu: its rows, each reporting to its own input source where it can be used.
+column_t menu_rows(const std::vector<menu_item_t> &items, const std::array<input_source_t, context_menu_t::max_items> &rows, int highlight, int open)
 {
   const auto &t = theme();
   column_t list{.align = align_t::stretch};

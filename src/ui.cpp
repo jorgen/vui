@@ -52,7 +52,7 @@ namespace vui::ui
 {
 namespace detail
 {
-// How many pressables name formats they take from a drag (G102): while none does, no frame looks
+// How many input sources name formats they take from a drag (G102): while none does, no frame looks
 // for them (G119).
 std::atomic<std::size_t> &formats_named() noexcept
 {
@@ -82,7 +82,7 @@ struct entry_t
   float y = 0;
   int ordinal = 0;
   std::int8_t clip = 0;
-  // A box a press can be aimed at: it has a pressable or a handler.
+  // A box a press can be aimed at: it has an input source or a handler.
   bool target = false;
 };
 
@@ -348,12 +348,12 @@ struct alignas(64) slot_t
   // stale. Set from a view that ran, on it and on what mounts it, up to the root; never re-runs
   // this slot's own view.
   bool subtree_dirty = false;
-  // It or something below it changed since its pressables' boxes were last placed (update_bounds,
-  // G117). As subtree_dirty, but kept until that has looked at it, which it does not while the
-  // slot is out of the window. Set by unplace(), which tells the slot that mounts it.
+  // It or something below it changed since its input sources' boxes were last placed
+  // (update_bounds, G117). As subtree_dirty, but kept until that has looked at it, which it does
+  // not while the slot is out of the window. Set by unplace(), which tells the slot that mounts it.
   bool unplaced = true;
   // `placed` is where it is in the window, and it and all that mount it were in the window when
-  // that was looked at: what it shows of pressables is shown.
+  // that was looked at: what it shows of input sources is shown.
   bool placed_valid = false;
   // Its entries were made anew since its boxes were last placed: every one of them is looked at.
   // Otherwise only the children in `below` are, if `told` of any.
@@ -367,7 +367,7 @@ struct alignas(64) slot_t
   // What the subtree draws on, in its own units, as of its layout (G116).
   drawn_t drawn;
 
-  // Next, in a cache line of their own, what placing its pressables' boxes reads and writes
+  // Next, in a cache line of their own, what placing its input sources' boxes reads and writes
   // beside the above (update_bounds, G117): for a slot that moved that is every frame, and there
   // may be a hundred thousand of them.
   // Where it was drawn when they were last placed, and the clip around it, in the window's units.
@@ -382,8 +382,8 @@ struct alignas(64) slot_t
   alignas(64) placed_t placed;
   // How many mounts name it, in all the views as they last ran (see `parent`).
   std::uint32_t refs = 0;
-  // Counted anew each time its boxes are placed, and told to each pressable they show
-  // (pressable_t::_listing): one that has another count is not shown by this slot any more.
+  // Counted anew each time its boxes are placed, and told to each input source they show
+  // (input_source_t::_listing): one that has another count is not shown by this slot any more.
   std::uint64_t listing = 0;
   // What its output is laid out as: its own prims and the children it mounts, in the order drawn.
   std::vector<entry_t> entries;
@@ -403,7 +403,7 @@ struct alignas(64) slot_t
   behaviour_t (*behave)(void *, scope_t &) = nullptr;
   std::unique_ptr<scope_t> scope;
   node_t output;
-  const pressable_t *dismiss = nullptr;
+  const input_source_t *dismiss = nullptr;
   // For a lazy mount: `shown` is whether `output` is what its view made; it is nothing before the
   // child first comes into view and after it has left. `in_view` is what its view was last told
   // is in view, and `seen` the frame emit last found it in view or near.
@@ -496,7 +496,7 @@ inline void unlay(slot_t &slot) noexcept
 // shape.
 struct target_t
 {
-  const pressable_t *source = nullptr;
+  const input_source_t *source = nullptr;
   slot_t *slot = nullptr;
   int ordinal = -1;
 
@@ -832,7 +832,7 @@ public:
   }
 
   // ---- the frame step: views that are dirty, layout and entries of the subtrees they are in, the
-  // pages those fall in; then the display list, and where the pressables are in what moved or
+  // pages those fall in; then the display list, and where the input sources are in what moved or
   // changed (G117). Nothing lists every box unless something asks for them all.
   void step(const frame_t &frame)
   {
@@ -937,7 +937,7 @@ public:
     if (_dock)
       dock_laid_out(*_dock, *this);
     take_focus_request();
-    // Every box, for the two that ask for them all each frame: the formats while a pressable
+    // Every box, for the two that ask for them all each frame: the formats while an input source
     // names some, and once more to take back what the window was told (G119).
     const bool formats = formats_named().load(std::memory_order_relaxed) != 0 || !_reported_formats.empty();
     if (_config.on_layout || formats)
@@ -1068,7 +1068,7 @@ public:
     return true;
   }
 
-  // Whether a pressable is still on screen: one that was is gone when its component unmounted.
+  // Whether an input source is still on screen: one that was is gone when its component unmounted.
   // Where each popup's own boxes are in a list of boxes, and such a list with that (G117).
   using ranges_t = std::vector<std::pair<std::size_t, std::size_t>>;
   struct listed_t
@@ -1077,14 +1077,14 @@ public:
     const ranges_t *popups;
   };
 
-  [[nodiscard]] bool shown(const pressable_t *source) const
+  [[nodiscard]] bool shown(const input_source_t *source) const
   {
     return owner_of(source) != nullptr;
   }
 
   // The first item of the topmost popup `position` is inside, or 0. A popup is a floor: what it
   // covers cannot be seen, so nothing under it is pressed, pointed at or dropped on through it.
-  // By the popup's rectangle, not by its pressables, since most of a popup is not one.
+  // By the popup's rectangle, not by its input sources, since most of a popup is not one.
   [[nodiscard]] std::size_t popup_floor(point_t position, const listed_t &listed) const noexcept
   {
     for (std::size_t popup = std::min(_popup_rects.size(), listed.popups->size()); popup-- > 0;)
@@ -1095,8 +1095,8 @@ public:
     return 0;
   }
 
-  // The topmost pressable under the drag that listens for drops.
-  [[nodiscard]] const pressable_t *drop_target_at(point_t position) const
+  // The topmost input source under the drag that listens for drops.
+  [[nodiscard]] const input_source_t *drop_target_at(point_t position) const
   {
     const auto listed = at(position);
     const auto &items = *listed.items;
@@ -1111,9 +1111,9 @@ public:
     return nullptr;
   }
 
-  void drop_emit(const pressable_t *target, drop_phase_t phase, point_t position, drop_action_t action = drop_action_t::none)
+  void drop_emit(const input_source_t *target, drop_phase_t phase, point_t position, drop_action_t action = drop_action_t::none)
   {
-    auto &drops = static_cast<detail::source_t<drop_event_t> &>(*const_cast<pressable_t *>(target));
+    auto &drops = static_cast<detail::source_t<drop_event_t> &>(*const_cast<input_source_t *>(target));
     drops.emit(drop_event_t{target, phase, position, _drop_modifiers, _drop_allowed, _drop_data, _drop_from_here, action}, *this);
   }
 
@@ -1130,7 +1130,7 @@ public:
       _drop_target = target;
       if (target)
       {
-        const_cast<pressable_t *>(target)->_drop_answer = drop_action_t::none;
+        const_cast<input_source_t *>(target)->_drop_answer = drop_action_t::none;
         drop_emit(target, drop_phase_t::enter, position);
       }
     }
@@ -1147,7 +1147,7 @@ public:
     report_drop_answer();
   }
 
-  // What the pressable under the drag answers, as far as the drag allows it.
+  // What the input source under the drag answers, as far as the drag allows it.
   [[nodiscard]] drop_action_t drop_answer() const noexcept
   {
     if (!_drop_target || !shown(_drop_target))
@@ -1195,11 +1195,12 @@ public:
     }
   }
 
-  // Let go over the pressable under it: dropped there if it accepted, else nothing. One action, as
-  // the window system picks one from an answer of several. Where the window system carries the
-  // drag it has told the dragging side its `verdict` already, from the answer the pressable under
-  // the drag gave before: the drop goes there, as that action, and is not looked up again, since a
-  // pressable that hears the drop's own position or keys may answer otherwise by now (G95).
+  // Let go over the input source under it: dropped there if it accepted, else nothing. One action,
+  // as the window system picks one from an answer of several. Where the window system carries the
+  // drag it has told the dragging side its `verdict` already, from the answer the input source
+  // under the drag gave before: the drop goes there, as that action, and is not looked up again,
+  // since a input source that hears the drop's own position or keys may answer otherwise by now
+  // (G95).
   drop_action_t drop_here(point_t position, std::optional<drop_action_t> verdict = std::nullopt)
   {
     if (verdict)
@@ -1221,14 +1222,14 @@ public:
     return answer;
   }
 
-  // The drag is over: its pressable hears how.
+  // The drag is over: its input source hears how.
   void finish_drag(drop_action_t result, point_t position, modifier_t modifiers)
   {
     const auto session = std::move(*_drag);
     _drag.reset();
     if (shown(session.source))
     {
-      auto &drags = static_cast<detail::source_t<drag_event_t> &>(*const_cast<pressable_t *>(session.source));
+      auto &drags = static_cast<detail::source_t<drag_event_t> &>(*const_cast<input_source_t *>(session.source));
       drags.emit(drag_event_t{session.source, drag_phase_t::end, position, modifiers, _clicks, result}, *this);
     }
     _cursor = cursor_t::hidden;
@@ -1239,7 +1240,8 @@ public:
   void window_drop(const vui::drop_event_t &event)
   {
     const auto position = to_logical(event.position);
-    // A panel on its way to another place (G111): the dock manager's to answer, not a pressable's.
+    // A panel on its way to another place (G111): the dock manager's to answer, not an input
+    // source's.
     if (event.phase == drop_phase_t::enter)
       _dock_drag = _dock && event.data && dock_carries(*event.data);
     if (_dock_drag)
@@ -1407,9 +1409,9 @@ public:
 
 private:
   // Forget slots that are leaving for another runtime: nothing here points at them or at their
-  // pressables afterwards, and what the pointer was doing with them is over. Returns the pressable
-  // that had the keyboard, if it was one of theirs.
-  const pressable_t *let_go(const std::vector<slot_t *> &slots)
+  // input sources afterwards, and what the pointer was doing with them is over. Returns the input
+  // source that had the keyboard, if it was one of theirs.
+  const input_source_t *let_go(const std::vector<slot_t *> &slots)
   {
     // The boxes as they are now, every one: the tree is not what places them from here on, until
     // the next frame.
@@ -1419,12 +1421,12 @@ private:
       _list = list_state_t::pinned;
     }
     _place_all = true;
-    const auto leaving = [&](const pressable_t *source)
+    const auto leaving = [&](const input_source_t *source)
     {
       const auto *owner = source ? owner_of(source) : nullptr;
       return owner && std::find(slots.begin(), slots.end(), owner) != slots.end();
     };
-    const pressable_t *focused = nullptr;
+    const input_source_t *focused = nullptr;
     if (leaving(_hovered))
       set_hovered(nullptr);
     if (leaving(_focused))
@@ -1435,7 +1437,7 @@ private:
     if (_held.source ? leaving(_held.source) : std::find(slots.begin(), slots.end(), _held.slot) != slots.end())
     {
       if (_held.source)
-        set_flag(_held.source, &pressable_t::_held, false);
+        set_flag(_held.source, &input_source_t::_held, false);
       _held = {};
     }
     if (leaving(_mouse_capture))
@@ -1523,7 +1525,7 @@ public:
     _window.set_cursor(wanted);
   }
 
-  // The wheel goes to the topmost pressable under the pointer that has a wheel subscriber.
+  // The wheel goes to the topmost input source under the pointer that has a wheel subscriber.
   void wheel(const scroll_event_t &event)
   {
     const auto position = to_logical(event.position);
@@ -1533,7 +1535,7 @@ public:
       const auto *source = it->box->events.source;
       if (!source || !it->rect.contains(position))
         continue;
-      auto &wheels = static_cast<detail::source_t<wheel_event_t> &>(*const_cast<pressable_t *>(source));
+      auto &wheels = static_cast<detail::source_t<wheel_event_t> &>(*const_cast<input_source_t *>(source));
       if (!wheels.subscribed())
         continue;
       wheels.emit(wheel_event_t{source, event.dx, event.dy, position, event.modifiers}, *this);
@@ -1541,7 +1543,8 @@ public:
     }
   }
 
-  // Back and forward go to the topmost pressable under the pointer with a subscriber, as the wheel does.
+  // Back and forward go to the topmost input source under the pointer with a subscriber, as the
+  // wheel does.
   void navigate(point_t position, bool forward, modifier_t modifiers)
   {
     const auto &items = *at(position).items;
@@ -1550,7 +1553,7 @@ public:
       const auto *source = it->box->events.source;
       if (!source || !it->rect.contains(position))
         continue;
-      auto &navigates = static_cast<detail::source_t<navigate_event_t> &>(*const_cast<pressable_t *>(source));
+      auto &navigates = static_cast<detail::source_t<navigate_event_t> &>(*const_cast<input_source_t *>(source));
       if (!navigates.subscribed())
         continue;
       navigates.emit(navigate_event_t{source, forward, position, modifiers}, *this);
@@ -1558,8 +1561,8 @@ public:
     }
   }
 
-  // The right button goes to the topmost pressable under the pointer with a context subscriber. A
-  // popup keeps it, as it keeps presses: nothing under a menu opens another.
+  // The right button goes to the topmost input source under the pointer with a context subscriber.
+  // A popup keeps it, as it keeps presses: nothing under a menu opens another.
   void context(point_t position, modifier_t modifiers)
   {
     _pointer = position;
@@ -1575,7 +1578,7 @@ public:
       const auto *source = item.box->events.source;
       if (!source || !item.rect.contains(position))
         continue;
-      auto &contexts = static_cast<detail::source_t<context_event_t> &>(*const_cast<pressable_t *>(source));
+      auto &contexts = static_cast<detail::source_t<context_event_t> &>(*const_cast<input_source_t *>(source));
       if (contexts.subscribed())
       {
         contexts.emit(context_event_t{source, position, modifiers}, *this);
@@ -1593,7 +1596,7 @@ public:
     }
   }
 
-  // Typed text goes to the focused pressable if it is a text input, in one queue with its keys.
+  // Typed text goes to the focused input source if it is a text input, in one queue with its keys.
   void text(const text_event_t &event)
   {
     if (_focused && !owner_of(_focused))
@@ -1604,7 +1607,7 @@ public:
 
   void typing(const typing_event_t &event)
   {
-    auto &typed = static_cast<detail::source_t<typing_event_t> &>(*const_cast<pressable_t *>(_focused));
+    auto &typed = static_cast<detail::source_t<typing_event_t> &>(*const_cast<input_source_t *>(_focused));
     typed.emit(event, *this);
   }
   void pointer_left()
@@ -1635,12 +1638,12 @@ public:
     {
       _held = target_at(position);
       if (_held.source)
-        set_flag(_held.source, &pressable_t::_held, true);
+        set_flag(_held.source, &input_source_t::_held, true);
       if (_held.source && _held.source->focusable())
         set_focus(_held.source, false);
       if (_held.source)
       {
-        // A press soon after the last, on the same pressable and close to it, counts on.
+        // A press soon after the last, on the same input source and close to it, counts on.
         const auto now = std::chrono::steady_clock::now();
         const bool again = _held.source == _click_source && now - _click_time < std::chrono::milliseconds(500) && std::abs(position.x - _click_at.x) <= 4 && std::abs(position.y - _click_at.y) <= 4;
         _clicks = again ? _clicks % 3 + 1 : 1;
@@ -1652,7 +1655,7 @@ public:
       return;
     }
     // A drag the runtime carries ends where it is let go; one the window system has ends when the
-    // window system says, and its pressable hears of it then.
+    // window system says, and its input source hears of it then.
     if (_drag && !_drag->handed_off)
     {
       _drop_modifiers = event.modifiers;
@@ -1663,7 +1666,7 @@ public:
     const bool dragged = std::exchange(_dragged, false);
     if (held.source)
     {
-      set_flag(held.source, &pressable_t::_held, false);
+      set_flag(held.source, &input_source_t::_held, false);
       if (!dragged)
         drag(held.source, drag_phase_t::end, position, event.modifiers, _clicks);
     }
@@ -1685,10 +1688,11 @@ public:
     }
   }
 
-  // ---- every mouse button, raw (G78). A press goes to the topmost pressable under the pointer with
-  // a mouse subscriber, which then has the pointer until its last button is up: releases and moves
-  // go to it wherever the pointer is, as an X11 grab does. Kept inside a popup, as presses are.
-  [[nodiscard]] const pressable_t *mouse_target_at(point_t position) const
+  // ---- every mouse button, raw (G78). A press goes to the topmost input source under the pointer
+  // with a mouse subscriber, which then has the pointer until its last button is up: releases and
+  // moves go to it wherever the pointer is, as an X11 grab does. Kept inside a popup, as presses
+  // are.
+  [[nodiscard]] const input_source_t *mouse_target_at(point_t position) const
   {
     const auto listed = at(position);
     const auto &items = *listed.items;
@@ -1715,9 +1719,9 @@ public:
     return nullptr;
   }
 
-  void emit_mouse(const pressable_t *target, mouse_phase_t phase, button_t which, point_t position, modifier_t modifiers)
+  void emit_mouse(const input_source_t *target, mouse_phase_t phase, button_t which, point_t position, modifier_t modifiers)
   {
-    auto &mice = static_cast<detail::source_t<mouse_event_t> &>(*const_cast<pressable_t *>(target));
+    auto &mice = static_cast<detail::source_t<mouse_event_t> &>(*const_cast<input_source_t *>(target));
     mice.emit(mouse_event_t{target, phase, which, position, modifiers, _mouse_held}, *this);
   }
 
@@ -1747,7 +1751,7 @@ public:
 
   void mouse_moved(point_t position, modifier_t modifiers)
   {
-    const pressable_t *target = nullptr;
+    const input_source_t *target = nullptr;
     if (_mouse_capture && _mouse_held != 0)
       target = shown(_mouse_capture) ? _mouse_capture : nullptr;
     else
@@ -1763,7 +1767,7 @@ public:
     emit_mouse(target, mouse_phase_t::move, first, position, modifiers);
   }
 
-  // ---- the keyboard (G46). Every key goes to the focused pressable; Tab then moves focus, and
+  // ---- the keyboard (G46). Every key goes to the focused input source; Tab then moves focus, and
   // Space presses it -- held while down, pressed on release.
   void key(const key_event_t &event)
   {
@@ -1774,8 +1778,8 @@ public:
     if (_focused)
     {
       if (event.pressed)
-        set_flag(_focused, &pressable_t::_focus_visible, true);
-      auto &keys = static_cast<detail::source_t<key_event_t> &>(*const_cast<pressable_t *>(_focused));
+        set_flag(_focused, &input_source_t::_focus_visible, true);
+      auto &keys = static_cast<detail::source_t<key_event_t> &>(*const_cast<input_source_t *>(_focused));
       keys.emit(event, *this);
       if (_focused && _focused->text_input())
         typing(typing_event_t{event});
@@ -1790,12 +1794,12 @@ public:
       return;
     if (event.pressed)
     {
-      set_flag(_focused, &pressable_t::_held, true);
+      set_flag(_focused, &input_source_t::_held, true);
       return;
     }
     if (!_focused->held())
       return;
-    set_flag(_focused, &pressable_t::_held, false);
+    set_flag(_focused, &input_source_t::_held, false);
     const auto *item = find(target_t{_focused, nullptr, -1});
     press(_focused, item ? point_t{item->rect.x + item->rect.width / 2.0, item->rect.y + item->rect.height / 2.0} : point_t{});
   }
@@ -1803,7 +1807,7 @@ public:
   // The focusable boxes in the order they are drawn, which is the order a view lists them in.
   void move_focus(bool back)
   {
-    std::vector<const pressable_t *> order;
+    std::vector<const input_source_t *> order;
     for (const auto &item : all())
     {
       const auto *source = item.box->events.source;
@@ -1818,39 +1822,39 @@ public:
     set_focus(order[next], true);
   }
 
-  void set_focus(const pressable_t *source, bool visible)
+  void set_focus(const input_source_t *source, bool visible)
   {
     if (_focused != source)
     {
       if (_focused)
       {
-        set_flag(_focused, &pressable_t::_focused, false);
-        set_flag(_focused, &pressable_t::_focus_visible, false);
+        set_flag(_focused, &input_source_t::_focused, false);
+        set_flag(_focused, &input_source_t::_focus_visible, false);
       }
       _focused = source;
       if (source)
-        set_flag(source, &pressable_t::_focused, true);
+        set_flag(source, &input_source_t::_focused, true);
     }
     if (source)
-      set_flag(source, &pressable_t::_focus_visible, visible);
+      set_flag(source, &input_source_t::_focus_visible, visible);
   }
 
-  void hovering(const pressable_t *source, bool inside)
+  void hovering(const input_source_t *source, bool inside)
   {
-    auto &hovers = static_cast<detail::source_t<hover_event_t> &>(*const_cast<pressable_t *>(source));
+    auto &hovers = static_cast<detail::source_t<hover_event_t> &>(*const_cast<input_source_t *>(source));
     if (hovers.subscribed())
       hovers.emit(hover_event_t{source, _pointer, inside}, *this);
   }
 
-  void drag(const pressable_t *source, drag_phase_t phase, point_t position, modifier_t modifiers, int clicks)
+  void drag(const input_source_t *source, drag_phase_t phase, point_t position, modifier_t modifiers, int clicks)
   {
-    auto &drags = static_cast<detail::source_t<drag_event_t> &>(*const_cast<pressable_t *>(source));
+    auto &drags = static_cast<detail::source_t<drag_event_t> &>(*const_cast<input_source_t *>(source));
     drags.emit(drag_event_t{source, phase, position, modifiers, clicks}, *this);
   }
 
-  void press(const pressable_t *source, point_t position)
+  void press(const input_source_t *source, point_t position)
   {
-    auto &presses = static_cast<detail::source_t<press_event_t> &>(*const_cast<pressable_t *>(source));
+    auto &presses = static_cast<detail::source_t<press_event_t> &>(*const_cast<input_source_t *>(source));
     presses.emit(press_event_t{source, position}, *this);
   }
 
@@ -1875,12 +1879,12 @@ public:
     _prims.clear();
     _runs.clear();
     _textures.clear();
-    // What the pointer left on a pressable goes with the window: one that is shown in another by
-    // now, the tab of a panel that went home from here (G111), is not hovered or held there.
+    // What the pointer left on an input source goes with the window: one that is shown in another
+    // by now, the tab of a panel that went home from here (G111), is not hovered or held there.
     if (_hovered)
-      const_cast<pressable_t *>(_hovered)->_hovered = false;
+      const_cast<input_source_t *>(_hovered)->_hovered = false;
     if (_held.source)
-      const_cast<pressable_t *>(_held.source)->_held = false;
+      const_cast<input_source_t *>(_held.source)->_held = false;
     _hovered = nullptr;
     _focused = nullptr;
     _focus_request = nullptr;
@@ -1917,7 +1921,7 @@ public:
     return {*this};
   }
 
-  void request_focus(const pressable_t *source) noexcept
+  void request_focus(const input_source_t *source) noexcept
   {
     _focus_request = source;
     _focus_request_frames = 0;
@@ -4033,11 +4037,11 @@ private:
   }
 
   // ---- what is where on screen (G117). Three things are asked of the boxes that layout placed:
-  // which of them is under the pointer, at every event of it and once a frame; where each
-  // pressable's box is, for whoever asks it (bounds(), G50); and, seldom, every box there is, for
-  // the order Tab goes in and for on_layout. The list of every box was made each frame for all
-  // three, at a walk of every slot in the window. Now the first is a descent to the point, the
-  // second a walk of what moved or changed, and the list is made when something asks for it.
+  // which of them is under the pointer, at every event of it and once a frame; where each input
+  // source's box is, for whoever asks it (bounds(), G50); and, seldom, every box there is, for the
+  // order Tab goes in and for on_layout. The list of every box was made each frame for all three,
+  // at a walk of every slot in the window. Now the first is a descent to the point, the second a
+  // walk of what moved or changed, and the list is made when something asks for it.
 
   // The box of an entry in the window, drawn at (x, y), `s` times its size and cut to `clip`:
   // `rect` as cut, `whole` as laid out. False for one that is cut away.
@@ -4246,8 +4250,8 @@ private:
       fault("what is under the pointer is not what the list of every box has there", _root ? _root->component : nullptr);
   }
 
-  // ---- where each pressable's box is. A slot's boxes are where they were if it is drawn where it
-  // was, cut as it was, and nothing in it or below it changed: such a subtree is passed over.
+  // ---- where each input source's box is. A slot's boxes are where they were if it is drawn where
+  // it was, cut as it was, and nothing in it or below it changed: such a subtree is passed over.
 
   [[nodiscard]] static std::uint64_t next_listing() noexcept
   {
@@ -4258,7 +4262,7 @@ private:
 
   // Where its boxes are is looked at again, and so, for that, is each slot above it, which is
   // told which of its children to look at. Up to the root: a lazy slot's size is its mount's
-  // whatever it holds, but where its pressables are is what it holds. It stops where the way up
+  // whatever it holds, but where its input sources are is what it holds. It stops where the way up
   // has been gone already, which is where a slot and the one that mounts it both know.
   static void unplace(slot_t &slot)
   {
@@ -4333,13 +4337,13 @@ private:
     }
   }
 
-  // Each pressable's box as drawn this frame; the first box showing it wins. A change rebuilds the
-  // component that shows it, which is how a view learns its own size (G50), if anything has asked
-  // for the box (G113). Only the slots that moved or changed are gone through, unless one
-  // pressable is shown by two slots: which of them is first is then a matter of them all.
+  // Each input source's box as drawn this frame; the first box showing it wins. A change rebuilds
+  // the component that shows it, which is how a view learns its own size (G50), if anything has
+  // asked for the box (G113). Only the slots that moved or changed are gone through, unless one
+  // input source is shown by two slots: which of them is first is then a matter of them all.
   void update_bounds()
   {
-    // Counted across every runtime: a pressable that came over from another window's runtime
+    // Counted across every runtime: an input source that came over from another window's runtime
     // (G111) carries that one's stamp, which must not pass for this frame's.
     static std::uint64_t frames = 0;
     // A new scale is a new size in pixels for every box, though none moved.
@@ -4367,12 +4371,12 @@ private:
         const std::uint64_t before = std::exchange(slot.backdrop, slot.dismiss ? next_listing() : 0);
         const rect_t window{0, 0, _logical.width, _logical.height};
         if (slot.dismiss)
-          place_one(const_cast<pressable_t *>(slot.dismiss), window, window, slot, before, slot.backdrop, every, rescaled);
+          place_one(const_cast<input_source_t *>(slot.dismiss), window, window, slot, before, slot.backdrop, every, rescaled);
         place_boxes(slot, popup.x, popup.y, popup.s, no_clip, every, rescaled, back);
       }
       if (every || !_conflict)
         break;
-      // Two slots show one pressable, and only one of them was gone through: all of them, then.
+      // Two slots show one input source, and only one of them was gone through: all of them, then.
       every = true;
     }
     if (walk_fault())
@@ -4381,14 +4385,14 @@ private:
     for (std::size_t i = 0; i < _bounds_events.size(); ++i)
     {
       const auto event = _bounds_events[i];
-      auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*const_cast<pressable_t *>(event.source));
+      auto &listeners = static_cast<detail::source_t<bounds_event_t> &>(*const_cast<input_source_t *>(event.source));
       listeners.emit(event, *this);
     }
     _bounds_events.clear();
   }
 
   // `back`: something that mounts it showed nothing when boxes were last placed, out of the
-  // window as it was. Its pressables were no one's then, and another slot that shows one of them
+  // window as it was. Its input sources were no one's then, and another slot that shows one of them
   // may have it now: it is gone through, though it is where it was the last time it was shown.
   void place_boxes(slot_t &slot, float x, float y, float s, const clip_rect_t &around, bool every, bool rescaled, bool back)
   {
@@ -4403,7 +4407,7 @@ private:
     const bool where_it_was = !every && !back && slot.placed_valid && slot.placed == now;
     if (where_it_was && !changed)
       return;
-    // One that two views mount is two boxes for each of its pressables.
+    // One that two views mount is two boxes for each of its input sources.
     if (slot.refs > 1)
       (every ? _duplicates : _conflict) = true;
     if (where_it_was && !slot.relaid && place_below(slot, x, y, s, around, rescaled))
@@ -4468,7 +4472,7 @@ private:
       }
       if (!entry.target)
         continue;
-      auto *source = const_cast<pressable_t *>(entry.box->events.source);
+      auto *source = const_cast<input_source_t *>(entry.box->events.source);
       if (!source)
         continue;
       rect_t rect;
@@ -4509,12 +4513,12 @@ private:
   // One box that shows `source`, where it is in the window: a box of `slot`, or the backdrop of
   // the popup it is. `listing` is the count the slot's boxes, or its backdrop, are being placed
   // with, and `before` the count they were placed with last.
-  void place_one(pressable_t *source, const rect_t &rect, const rect_t &whole, slot_t &slot, std::uint64_t before, std::uint64_t listing, bool every, bool rescaled)
+  void place_one(input_source_t *source, const rect_t &rect, const rect_t &whole, slot_t &slot, std::uint64_t before, std::uint64_t listing, bool every, bool rescaled)
   {
     ++_placed;
     if (source->_bounds_frame == _bounds_frame)
     {
-      // A box before this one showed it. If that was another slot's, the pressable is two
+      // A box before this one showed it. If that was another slot's, the input source is two
       // slots' to place for as long as both show it.
       if (source->_listing != listing)
         (every ? _duplicates : _conflict) = true;
@@ -4550,10 +4554,10 @@ private:
   }
 
   // The slot whose box shows `source`, the first of them in the order they are drawn, from what
-  // the pressable was told when its box was last placed: that slot is still here, has shown
+  // the input source was told when its box was last placed: that slot is still here, has shown
   // nothing else since, and it and all that mount it are in the window still. `unsure` if that
   // cannot be said without every box: a slot on the way is mounted by two views.
-  [[nodiscard]] slot_t *lister_of(const pressable_t *source, bool &unsure) const noexcept
+  [[nodiscard]] slot_t *lister_of(const input_source_t *source, bool &unsure) const noexcept
   {
     if (source->_listing == 0)
       return nullptr;
@@ -4586,7 +4590,7 @@ private:
     }
   }
 
-  [[nodiscard]] static slot_t *owner_in(const std::vector<draw_item_t> &items, const pressable_t *source) noexcept
+  [[nodiscard]] static slot_t *owner_in(const std::vector<draw_item_t> &items, const input_source_t *source) noexcept
   {
     for (const auto &item : items)
     {
@@ -4606,7 +4610,7 @@ private:
     return nullptr;
   }
 
-  // For tests (set_walk_check): every pressable that a box shows has that box's place, the first
+  // For tests (set_walk_check): every input source that a box shows has that box's place, the first
   // such box's, and is found in the slot that box is in; and none that no box shows is found.
   void check_bounds() const
   {
@@ -4614,7 +4618,7 @@ private:
     std::vector<draw_item_t> items;
     ranges_t popups;
     list(nullptr, false, items, popups);
-    std::unordered_set<const pressable_t *> seen;
+    std::unordered_set<const input_source_t *> seen;
     for (const auto &item : items)
     {
       const auto *source = item.box->events.source;
@@ -4623,15 +4627,15 @@ private:
       bool unsure = false;
       const slot_t *owner = lister_of(source, unsure);
       if (source->_bounds != item.rect || source->_laid_out != item.whole)
-        fault("a pressable's box is not where the list of every box has it", item.slot->component);
+        fault("an input source's box is not where the list of every box has it", item.slot->component);
       else if (!unsure && owner != item.slot)
-        fault("a pressable is not found in the slot whose box shows it", item.slot->component);
+        fault("an input source is not found in the slot whose box shows it", item.slot->component);
     }
     for (const auto *source : {_hovered, _focused, _held.source, _drop_target, _mouse_capture, _focus_request})
     {
       bool unsure = false;
       if (source && !seen.contains(source) && lister_of(source, unsure))
-        fault("a pressable that no box shows is taken to be shown", nullptr);
+        fault("an input source that no box shows is taken to be shown", nullptr);
     }
   }
 
@@ -4646,9 +4650,9 @@ private:
     return nullptr;
   }
 
-  // Whether a press on this box is its own. A pressable nothing listens to for presses or drags,
-  // and that cannot take focus, lets the press through to what is under it, as the wheel does
-  // (G52): a chart that tracks the pointer inside a card that is pressed.
+  // Whether a press on this box is its own. An input source nothing listens to for presses or
+  // drags, and that cannot take focus, lets the press through to what is under it, as the wheel
+  // does (G52): a chart that tracks the pointer inside a card that is pressed.
   [[nodiscard]] static bool takes_press(const draw_item_t &item) noexcept
   {
     if (item.box->on_press)
@@ -4698,7 +4702,7 @@ private:
   }
 
   // The first box of a slot that shows `source`, where the slot was last placed.
-  [[nodiscard]] const draw_item_t *first_box(slot_t &slot, const pressable_t *source) const
+  [[nodiscard]] const draw_item_t *first_box(slot_t &slot, const input_source_t *source) const
   {
     clip_rect_t clip = slot.placed.clip;
     std::vector<clip_rect_t> clips;
@@ -4734,8 +4738,8 @@ private:
     return nullptr;
   }
 
-  // The first box that shows a target. A pressable's is in the slot that was told it shows it; a
-  // box with only a handler is looked for under the pointer, where the press that names it was.
+  // The first box that shows a target. An input source's is in the slot that was told it shows it;
+  // a box with only a handler is looked for under the pointer, where the press that names it was.
   [[nodiscard]] const draw_item_t *find(const target_t &target) const
   {
     if (_list == list_state_t::none)
@@ -4775,7 +4779,7 @@ private:
 
   // The slot whose view shows `source`, which is the one to rebuild when its state changes: none
   // if no box in the window shows it.
-  [[nodiscard]] slot_t *owner_of(const pressable_t *source) const
+  [[nodiscard]] slot_t *owner_of(const input_source_t *source) const
   {
     if (!source || _list == list_state_t::none)
       return nullptr;
@@ -4789,14 +4793,14 @@ private:
     {
       const uncounted_t uncounted{_went};
       if (owner != owner_in(all(), source))
-        fault("the slot that shows a pressable is not the one the list of every box has", owner ? owner->component : nullptr);
+        fault("the slot that shows an input source is not the one the list of every box has", owner ? owner->component : nullptr);
     }
     return owner;
   }
 
-  void set_flag(const pressable_t *source, bool pressable_t::*flag, bool value)
+  void set_flag(const input_source_t *source, bool input_source_t::*flag, bool value)
   {
-    auto *mutable_source = const_cast<pressable_t *>(source);
+    auto *mutable_source = const_cast<input_source_t *>(source);
     if (mutable_source->*flag == value)
       return;
     mutable_source->*flag = value;
@@ -4810,18 +4814,18 @@ private:
     set_hovered(item ? item->box->events.source : nullptr);
   }
 
-  void set_hovered(const pressable_t *source)
+  void set_hovered(const input_source_t *source)
   {
     if (source == _hovered)
       return;
     if (_hovered)
     {
-      set_flag(_hovered, &pressable_t::_hovered, false);
+      set_flag(_hovered, &input_source_t::_hovered, false);
       hovering(_hovered, false);
     }
     _hovered = source;
     if (source)
-      set_flag(source, &pressable_t::_hovered, true);
+      set_flag(source, &input_source_t::_hovered, true);
   }
 
   struct tracked_owners_t
@@ -4837,11 +4841,11 @@ private:
 
   void unmount(slot_t &slot, const tracked_owners_t &owners)
   {
-    // What the pointer left behind on the pressable goes with it: a component mounted again later,
-    // a tab that moved to another window's strip (G111), is not hovered or held there.
+    // What the pointer left behind on the input source goes with it: a component mounted again
+    // later, a tab that moved to another window's strip (G111), is not hovered or held there.
     if (owners.hovered == &slot)
     {
-      const_cast<pressable_t *>(_hovered)->_hovered = false;
+      const_cast<input_source_t *>(_hovered)->_hovered = false;
       _hovered = nullptr;
     }
     if (owners.focused == &slot)
@@ -4849,7 +4853,7 @@ private:
     if (_held.slot == &slot || owners.held == &slot)
     {
       if (_held.source)
-        const_cast<pressable_t *>(_held.source)->_held = false;
+        const_cast<input_source_t *>(_held.source)->_held = false;
       _held = {};
     }
     std::erase(_touched, &slot);
@@ -4944,8 +4948,8 @@ private:
   mutable bool _under_valid = false;
   mutable draw_item_t _found;
   bool _press_overflow = false;
-  // The walk that places each pressable's box (update_bounds): whether the next goes through
-  // every slot, whether one pressable was found in two slots, in a walk of every slot and in one
+  // The walk that places each input source's box (update_bounds): whether the next goes through
+  // every slot, whether one input source was found in two slots, in a walk of every slot and in one
   // of some; the window's size at the last; and how many boxes it placed.
   bool _place_all = true;
   bool _duplicates = false;
@@ -5049,27 +5053,27 @@ private:
 
   point_t _pointer;
   bool _has_pointer = false;
-  const pressable_t *_hovered = nullptr;
+  const input_source_t *_hovered = nullptr;
   target_t _held;
-  const pressable_t *_focused = nullptr;
-  const pressable_t *_focus_request = nullptr;
+  const input_source_t *_focused = nullptr;
+  const input_source_t *_focus_request = nullptr;
   int _focus_request_frames = 0;
-  const pressable_t *_click_source = nullptr;
+  const input_source_t *_click_source = nullptr;
   std::chrono::steady_clock::time_point _click_time;
   point_t _click_at;
   int _clicks = 1;
   std::uint64_t _bounds_frame = 0;
   // Counts the times boxes were placed, once a frame.
   std::uint64_t _bounds_pass = 0;
-  // The pressable that has the pointer for its mouse events, and the buttons down on it (G78).
-  const pressable_t *_mouse_capture = nullptr;
+  // The input source that has the pointer for its mouse events, and the buttons down on it (G78).
+  const input_source_t *_mouse_capture = nullptr;
   std::uint8_t _mouse_held = 0;
 
   // A drag begun by ui::start_drag (G70). `handed_off` when the window system carries it (G72);
   // otherwise the runtime does, inside the window.
   struct drag_session_t
   {
-    const pressable_t *source = nullptr;
+    const input_source_t *source = nullptr;
     std::shared_ptr<const drag_data_t> data;
     drop_action_t allowed = drop_action_t::none;
     bool handed_off = false;
@@ -5082,7 +5086,7 @@ private:
   std::shared_ptr<dock_manager_t> _dock;
   bool _dock_host = false;
   bool _dock_drag = false;
-  const pressable_t *_drop_target = nullptr;
+  const input_source_t *_drop_target = nullptr;
   std::shared_ptr<const drag_data_t> _drop_data;
   drop_action_t _drop_allowed = drop_action_t::none;
   modifier_t _drop_modifiers = modifier_t::none;
@@ -5578,7 +5582,7 @@ void invalidate_component(runtime_t &runtime, void *component, node_t (*view)(co
   runtime.invalidate_component(component, view);
 }
 
-void request_focus(runtime_t &runtime, const pressable_t *source) noexcept
+void request_focus(runtime_t &runtime, const input_source_t *source) noexcept
 {
   runtime.request_focus(source);
 }
@@ -5686,7 +5690,7 @@ float scope_t::scale() const noexcept
   return _home->runtime->scale();
 }
 
-void pressable_t::take_formats(std::vector<std::string> names)
+void input_source_t::take_formats(std::vector<std::string> names)
 {
   // Counted for as long as it names some (G119).
   if (_drop_formats.empty() && !names.empty())

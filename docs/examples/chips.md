@@ -99,7 +99,7 @@ This is why text disappears as you zoom out. The view decides, by an ordinary `i
 auto events = scope.window().subscribe<vui::pointer_button_event_t, vui::scroll_event_t, vui::key_event_t, vui::text_event_t>();
 ```
 
-A pressable per chip would cost too much, so the scene reads the window's own events and finds
+An input source per chip would cost too much, so the scene reads the window's own events and finds
 the chip under the pointer itself. `scope.to_logical` turns the event's position into layout
 units.
 

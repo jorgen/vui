@@ -154,7 +154,7 @@ struct item_t
   int id = 0;
   int count = 0;
   bool *ended = nullptr;
-  ui::pressable_t press;
+  ui::input_source_t press;
 
   ui::node_t view() const
   {
@@ -176,7 +176,7 @@ struct item_t
 struct list_page_t
 {
   ui::list_t<item_t> items;
-  ui::pressable_t poke;
+  ui::input_source_t poke;
 
   ui::node_t view() const
   {
@@ -259,8 +259,8 @@ struct holder_t
   badge_t badge;
   int selected = 0;
   int other = 0;
-  ui::pressable_t select;
-  ui::pressable_t touch;
+  ui::input_source_t select;
+  ui::input_source_t touch;
 
   ui::node_t view() const
   {
@@ -374,7 +374,7 @@ namespace
 struct mixer_t
 {
   vio::tcp_reader_t *reader = nullptr;
-  ui::pressable_t press;
+  ui::input_source_t press;
   int presses = 0;
   int ticks = 0;
   std::vector<std::string> lines;
@@ -499,7 +499,7 @@ namespace
 {
 struct scaled_child_t
 {
-  ui::pressable_t press;
+  ui::input_source_t press;
   int presses = 0;
   ui::node_t view() const
   {

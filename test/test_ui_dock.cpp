@@ -58,7 +58,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop);
 struct seen_t
 {
   ui::rect_t rect;
-  const ui::pressable_t *source = nullptr;
+  const ui::input_source_t *source = nullptr;
   ui::color_t color;
 };
 
@@ -128,7 +128,7 @@ vio::task_t<void> settle(vio::event_loop_t &loop)
   }
 }
 
-ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::pressable_t *source)
+ui::rect_t rect_of(const std::vector<seen_t> &seen, const ui::input_source_t *source)
 {
   for (const auto &s : seen)
   {
@@ -245,7 +245,7 @@ seen_t strip_in(const std::vector<seen_t> &seen, const ui::rect_t &place)
   return {};
 }
 
-// What a pressable's box at `rect` is filled with.
+// What an input source's box at `rect` is filled with.
 ui::color_t fill_at(const std::vector<seen_t> &seen, const ui::rect_t &rect)
 {
   for (const auto &s : seen)
@@ -299,7 +299,7 @@ struct panel_t
     friend bool operator==(const props_t &, const props_t &) = default;
   };
   props_t props;
-  ui::pressable_t body;
+  ui::input_source_t body;
   int started = 0;
   int ended = 0;
   int presses = 0;
@@ -335,12 +335,12 @@ struct panel_t
 struct root_t
 {
   panel_t left, right;
-  ui::pressable_t slot_left, slot_right;
+  ui::input_source_t slot_left, slot_right;
   bool show_left = true;
   bool show_right = true;
   int value = 0;
   ui::scope_t *scope = nullptr;
-  ui::pressable_t poke;
+  ui::input_source_t poke;
   // Where the left panel is said to be when the program ends.
   std::optional<ui::docked_t> left_at_end;
 
@@ -867,7 +867,7 @@ namespace
 struct outer_t
 {
   // Not its first member: where() tells panels apart by where they are.
-  ui::pressable_t body;
+  ui::input_source_t body;
   panel_t inner;
   int started = 0;
 
@@ -888,7 +888,7 @@ struct outer_t
 struct nest_root_t
 {
   outer_t outer;
-  ui::pressable_t idle;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -910,8 +910,8 @@ struct nest_root_t
 struct flat_root_t
 {
   panel_t left, right;
-  ui::pressable_t middle;
-  ui::pressable_t idle;
+  ui::input_source_t middle;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -933,8 +933,8 @@ struct flat_root_t
 struct pair_root_t
 {
   panel_t first, second;
-  ui::pressable_t rest;
-  ui::pressable_t idle;
+  ui::input_source_t rest;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -957,8 +957,8 @@ struct nest_pair_root_t
 {
   outer_t outer;
   panel_t other;
-  ui::pressable_t slot_outer, slot_other;
-  ui::pressable_t idle;
+  ui::input_source_t slot_outer, slot_other;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -981,7 +981,7 @@ struct nest_pair_root_t
 // What panels are docked around: it counts how often its behaviour started.
 struct document_t
 {
-  ui::pressable_t body;
+  ui::input_source_t body;
   int started = 0;
 
   ui::node_t view() const
@@ -1003,8 +1003,8 @@ struct space_root_t
 {
   panel_t left, right;
   document_t document;
-  ui::pressable_t slot;
-  ui::pressable_t idle;
+  ui::input_source_t slot;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -1029,9 +1029,9 @@ struct space_root_t
 struct styled_root_t
 {
   panel_t left, right;
-  ui::pressable_t slot_left, slot_right;
+  ui::input_source_t slot_left, slot_right;
   ui::dock_style_t style;
-  ui::pressable_t idle;
+  ui::input_source_t idle;
   ui::scope_t *scope = nullptr;
 
   ui::node_t view() const
@@ -1055,7 +1055,7 @@ struct styled_root_t
 // between them, and in the first something wider than its share.
 struct shares_root_t
 {
-  ui::pressable_t first, bar, last;
+  ui::input_source_t first, bar, last;
 
   ui::node_t view() const
   {
@@ -1454,7 +1454,7 @@ TEST_CASE("ui dock: a tab and its strip are drawn as the panel's style says, and
           CHECK(std::any_of(seen.begin(), seen.end(), [&](const seen_t &s) { return s.rect == line && s.color == root.style.line; }));
           // A box that is given no colour is black. None of the toolkit's own is: what only places
           // a panel draws nothing, so the panel is over whatever its parent draws.
-          const auto mine = [&](const ui::pressable_t *source) { return source == &root.slot_left || source == &root.slot_right || source == &root.left.body || source == &root.right.body; };
+          const auto mine = [&](const ui::input_source_t *source) { return source == &root.slot_left || source == &root.slot_right || source == &root.left.body || source == &root.right.body; };
           CHECK(std::none_of(seen.begin(), seen.end(), [&](const seen_t &s) { return !mine(s.source) && s.color == ui::color_t{0, 0, 0, 1}; }));
           // The strip is as tall as its tab, so what the panel shows starts under the taller one.
           CHECK(rect_of(seen, &root.left.body).y > rect_of(seen, &root.right.body).y);
