@@ -205,6 +205,59 @@ TEST_CASE("win32: key and character messages become key and text events")
   CHECK(!std::get<vui::key_event_t>(events[2]).pressed);
 }
 
+TEST_CASE("win32: a held button has the mouse, also after Windows once took it away")
+{
+  vio::event_loop_t loop;
+  std::vector<vui::pointer_button_event_t> events;
+  run_gui_test(loop, [](vio::event_loop_t &loop, std::vector<vui::pointer_button_event_t> &events) -> vio::task_t<void> {
+    auto display = open_win32(loop);
+    {
+      auto window = vui::window_t::create(display);
+      co_await window->frame();
+      auto buttons = window->subscribe<vui::pointer_button_event_t>();
+      const HWND hwnd = hwnd_of(*window);
+      const auto send = [&](UINT message, WPARAM down, int x) { SendMessageW(hwnd, message, down, MAKELPARAM(x, 40)); };
+      send(WM_RBUTTONDOWN, MK_RBUTTON, 50);
+      CHECK(GetCapture() == hwnd);
+      send(WM_LBUTTONDOWN, MK_RBUTTON | MK_LBUTTON, 50);
+      send(WM_RBUTTONUP, MK_LBUTTON, -50);
+      CHECK(GetCapture() == hwnd);
+      send(WM_LBUTTONUP, 0, -50);
+      CHECK(GetCapture() == nullptr);
+
+      // Taken away with the button down, and given back when the pointer next moves here.
+      send(WM_RBUTTONDOWN, MK_RBUTTON, 50);
+      ReleaseCapture();
+      send(WM_MOUSEMOVE, MK_RBUTTON, 60);
+      CHECK(GetCapture() == hwnd);
+      // Taken away again, and the button let go of somewhere else: the next move says that it is up.
+      ReleaseCapture();
+      send(WM_MOUSEMOVE, 0, 70);
+      CHECK(GetCapture() == nullptr);
+      // And let go of elsewhere with no move after it: the next press has the mouse all the same.
+      send(WM_RBUTTONDOWN, MK_RBUTTON, 80);
+      ReleaseCapture();
+      send(WM_RBUTTONDOWN, MK_RBUTTON, 90);
+      CHECK(GetCapture() == hwnd);
+      send(WM_RBUTTONUP, 0, 90);
+      CHECK(GetCapture() == nullptr);
+      while (events.size() < 9)
+      {
+        auto event = co_await buttons;
+        REQUIRE(event.has_value());
+        events.push_back(*event);
+      }
+    }
+    loop.stop();
+  }(loop, events));
+  REQUIRE(events.size() == 9);
+  CHECK(events[4].pressed);
+  CHECK(events[5].button == vui::pointer_button_t::right);
+  CHECK_FALSE(events[5].pressed);
+  CHECK(events[5].position.x == 70);
+  CHECK_FALSE(events[8].pressed);
+}
+
 TEST_CASE("win32: key and text subscriptions each receive their own events from real messages")
 {
   vio::event_loop_t loop;

@@ -736,6 +736,7 @@ private:
   void turn_until_drawn();
   [[nodiscard]] bool turn_until_idle();
   void button(pointer_button_t which, bool pressed, LPARAM lparam);
+  void check_buttons(WPARAM down, LPARAM lparam);
   void run_drag();
 
   win32_display_t &_display;
@@ -752,7 +753,8 @@ private:
   DWORD _windowed_style = 0;
   cursor_t _cursor = cursor_t::arrow;
   WCHAR _high_surrogate = 0;
-  int _buttons = 0;
+  // Those that are down, a bit for each pointer_button_t.
+  unsigned _buttons = 0;
   // The drop target registered for the window, and what is being dragged over it.
   IDropTarget *_drop_target = nullptr;
   IDropTargetHelper *_drop_helper = nullptr;
@@ -1919,16 +1921,36 @@ bool win32_window_t::turn_until_idle()
 
 void win32_window_t::button(pointer_button_t which, bool pressed, LPARAM lparam)
 {
+  const auto bit = 1u << unsigned(which);
   if (pressed)
   {
-    if (_buttons++ == 0)
+    _buttons |= bit;
+    if (GetCapture() != handle)
       SetCapture(handle);
   }
-  else if (_buttons > 0 && --_buttons == 0)
+  else if (_buttons != 0 && (_buttons &= ~bit) == 0 && GetCapture() == handle)
   {
     ReleaseCapture();
   }
   _window.on_input(pointer_button_event_t{which, pressed, {static_cast<double>(GET_X_LPARAM(lparam)), static_cast<double>(GET_Y_LPARAM(lparam))}, current_modifiers()});
+}
+
+// Windows takes the mouse from a window that holds a button when it pleases: another window comes in
+// front, a dialog opens. What happens to the button then is never told, so a move, which says what is
+// down, is asked. One that is still down has the mouse again; one that is not was let go of elsewhere.
+void win32_window_t::check_buttons(WPARAM down, LPARAM lparam)
+{
+  // A drag of OLE's has the mouse, and run_drag() says when its button is up.
+  if (_buttons == 0 || GetCapture() || _drag_pending || _display.thread->dragging)
+    return;
+  constexpr std::pair<pointer_button_t, WPARAM> keys[] = {{pointer_button_t::left, MK_LBUTTON}, {pointer_button_t::right, MK_RBUTTON}, {pointer_button_t::middle, MK_MBUTTON}, {pointer_button_t::back, MK_XBUTTON1}, {pointer_button_t::forward, MK_XBUTTON2}};
+  for (const auto &[which, key] : keys)
+  {
+    if ((_buttons & (1u << unsigned(which))) != 0 && (down & key) == 0)
+      button(which, false, lparam);
+  }
+  if (_buttons != 0)
+    SetCapture(handle);
 }
 
 LRESULT win32_window_t::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -2066,6 +2088,7 @@ LRESULT win32_window_t::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
       _window.on_input(pointer_enter_event_t{true, at});
     }
     _window.on_input(pointer_move_event_t{at, current_modifiers()});
+    check_buttons(wparam, lparam);
     return 0;
   }
   case WM_MOUSELEAVE:

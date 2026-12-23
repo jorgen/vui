@@ -3682,3 +3682,14 @@ shows its picture through this in Chrome, dragged and its buttons pressed by inj
 the device destroyed under it, the program heard of the loss and made another. There is no
 automated test in a browser, as there is none for the rest of the web build. The native suite
 passes on Windows; nothing native changed but the headers.
+
+## G126. A held button has the mouse again after Windows took it away
+
+The Win32 backend counted the buttons that were down and called `SetCapture` when the count left 0.
+Windows takes the capture away when it pleases, and the release is then never told: the count stayed
+above 0, and no press in that window had the mouse again, so a drag ended at its edge. The buttons are
+a set now, a press takes the capture whenever the window does not have it, and a move, which says what
+is down, is asked about a button whose capture is gone. If it is down the window has the mouse again;
+if not, its release is reported there. `WM_CAPTURECHANGED` is not taken for a release: the button may
+still be down, and a release that nobody made could press what is under it. OLE's own drag is left out,
+as `run_drag` says when its button is up.
