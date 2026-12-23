@@ -11,7 +11,7 @@ option(VUI_BUILD_TESTS "Build the vui tests" ON)
 option(VUI_BUILD_EXAMPLES "Build the vui examples" ON)
 option(VUI_FETCH_SLANG "Fetch a prebuilt slangc for the vui_shaders target (DECISIONS.md G33)" OFF)
 
-set(CMDEP_TAG 756bee3072d1bf67e179b62a9635cdcdef5931e7)
+set(CMDEP_TAG bebc0c5c7084ef973c4540beff8e00a967cb2a6d)
 include(FetchContent)
 FetchContent_Declare(cmake-dep
     GIT_REPOSITORY https://github.com/jorgen/cmake-dep.git
