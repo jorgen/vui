@@ -37,6 +37,7 @@ Copyright (c) 2026 Jørgen Lind
 #include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <webgpu/webgpu.h>
@@ -107,6 +108,7 @@ class webgpu_renderer_t final : public renderer_t
 public:
   ~webgpu_renderer_t() override
   {
+    release_shown();
     release_textures();
     if (_bind_group)
       wgpuBindGroupRelease(_bind_group);
@@ -134,15 +136,11 @@ public:
       wgpuInstanceRelease(_instance);
   }
 
-  vio::task_t<bool> create(window_t &window, std::string &why)
+  vio::task_t<bool> create(window_t &window, const std::optional<webgpu_device_t> &lent, std::string &why)
   {
     auto &loop = *window.impl()->display.loop;
-    _instance = wgpuCreateInstance(nullptr);
-    if (!_instance)
-    {
-      why = "WebGPU is not available in this browser";
+    if (lent ? !borrow_device(*lent, why) : !make_instance(why))
       co_return false;
-    }
     const auto native = window.native();
     _selector = static_cast<const char *>(native.handle);
     WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas{};
@@ -157,6 +155,82 @@ public:
       co_return false;
     }
 
+    if (!lent && !co_await make_device(loop, why))
+      co_return false;
+    _queue = wgpuDeviceGetQueue(_device);
+
+    WGPUSurfaceCapabilities capabilities{};
+    if (wgpuSurfaceGetCapabilities(_surface, _adapter, &capabilities) != WGPUStatus_Success || capabilities.formatCount == 0)
+    {
+      why = "the canvas offers no format";
+      co_return false;
+    }
+    _format = capabilities.formats[0];
+    wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+    // The canvas formats are UNORM; an sRGB one, should a browser offer it, needs no encoding.
+    _encode_srgb = _format != WGPUTextureFormat_BGRA8UnormSrgb && _format != WGPUTextureFormat_RGBA8UnormSrgb;
+
+    if (!make_pipeline(why))
+      co_return false;
+    co_return true;
+  }
+
+  bool make_instance(std::string &why)
+  {
+    _instance = wgpuCreateInstance(nullptr);
+    if (!_instance)
+      why = "WebGPU is not available in this browser";
+    return _instance != nullptr;
+  }
+
+  // The program's device (G125). A reference is taken to each object, and the destructor lets go of
+  // those as it does of its own.
+  bool borrow_device(const webgpu_device_t &lent, std::string &why)
+  {
+    if (!lent.instance || !lent.adapter || !lent.device)
+    {
+      why = !lent.instance ? "webgpu_device_t has no instance" : !lent.adapter ? "webgpu_device_t has no adapter" : "webgpu_device_t has no device";
+      return false;
+    }
+    _instance = static_cast<WGPUInstance>(lent.instance);
+    _adapter = static_cast<WGPUAdapter>(lent.adapter);
+    _device = static_cast<WGPUDevice>(lent.device);
+    wgpuInstanceAddRef(_instance);
+    wgpuAdapterAddRef(_adapter);
+    wgpuDeviceAddRef(_device);
+    _lent = true;
+    if (lent_is_lost())
+    {
+      why = "the lent WebGPU device was lost";
+      return false;
+    }
+    describe_adapter();
+    return true;
+  }
+
+  // The callback that hears of a lost device was given when the device was made, so it is the
+  // program's. What is left to a renderer is to ask, which waits for nothing.
+  bool lent_is_lost()
+  {
+    WGPUFutureWaitInfo lost{};
+    lost.future = wgpuDeviceGetLostFuture(_device);
+    return lost.future.id != 0 && wgpuInstanceWaitAny(_instance, 1, &lost, 0) == WGPUWaitStatus_Success && lost.completed;
+  }
+
+  void describe_adapter()
+  {
+    WGPUAdapterInfo info{};
+    if (wgpuAdapterGetInfo(_adapter, &info) == WGPUStatus_Success)
+    {
+      _description = text_of(info.description);
+      if (_description.empty())
+        _description = text_of(info.vendor) + " " + text_of(info.architecture);
+      wgpuAdapterInfoFreeMembers(info);
+    }
+  }
+
+  vio::task_t<bool> make_device(vio::event_loop_t &loop, std::string &why)
+  {
     answer_t<WGPUAdapter> adapter{&loop};
     WGPURequestAdapterOptions options{};
     options.featureLevel = WGPUFeatureLevel_Core;
@@ -175,15 +249,7 @@ public:
       why = "no WebGPU adapter: " + adapter.message;
       co_return false;
     }
-
-    WGPUAdapterInfo info{};
-    if (wgpuAdapterGetInfo(_adapter, &info) == WGPUStatus_Success)
-    {
-      _description = text_of(info.description);
-      if (_description.empty())
-        _description = text_of(info.vendor) + " " + text_of(info.architecture);
-      wgpuAdapterInfoFreeMembers(info);
-    }
+    describe_adapter();
 
     answer_t<WGPUDevice> device{&loop};
     WGPUDeviceDescriptor device_info{};
@@ -211,21 +277,6 @@ public:
       why = "no WebGPU device: " + device.message;
       co_return false;
     }
-    _queue = wgpuDeviceGetQueue(_device);
-
-    WGPUSurfaceCapabilities capabilities{};
-    if (wgpuSurfaceGetCapabilities(_surface, _adapter, &capabilities) != WGPUStatus_Success || capabilities.formatCount == 0)
-    {
-      why = "the canvas offers no format";
-      co_return false;
-    }
-    _format = capabilities.formats[0];
-    wgpuSurfaceCapabilitiesFreeMembers(capabilities);
-    // The canvas formats are UNORM; an sRGB one, should a browser offer it, needs no encoding.
-    _encode_srgb = _format != WGPUTextureFormat_BGRA8UnormSrgb && _format != WGPUTextureFormat_RGBA8UnormSrgb;
-
-    if (!make_pipeline(why))
-      co_return false;
     co_return true;
   }
 
@@ -237,7 +288,7 @@ public:
   bool render(const display_list_t &list) override
   {
     _presented = false;
-    if (_lost)
+    if (_lost || (_lent && lent_is_lost()))
       return false;
     const extent_t target = list.framebuffer;
     if (target.width <= 0 || target.height <= 0)
@@ -329,14 +380,17 @@ public:
         const float y0 = std::clamp(std::floor(run.clip[1] * scale_y), 0.0f, float(target.height));
         const float x1 = std::clamp(std::ceil(run.clip[2] * scale_x), 0.0f, float(target.width));
         const float y1 = std::clamp(std::ceil(run.clip[3] * scale_y), 0.0f, float(target.height));
-        // A texture of the program's own is not drawn: no device can be lent here (G107).
         // This renderer keeps no chunks (G114) and so is given none: a run that names one is not
         // in the prims it was sent.
-        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.texture != 0 || run.chunk != 0)
+        if (x1 <= x0 || y1 <= y0 || run.count == 0 || run.chunk != 0)
+          continue;
+        // A texture of the program's own stands in for the image atlas for its one draw (G107).
+        WGPUBindGroup group = run.texture == 0 ? _bind_group : bound_texture(list, run.texture);
+        if (!group)
           continue;
         wgpuRenderPassEncoderSetScissorRect(pass, std::uint32_t(x0), std::uint32_t(y0), std::uint32_t(x1 - x0), std::uint32_t(y1 - y0));
         const std::uint32_t offset = std::uint32_t(i * push_stride);
-        wgpuRenderPassEncoderSetBindGroup(pass, 0, _bind_group, 1, &offset);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 1, &offset);
         wgpuRenderPassEncoderDraw(pass, 6, run.count, 0, run.first);
       }
     }
@@ -348,6 +402,8 @@ public:
     wgpuCommandEncoderRelease(encoder);
     wgpuTextureViewRelease(view);
     wgpuTextureRelease(current.texture);
+    // What was submitted holds the textures it draws, so nothing is kept for them past here.
+    release_shown();
     // The canvas shows what was drawn when the browser's task ends; there is nothing to present.
     _presented = true;
     return true;
@@ -580,11 +636,18 @@ private:
       return true;
     if (_bind_group)
       wgpuBindGroupRelease(_bind_group);
+    _bind_group = make_group(_images.view);
+    return _bind_group != nullptr;
+  }
+
+  // The bindings with `images` where the image atlas goes.
+  WGPUBindGroup make_group(WGPUTextureView images)
+  {
     WGPUBindGroupEntry entries[4]{};
     entries[0].binding = 0;
     entries[0].textureView = _coverage.view;
     entries[1].binding = 1;
-    entries[1].textureView = _images.view;
+    entries[1].textureView = images;
     entries[2].binding = 2;
     entries[2].sampler = _sampler;
     entries[3].binding = 3;
@@ -594,8 +657,35 @@ private:
     info.layout = _group_layout;
     info.entryCount = 4;
     info.entries = entries;
-    _bind_group = wgpuDeviceCreateBindGroup(_device, &info);
-    return _bind_group != nullptr;
+    return wgpuDeviceCreateBindGroup(_device, &info);
+  }
+
+  // The bindings that show the frame's texture `index`, counted from 1 as runs do; null for one that
+  // is not this renderer's. Made once in a frame for each texture, and for that frame only: they
+  // name the glyph atlas too, which may be another one in the next.
+  WGPUBindGroup bound_texture(const display_list_t &list, std::uint32_t index)
+  {
+    if (index > list.textures.size())
+      return nullptr;
+    const auto &texture = list.textures[index - 1];
+    if (!_lent || texture.api != render_api_t::webgpu || !texture.handle)
+      return nullptr;
+    for (const auto &[view, group] : _shown)
+    {
+      if (view == texture.handle)
+        return group;
+    }
+    WGPUBindGroup group = make_group(static_cast<WGPUTextureView>(texture.handle));
+    if (group)
+      _shown.emplace_back(texture.handle, group);
+    return group;
+  }
+
+  void release_shown()
+  {
+    for (const auto &[view, group] : _shown)
+      wgpuBindGroupRelease(group);
+    _shown.clear();
   }
 
   void release_textures()
@@ -625,6 +715,8 @@ private:
   std::uint64_t _pushes_capacity = 0;
   std::vector<std::uint8_t> _push_bytes;
   WGPUBindGroup _bind_group = nullptr;
+  // The program's textures in the frame being recorded, by their views.
+  std::vector<std::pair<void *, WGPUBindGroup>> _shown;
   texture_t _coverage;
   texture_t _images;
   WGPUTextureFormat _format = WGPUTextureFormat_BGRA8Unorm;
@@ -632,16 +724,17 @@ private:
   std::string _selector;
   std::string _description;
   bool _encode_srgb = true;
+  bool _lent = false;
   bool _lost = false;
   bool _presented = false;
 };
 } // namespace
 
-vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, std::string *why)
+vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, const std::optional<webgpu_device_t> &shared, std::string *why)
 {
   auto renderer = std::make_unique<webgpu_renderer_t>();
   std::string reason;
-  if (!co_await renderer->create(window, reason))
+  if (!co_await renderer->create(window, shared, reason))
   {
     *why = reason;
     co_return nullptr;
@@ -676,11 +769,59 @@ std::optional<offscreen_image_t> render_offscreen_gl(window_t &, std::span<const
 }
 } // namespace vui::internal
 
+namespace vui
+{
+namespace
+{
+// Whether a sample of the format is linear light: an sRGB format is decoded by the sampler, and a
+// float one is taken to hold it.
+bool samples_linear(WGPUTextureFormat format)
+{
+  switch (format)
+  {
+  case WGPUTextureFormat_RGBA8UnormSrgb:
+  case WGPUTextureFormat_BGRA8UnormSrgb:
+  case WGPUTextureFormat_BC1RGBAUnormSrgb:
+  case WGPUTextureFormat_BC2RGBAUnormSrgb:
+  case WGPUTextureFormat_BC3RGBAUnormSrgb:
+  case WGPUTextureFormat_BC7RGBAUnormSrgb:
+  case WGPUTextureFormat_ETC2RGB8UnormSrgb:
+  case WGPUTextureFormat_ETC2RGB8A1UnormSrgb:
+  case WGPUTextureFormat_ETC2RGBA8UnormSrgb:
+  case WGPUTextureFormat_ASTC4x4UnormSrgb:
+  case WGPUTextureFormat_ASTC8x8UnormSrgb:
+  case WGPUTextureFormat_R16Float:
+  case WGPUTextureFormat_RG16Float:
+  case WGPUTextureFormat_RGBA16Float:
+  case WGPUTextureFormat_RG11B10Ufloat:
+  case WGPUTextureFormat_RGB9E5Ufloat:
+  case WGPUTextureFormat_BC6HRGBUfloat:
+  case WGPUTextureFormat_BC6HRGBFloat: return true;
+  default: return false;
+  }
+}
+} // namespace
+
+native_texture_t webgpu_texture(void *texture_view, std::uint32_t format)
+{
+  native_texture_t out;
+  auto *view = static_cast<WGPUTextureView>(texture_view);
+  if (!view)
+    return out;
+  out.api = render_api_t::webgpu;
+  out.handle = view;
+  out.encoded = !samples_linear(WGPUTextureFormat(format));
+  wgpuTextureViewAddRef(view);
+  out.keep = std::shared_ptr<const void>(view, [](const void *held) { wgpuTextureViewRelease(static_cast<WGPUTextureView>(const_cast<void *>(held))); });
+  return out;
+}
+} // namespace vui
+
 #else
 
 namespace vui::internal
 {
-vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &, std::string *why)
+vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &, const std::optional<webgpu_device_t> &, std::string *why)
 {
   // Native WebGPU through Dawn is phase A1 of WEB_PLAN.md.
   *why = "this build has no WebGPU";

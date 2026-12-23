@@ -205,19 +205,19 @@ python -m http.server -d build/docs
   back from the window server, which a process may do for its own windows without the screen
   recording permission. `VUI_D3D11_WARP=1` / `VUI_D3D12_WARP=1` force the software device.
 - A program can lend the renderer its own device (`run_config_t::vulkan_device`, `d3d11_device`,
-  `metal_device`, `d3d12_device` with its queue: G31, G98, G108), or for GL its context
-  (`gl_context`, G109: 4.1 or later, on the window that runs; the renderer draws with it, leaves its
-  state changed and presents), which selects that API, and then show textures it made on it:
-  `vui::texture_t` with a `native_texture_t` from `vui::d3d11_texture`, `d3d12_texture`,
-  `metal_texture`, `vulkan_texture` or `gl_texture` (G107). In the display list a texture is a run
-  of one prim (kind 7) whose `run_t::texture` names an entry of `display_list_t::textures`; each
-  renderer binds it where the image atlas is for that one draw. A renderer draws nothing for a
-  texture that is not its own. `native_texture_t::keep` holds the object while it is shown.
-  `examples/ui_texture.cpp` (Windows, Direct3D 11) is the sample, and `test/test_ui_texture.cpp`
-  covers the toolkit's side with no renderer. `vui::bounds_event_t` tells a behaviour its box or the
-  scale changed, to draw a texture at the size it is shown: `laid_out()` times `scope_t::scale()`.
-  On Direct3D 11 a program may draw its texture from another thread inside the device's multithread
-  lock, which the renderer holds for each frame.
+  `metal_device`, `d3d12_device` with its queue, `webgpu_device` in a browser: G31, G98, G108,
+  G125), or for GL its context (`gl_context`, G109: 4.1 or later, on the window that runs; the
+  renderer draws with it, leaves its state changed and presents), which selects that API, and then
+  show textures it made on it: `vui::texture_t` with a `native_texture_t` from `vui::d3d11_texture`,
+  `d3d12_texture`, `metal_texture`, `vulkan_texture`, `gl_texture` or `webgpu_texture` (G107). In
+  the display list a texture is a run of one prim (kind 7) whose `run_t::texture` names an entry of
+  `display_list_t::textures`; each renderer binds it where the image atlas is for that one draw. A
+  renderer draws nothing for a texture that is not its own. `native_texture_t::keep` holds the
+  object while it is shown. `examples/ui_texture.cpp` (Windows, Direct3D 11) is the sample, and
+  `test/test_ui_texture.cpp` covers the toolkit's side with no renderer. `vui::bounds_event_t` tells
+  a behaviour its box or the scale changed, to draw a texture at the size it is shown: `laid_out()`
+  times `scope_t::scale()`. On Direct3D 11 a program may draw its texture from another thread inside
+  the device's multithread lock, which the renderer holds for each frame.
 - Chunks are kept on the GPU (G114). A display list for a renderer that keeps them
   (`renderer_t::keeps_chunks`: Direct3D 11 and 12, Vulkan, GL) leaves its prims in their chunks:
   `display_list_t::chunks` names them, each with an id that stands for those prims for good, and

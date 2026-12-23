@@ -54,6 +54,7 @@ struct run_config_t
   std::optional<d3d11_device_t> d3d11_device;
   std::optional<metal_device_t> metal_device;
   std::optional<d3d12_device_t> d3d12_device;
+  std::optional<webgpu_device_t> webgpu_device;
   gl_context_t *gl_context = nullptr;
   std::size_t chunk_threshold = 128;
   std::size_t chunk_page = 512;
@@ -73,7 +74,7 @@ Every field has a working default. The ones a program sets:
 | `background` | The window's colour where nothing is drawn. |
 | `font` | The font for text that names none. Empty uses the system's UI font. |
 | `api` | Which [renderer](#renderers) to use. |
-| `vulkan_device`, `d3d11_device`, `d3d12_device`, `metal_device`, `gl_context` | A device of your own for the renderer to share. See [Your own GPU code](#your-own-gpu-code). |
+| `vulkan_device`, `d3d11_device`, `d3d12_device`, `metal_device`, `webgpu_device`, `gl_context` | A device of your own for the renderer to share. See [Your own GPU code](#your-own-gpu-code). |
 | `on_renderer` | Called with the renderer chosen, such as `"vulkan: <device>"`, or why there is none. |
 | `on_stats` | Called after each frame with [what it cost](#frame_stats_t). |
 | `system_drag` | Let the window system carry [drags](drag-and-drop.md#drags-inside-the-window). |
@@ -161,6 +162,13 @@ struct d3d12_device_t
   void *device = nullptr;
   void *queue = nullptr;
 };
+
+struct webgpu_device_t
+{
+  void *instance = nullptr;
+  void *adapter = nullptr;
+  void *device = nullptr;
+};
 ```
 
 Each holds the API's own handles as pointers. Set the matching field of `run_config_t`, and
@@ -186,6 +194,7 @@ Each API has rules about threads and state. In short:
 | Direct3D 12 | The renderer submits to the queue you lend, so what you submitted before a frame runs before it. |
 | Vulkan | Submit what you drew to the lent queue before the frame. The image must be in `SHADER_READ_ONLY_OPTIMAL` when a frame is drawn. |
 | Metal | The renderer has its own command queue. Commit what you drew before the frame. |
+| WebGPU | In a browser only. Submit what you drew before the frame. A lost device is told to you, in the callback you made it with. |
 | GL | Each frame makes the context current and leaves its own state. Set yours each time you draw. |
 
 The comments in [`ui.h`](../../src/vui/ui/ui.h) give each rule in full.
@@ -199,6 +208,7 @@ native_texture_t d3d12_texture(void *resource);
 native_texture_t metal_texture(void *texture);
 native_texture_t vulkan_texture(std::uint64_t image_view, std::uint32_t format);
 native_texture_t gl_texture(std::uint32_t name, std::uint32_t internal_format);
+native_texture_t webgpu_texture(void *texture_view, std::uint32_t format);
 ```
 
 Each takes the API's own object and returns a `native_texture_t` for a `texture_t` to show:
@@ -210,6 +220,7 @@ Each takes the API's own object and returns a `native_texture_t` for a `texture_
 | `metal_texture` | An `id<MTLTexture>`, bridged to a pointer. |
 | `vulkan_texture` | A `VkImageView` and its `VkFormat`. |
 | `gl_texture` | The name of a `GL_TEXTURE_2D` and its internal format. |
+| `webgpu_texture` | A `WGPUTextureView` and its `WGPUTextureFormat`. |
 
 Each reads from the format whether the pixels are sRGB-encoded. Set `alpha` on the result to say
 how alpha is read:
@@ -227,7 +238,7 @@ enum class texture_alpha_t : std::uint8_t
 `opaque` ignores alpha: a video frame. `premultiplied` is what a compositor's own target
 usually holds. `straight` keeps colour and alpha apart, as an [image](nodes.md#image_t) does.
 
-Where Direct3D and Metal count references, the wrapper holds one, so you may release yours.
+Where Direct3D, Metal and WebGPU count references, the wrapper holds one, so you may release yours.
 Vulkan and GL count none: destroy the view or delete the texture yourself once nothing shows it.
 
 ### Showing it

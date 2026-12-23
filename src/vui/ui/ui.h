@@ -1053,7 +1053,8 @@ enum class texture_alpha_t : std::uint8_t
 // A texture of the program's own (G107), made on the device it lent the renderer through
 // run_config_t: what a texture_t shows. `handle` is the graphics API's own object, as a pointer so
 // this header needs none of their headers. Make one with d3d11_texture, metal_texture,
-// vulkan_texture, d3d12_texture or gl_texture below, which read `encoded` off the texture's format.
+// vulkan_texture, d3d12_texture, gl_texture or webgpu_texture below, which read `encoded` off the
+// texture's format.
 struct native_texture_t
 {
   // The renderer that can draw it; any other draws nothing where it is shown. automatic, which is
@@ -1110,6 +1111,11 @@ struct native_texture_t
 // first: show it with a `source` of negative height, {0, 1, 1, -1} for all of it. The program
 // draws into it on the loop thread, with the context current, and deletes it once nothing shows it.
 [[nodiscard]] native_texture_t gl_texture(std::uint32_t name, std::uint32_t internal_format);
+// A WGPUTextureView on the device lent as run_config_t::webgpu_device, and its WGPUTextureFormat,
+// which a view cannot be asked for: a 2D view of a texture with WGPUTextureUsage_TextureBinding, in
+// a format that is sampled as float and can be filtered. What the program drew into it was submitted
+// before a frame is drawn. In a browser only.
+[[nodiscard]] native_texture_t webgpu_texture(void *texture_view, std::uint32_t format);
 
 // A part of a texture in texture coordinates: 0, 0 is the corner of its first texel and 1, 1 the
 // far corner of its last. A negative height shows it turned over, for a target drawn bottom up.
@@ -2672,6 +2678,19 @@ struct d3d12_device_t
   void *queue = nullptr;
 };
 
+// A WebGPU device the program already has (G125), in a browser: the WGPUDevice, the WGPUAdapter it
+// was made from and the WGPUInstance that was asked for both, as pointers so this header needs no
+// webgpu.h. A device has one queue, which the program and the renderer both submit to, so what the
+// program submitted before a frame runs before it. The renderer holds a reference to each and
+// releases those. That the device was lost is told to the program, in the callback it made the
+// device with; the renderer then stops, and the program lends another to a new vui::run.
+struct webgpu_device_t
+{
+  void *instance = nullptr;
+  void *adapter = nullptr;
+  void *device = nullptr;
+};
+
 enum class render_api_t : std::uint8_t
 {
   // Vulkan when it can be loaded and a device made, else GL 4.1 (G106), else nothing; on Windows
@@ -2744,6 +2763,8 @@ struct run_config_t
   std::optional<d3d11_device_t> d3d11_device;
   std::optional<metal_device_t> metal_device;
   std::optional<d3d12_device_t> d3d12_device;
+  // And for WebGPU, in a browser (G125).
+  std::optional<webgpu_device_t> webgpu_device;
   // The same for GL (G109), where what is lent is the context: one the program made on this
   // window, GL 4.1 or later. The renderer then makes none of its own and draws with this one, and
   // a texture_t shows a texture made in it (gl_texture). The renderer presents: it copies its

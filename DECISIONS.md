@@ -2137,7 +2137,7 @@ never shrinks: a clipping box with a size of its own, however small, grown by it
   includes `PIXEL_SHADER_RESOURCE`; the renderer adds no barrier. Typeless 8- and 10-bit formats
   are read as UNORM.
 - *GL* draws one made in the context the program lent (G109), and nothing in a context of its
-  own. *WebGPU* draws nothing for a texture: no device can be lent to it.
+  own. *WebGPU* draws one made on the device the program lent (G125), and nothing otherwise.
 
 **The example.** `vui_ui_texture` (Windows) makes a Direct3D 11 device, lends it, and draws a
 moving picture with its own shader into a texture, at the size its box has in pixels, playing or
@@ -3641,3 +3641,44 @@ Not verified: `src/backend_x11.cpp` and `src/backend_wayland.cpp`, which need he
 machine has not got, and everything of macOS. In those the whole file is one `internal` block
 with the using-directive, and every `detail::` left in them was checked by script to be a name
 a public header declares; no compiler has read them.
+
+## G125. A program lends its WebGPU device, and a finger is a pointer
+
+WebGPU was the one renderer left that made its own device and no other, so a program that draws
+with its own GPU code could show its picture everywhere but in a browser.
+`run_config_t::webgpu_device` lends the instance, the adapter and the device, and
+`vui::webgpu_texture(view, format)` is what a `texture_t` shows (G107). The three are lent
+together because each is asked for something: the instance makes the canvas's surface, the
+adapter says what the surface offers, and the device draws. The renderer takes a reference to
+each. A missing one is refused with its name.
+
+A device has one queue in WebGPU, so there is none to lend and nothing to say about order: what
+the program submitted before a frame runs before it, and WebGPU itself sees to the barriers.
+
+The view is bound where the image atlas is for its one draw, as everywhere else. In WebGPU that
+is a bind group, which also names the glyph atlas and the constants, so the renderer makes one
+for each texture in a frame and lets go of it once the frame is submitted. Keeping them would
+mean making them again whenever an atlas or the constants' buffer is replaced, to save one small
+object a frame. A view cannot be asked for its format, so it is given, as Vulkan's is.
+`native_texture_t::keep` holds a reference to the view, and the submitted frame holds what it
+draws, so the program may let go of its texture at any time.
+
+**A lost device.** The callback that hears of it is given when the device is made, so it is the
+program's. The renderer asks instead, before each frame, whether the device's future for it has
+come (`wgpuInstanceWaitAny` with no time to wait, which a browser allows). It then reports
+`"lost: ..."` like any other, does not get a second renderer on the same device, and stops.
+
+**Touch.** The web backend listened to the mouse, and a browser makes mouse events of a tap but
+not of a finger that moves, so nothing could be dragged or scrolled on a phone. The first finger
+now is the pointer with its left button held, and its touches are kept from the browser, which
+would send the tap again as a mouse. There is no pointer once the finger is up, so the
+pointer leaves the window then and nothing stays hovered. A second finger ends the press where the
+first one is and nothing more is reported until every finger is up: a pinch is not a pointer's
+to describe, and an event for it is left until a second platform has one to report. A page can
+listen to touches itself meanwhile.
+
+Tested: the web build compiles and links with the examples, and a map renderer that lends its device
+shows its picture through this in Chrome, dragged and its buttons pressed by injected touches. With
+the device destroyed under it, the program heard of the loss and made another. There is no
+automated test in a browser, as there is none for the rest of the web build. The native suite
+passes on Windows; nothing native changed but the headers.

@@ -95,8 +95,8 @@ std::unique_ptr<renderer_t> make_gl_renderer(window_t &window, gl_context_t *len
 std::unique_ptr<renderer_t> make_metal_renderer(window_t &window, const std::optional<metal_device_t> &shared, std::string &why);
 #endif
 // Awaited: a WebGPU adapter and device arrive through callbacks, and in a browser nothing may wait
-// for them (WEB_PLAN.md, G85). `why` is filled in when it returns nullptr.
-vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, std::string *why);
+// for them (WEB_PLAN.md, G85). On the program's device when it lends one (G125). `why` is filled in when it returns nullptr.
+vio::task_t<std::unique_ptr<renderer_t>> make_webgpu_renderer(window_t &window, const std::optional<webgpu_device_t> &shared, std::string *why);
 #if defined(_WIN32)
 // Direct3D 11 through a flip-model DXGI swap chain, on hardware or else WARP (G92).
 std::unique_ptr<renderer_t> make_d3d11_renderer(window_t &window, const std::optional<d3d11_device_t> &shared, std::string &why);

@@ -5172,7 +5172,7 @@ vio::task_t<std::unique_ptr<renderer_t>> make_renderer(render_api_t api, window_
 {
   switch (api)
   {
-  case render_api_t::webgpu: co_return co_await make_webgpu_renderer(window, &why);
+  case render_api_t::webgpu: co_return co_await make_webgpu_renderer(window, config.webgpu_device, &why);
   case render_api_t::vulkan: co_return make_vulkan_renderer(window, config.vulkan_device, why);
   case render_api_t::gl: co_return make_gl_renderer(window, config.gl_context, why);
   case render_api_t::d3d11:

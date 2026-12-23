@@ -431,6 +431,10 @@ public:
   {
     return _window;
   }
+  [[nodiscard]] const char *id() const noexcept
+  {
+    return _id.c_str();
+  }
 
   bool pointer_inside = false;
   unsigned buttons_held = 0;
@@ -439,6 +443,9 @@ private:
   static EM_BOOL on_animation_frame(double, void *request);
   static EM_BOOL on_mouse_down(int, const EmscriptenMouseEvent *event, void *self);
   static EM_BOOL on_wheel(int, const EmscriptenWheelEvent *event, void *self);
+  static EM_BOOL on_touch(int type, const EmscriptenTouchEvent *event, void *self);
+
+  void listen_to_touches(web_window_t *self, em_touch_callback_func callback);
 
   web_display_t &_display;
   window_impl_t &_window;
@@ -522,6 +529,8 @@ public:
 
   void forget(web_window_t *window) noexcept
   {
+    if (_touched == window)
+      _touched = nullptr;
     _windows.erase(std::remove(_windows.begin(), _windows.end(), window), _windows.end());
     if (_focused == window)
       _focused = _windows.empty() ? nullptr : _windows.front();
@@ -539,6 +548,60 @@ public:
       _focused = window;
       window->impl().on_input(focus_event_t{true});
     }
+  }
+
+  // A finger is the pointer with its left button held (G125). The browser makes mouse events of a tap
+  // only, and none of a finger that moves, so touches are read as they are and kept from it. The
+  // first finger down is the one: when another joins it, the press ends where it is, and nothing is
+  // reported until all are up again.
+  void touched(web_window_t *window, int type, const EmscriptenTouchEvent &event)
+  {
+    const bool lifting = type == EMSCRIPTEN_EVENT_TOUCHEND || type == EMSCRIPTEN_EVENT_TOUCHCANCEL;
+    const auto modifiers = modifiers_of(event.shiftKey, event.ctrlKey, event.altKey, event.metaKey);
+    int down = 0;
+    const EmscriptenTouchPoint *finger = nullptr;
+    for (int i = 0; i < event.numTouches; ++i)
+    {
+      const auto &touch = event.touches[i];
+      down += lifting && touch.isChanged ? 0 : 1;
+      if (_touched && touch.identifier == _finger)
+        finger = &touch;
+    }
+    if (type == EMSCRIPTEN_EVENT_TOUCHSTART && down == 1)
+    {
+      const auto &touch = event.touches[0];
+      _touched = window;
+      _finger = touch.identifier;
+      _finger_at = window->to_local(touch.clientX, touch.clientY);
+      pressed_in(window);
+      window->buttons_held |= 1u;
+      window->pointer_inside = true;
+      vui_web_focus(window->id());
+      window->impl().on_input(pointer_enter_event_t{true, _finger_at});
+      window->impl().on_input(pointer_move_event_t{_finger_at, modifiers});
+      window->impl().on_input(pointer_button_event_t{pointer_button_t::left, true, _finger_at, modifiers});
+    }
+    else if (_touched)
+    {
+      window = _touched;
+      if (finger && finger->isChanged)
+      {
+        _finger_at = window->to_local(finger->clientX, finger->clientY);
+        if (!lifting)
+          window->impl().on_input(pointer_move_event_t{_finger_at, modifiers});
+      }
+      if (!finger || (lifting && finger->isChanged) || down > 1)
+      {
+        window->impl().on_input(pointer_button_event_t{pointer_button_t::left, false, _finger_at, modifiers});
+        window->impl().on_input(pointer_enter_event_t{false, _finger_at});
+        window->pointer_inside = false;
+        window->buttons_held &= ~1u;
+        if (window->buttons_held == 0)
+          _captured = nullptr;
+        _touched = nullptr;
+      }
+    }
+    turn();
   }
 
   // What the browser reported is recorded; now resume whoever it woke.
@@ -635,6 +698,10 @@ private:
   std::vector<web_window_t *> _windows;
   web_window_t *_focused = nullptr;
   web_window_t *_captured = nullptr;
+  // The window the finger that is the pointer went down in, or null, and where the finger is.
+  web_window_t *_touched = nullptr;
+  int _finger = 0;
+  point_t _finger_at;
   int _next = 0;
 };
 
@@ -645,6 +712,7 @@ void web_window_t::start(const window_config_t &config)
     emscripten_set_window_title(config.title.c_str());
   emscripten_set_mousedown_callback(_selector.c_str(), this, true, &web_window_t::on_mouse_down);
   emscripten_set_wheel_callback(_selector.c_str(), this, false, &web_window_t::on_wheel);
+  listen_to_touches(this, &web_window_t::on_touch);
   measure();
   _shown = config.visible;
   _window.on_visible(_shown && !vui_web_hidden());
@@ -656,6 +724,7 @@ web_window_t::~web_window_t()
     _frame->window = nullptr;
   emscripten_set_mousedown_callback(_selector.c_str(), nullptr, true, nullptr);
   emscripten_set_wheel_callback(_selector.c_str(), nullptr, false, nullptr);
+  listen_to_touches(nullptr, nullptr);
   _display.forget(this);
   vui_web_remove_canvas(_id.c_str());
 }
@@ -681,6 +750,22 @@ EM_BOOL web_window_t::on_mouse_down(int, const EmscriptenMouseEvent *event, void
   vui_web_focus(self->_id.c_str());
   self->_window.on_input(pointer_button_event_t{button_of(event->button), true, at, modifiers_of(event->shiftKey, event->ctrlKey, event->altKey, event->metaKey)});
   self->_display.turn();
+  return true;
+}
+
+void web_window_t::listen_to_touches(web_window_t *self, em_touch_callback_func callback)
+{
+  emscripten_set_touchstart_callback(_selector.c_str(), self, false, callback);
+  emscripten_set_touchmove_callback(_selector.c_str(), self, false, callback);
+  emscripten_set_touchend_callback(_selector.c_str(), self, false, callback);
+  emscripten_set_touchcancel_callback(_selector.c_str(), self, false, callback);
+}
+
+EM_BOOL web_window_t::on_touch(int type, const EmscriptenTouchEvent *event, void *context)
+{
+  auto *self = static_cast<web_window_t *>(context);
+  self->_display.touched(self, type, *event);
+  // Taken, so the browser does not send a tap again as a mouse.
   return true;
 }
 

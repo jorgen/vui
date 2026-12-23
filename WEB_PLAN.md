@@ -108,7 +108,7 @@ composition events). `platform_t::web`, and `native_window_t` carries the canvas
 | size and scale | ResizeObserver with `devicePixelContentBoxSize` gives the exact framebuffer. Safari lacks it, so the fallback is round(CSS size × `devicePixelRatio`). Logical size is the CSS size and scale is `devicePixelRatio`, the same model as Wayland and macOS (G35). |
 | keys | `KeyboardEvent.code` gives the physical key, `key` gives the text. Tab and the browser's shortcuts are taken only while a vui canvas has focus (needed for `raw_input`, G78). |
 | text and IME | A hidden `<textarea>` kept at the caret takes the text. The same textarea brings up the on-screen keyboard on touch devices. vui has no composition (pre-edit) event yet on any platform, so committed text comes first and `compositionupdate` waits for that event to exist. |
-| pointer | Pointer events, with `setPointerCapture` from down to up. The wheel is converted from `deltaMode` lines and pages to pixels. Touch arrives as pointer events. |
+| pointer | Pointer events, with `setPointerCapture` from down to up. The wheel is converted from `deltaMode` lines and pages to pixels. A finger is the pointer with its left button held (G125, from touch events). |
 | cursor | `canvas.style.cursor` |
 | title | `document.title` |
 | focus | The canvas gets `tabindex`, and its focus and blur events become focus events. |
