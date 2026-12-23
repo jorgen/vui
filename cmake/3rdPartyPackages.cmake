@@ -3,10 +3,10 @@
 # VUI_USE_SYSTEM_<DEP> (option; ON => consume a pre-built copy instead of fetching). The VUI_ prefix
 # is derived from the project() name. Build against a local vio with -DCMDEP_SOURCE_DIR_VIO=<dir>.
 
-CmDepFetchGit(vio e090d73
+CmDepFetchGit(vio 4e24c15
     https://github.com/jorgen/vio.git
-    e090d7367091879be37cea468124e2f8706338cf
-    SHA256=f13c8dc5a2012ad41da13843c38e7eb1fca3a8573dcfa4a384b6c34d896eaf38)
+    4e24c1506dd3d4db9f7bcfc2d3ff4ab1ca86133f
+    SHA256=8e7848e76c53a07ada6e61ec8907ef0154ebc888519a5ce594697ba1ad5c9d62)
 
 # Vulkan-Headers: the declarations only. The renderer loads the Vulkan loader at run time
 # (DECISIONS.md G6, G31), so nothing is linked and no Vulkan SDK is needed to build.
